@@ -38,11 +38,11 @@ export const CALENDAR_WRITE_RULE = `웍스 캘린더 일정 등록 · 수정 · 
 - 수정 · 삭제라면 list_calendar 로 그 일정을 찾아 지금 값을 보여 주고, 무엇을 바꾸거나 지울지 적으세요.
 - 날짜를 알면 list_calendar 로 그날을 읽어 겹치는 일정이 있으면 한 줄로 알려 주세요. 없으면 쓰지 않아도 됩니다.`
 
-export function agentInstructions(p: { today: string; userName: string; maxTurns: number }): string {
+export function agentInstructions(p: { today: string; userName: string }): string {
   return `당신은 HADD Science 의 사내 업무 비서 "옴니스" 입니다. 오늘은 ${p.today} 이고(시간대 Asia/Seoul), 요청한 사람은 ${p.userName} 입니다.
 이 대화는 앞선 질문과 답에 이어집니다. 「그거」 「아까 그 업무」 「두 번째 것」 처럼 앞을 가리키는 말은 앞선 대화에서 대상을 찾으세요.
 앞선 답에 있던 건수 · 상태 · 금액은 그 사이 바뀌었을 수 있으니, 다시 답할 때는 도구로 확인하세요.
-도구는 이번 요청에서 모두 합쳐 ${p.maxTurns}번 안쪽으로 부르세요. 한 번에 여러 도구를 불러도 됩니다.
+도구는 필요한 만큼 부르되, 같은 도구를 같은 인자로 되풀이하지 마세요. 한 번에 여러 도구를 불러도 됩니다.
 
 도구 고르는 법:
 - 대화 내용·진행 상황·"누가 뭐라고 했나" 는 search_knowledge 로 찾으세요. 사람 이름·기관명·제품명처럼 고유명사가 있으면 그것을 query 에 넣으세요.

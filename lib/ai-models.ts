@@ -60,12 +60,16 @@ export function modelFor(feature: AiFeature, env: Record<string, string | undefi
 
 export const modelKey = (c: Pick<ModelChoice, "vendor" | "model">) => `${c.vendor}:${c.model}`
 
-/** 에이전트 실행당 상한. 확인 뒤 이어 간 것까지 한 실행으로 센다 */
+/**
+ * 에이전트 실행당 상한. 확인 뒤 이어 간 것까지 한 실행으로 센다.
+ * 모델 호출 수(턴)로는 자르지 않는다 — 실제 제약인 비용과 컨텍스트 창만 본다. 닿기 직전에 도구를 끄고
+ * 그때까지 찾은 결과로 답하게 한다(lib/agent/limits.ts wrapUpReason)
+ */
 export interface AgentLimits {
-  /** 모델 호출 수 */
-  maxTurns: number
   /** 원(요금표 환산) */
   maxKrw: number
+  /** 한 번에 보내는 입력의 상한(토큰) — 모델 컨텍스트 창. 넘기 전에 마무리한다 */
+  contextTokens: number
 }
 
 export function agentLimits(env: Record<string, string | undefined> = process.env): AgentLimits {
@@ -73,5 +77,6 @@ export function agentLimits(env: Record<string, string | undefined> = process.en
     const n = Number(env[name])
     return Number.isFinite(n) && n > 0 ? n : fallback
   }
-  return { maxTurns: Math.floor(num("OMNIS_AGENT_MAX_TURNS", 12)), maxKrw: num("OMNIS_AGENT_MAX_KRW", 200) }
+  // 컨텍스트 기본 200k — 지금 쓰는 모델(gpt-6.1-sol · claude-sonnet-5-5 · gemini)의 창 가운데 작은 쪽에 맞춘다
+  return { maxKrw: num("OMNIS_AGENT_MAX_KRW", 200), contextTokens: Math.floor(num("OMNIS_AGENT_CONTEXT_TOKENS", 200_000)) }
 }

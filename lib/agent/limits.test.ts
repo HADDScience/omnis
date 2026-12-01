@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { limitReason, spentWith, usageOf } from "./limits"
+import { limitReason, spentWith, usageOf, wrapUpFor, wrapUpNote } from "./limits"
 import { costOf, KRW_PER_USD, MODEL_PRICES } from "../ai-pricing"
 import { agentLimits, modelFor, modelKey } from "../ai-models"
 
@@ -28,24 +28,46 @@ test("usage 의 모르는 칸은 0", () => {
   })
 })
 
-const limits = { maxTurns: 12, maxKrw: 200 }
+const limits = { maxKrw: 200, contextTokens: 200_000 }
 const step = (input: number, output: number) => ({ inputTokens: input, cachedInputTokens: 0, outputTokens: output, reasoningTokens: 0 })
 
-test("상한 — 턴 12회에 닿으면 멈춘다", () => {
-  assert.equal(limitReason(spentWith({ turns: 0, krw: 0 }, SOL, Array(11).fill(step(100, 10))), limits), null)
-  assert.match(limitReason(spentWith({ turns: 0, krw: 0 }, SOL, Array(12).fill(step(100, 10))), limits) ?? "", /턴 상한/)
+test("상한 — 턴 수로는 멈추지 않는다(12회 · 50회도 비용 · 컨텍스트 안이면 계속)", () => {
+  assert.equal(limitReason(spentWith({ turns: 0, krw: 0 }, SOL, Array(12).fill(step(100, 10))), limits), null)
+  assert.equal(limitReason(spentWith({ turns: 40, krw: 0 }, SOL, Array(10).fill(step(100, 10))), limits), null)
+  assert.equal(wrapUpFor({ turns: 0, krw: 0 }, SOL, Array(50).fill(step(100, 10)), limits), null)
 })
 
-test("상한 — 확인 뒤 이어 간 구간도 앞 구간의 턴을 더해 센다", () => {
-  assert.match(limitReason(spentWith({ turns: 10, krw: 0 }, SOL, [step(100, 10), step(100, 10)]), limits) ?? "", /턴 상한/)
-})
-
-test("상한 — 200원에 닿으면 멈춘다", () => {
+test("상한 — 200원에 닿으면 멈춘다(마지막 안전장치)", () => {
   // 입력 7만 토큰 한 번 = 0.14달러 = 193.2원 → 아직. 한 번 더면 넘는다
   const big = step(70_000, 0)
   assert.equal(limitReason(spentWith({ turns: 0, krw: 0 }, SOL, [big]), limits), null)
   assert.match(limitReason(spentWith({ turns: 0, krw: 0 }, SOL, [big, step(5_000, 0)]), limits) ?? "", /비용 상한/)
   assert.match(limitReason({ turns: 1, krw: 199.9 + 0.2 }, limits) ?? "", /비용 상한/)
+})
+
+test("마무리 — 다음 호출 + 마무리 호출 몫이 남지 않으면 상한 전에 도구를 끈다", () => {
+  // 한 번 2만 토큰 ≈ 55원. 두 번 쓴 뒤(110원) 두 번 더(+110)면 넘으니 지금 마무리
+  const s = step(20_000, 0)
+  assert.equal(wrapUpFor({ turns: 0, krw: 0 }, SOL, [s], limits), null)
+  assert.match(wrapUpFor({ turns: 0, krw: 0 }, SOL, [s, s], limits) ?? "", /비용 상한/)
+  // 마무리 시점에는 아직 상한 전이다 — 마무리 호출을 할 수 있다
+  assert.equal(limitReason(spentWith({ turns: 0, krw: 0 }, SOL, [s, s]), limits), null)
+})
+
+test("마무리 — 앞 구간에 쓴 원도 더해 본다", () => {
+  assert.match(wrapUpFor({ turns: 3, krw: 150 }, SOL, [step(10_000, 0)], limits) ?? "", /비용 상한/)
+})
+
+test("마무리 — 입력이 컨텍스트 창의 85% 에 닿으면 도구를 끈다", () => {
+  const roomy = { maxKrw: 1_000_000, contextTokens: 200_000 }
+  assert.equal(wrapUpFor({ turns: 0, krw: 0 }, SOL, [step(169_000, 0)], roomy), null)
+  assert.match(wrapUpFor({ turns: 0, krw: 0 }, SOL, [step(170_000, 0)], roomy) ?? "", /컨텍스트/)
+})
+
+test("마무리 지시 — 도구 없이 찾은 결과로 답하고 못 찾은 항목은 「못 찾음」", () => {
+  const n = wrapUpNote("비용 상한(200원)")
+  assert.match(n, /도구를 더 부를 수 없습니다/)
+  assert.match(n, /못 찾음/)
 })
 
 test("모델 설정 — 기본은 gpt-6.1-sol · medium, 환경변수로 바꾼다", () => {
@@ -54,8 +76,8 @@ test("모델 설정 — 기본은 gpt-6.1-sol · medium, 환경변수로 바꾼�
   assert.equal(modelFor("agent", { OMNIS_AGENT_REASONING: "high" }).reasoning, "high")
   assert.throws(() => modelFor("agent", { OMNIS_AGENT_MODEL: "gpt-6.1-sol" }), /vendor:model/)
   assert.throws(() => modelFor("agent", { OMNIS_AGENT_MODEL: "azure:gpt" }), /vendor:model/)
-  assert.deepEqual(agentLimits({}), { maxTurns: 12, maxKrw: 200 })
-  assert.deepEqual(agentLimits({ OMNIS_AGENT_MAX_TURNS: "6", OMNIS_AGENT_MAX_KRW: "50" }), { maxTurns: 6, maxKrw: 50 })
+  assert.deepEqual(agentLimits({}), { maxKrw: 200, contextTokens: 200_000 })
+  assert.deepEqual(agentLimits({ OMNIS_AGENT_MAX_TURNS: "6", OMNIS_AGENT_MAX_KRW: "50", OMNIS_AGENT_CONTEXT_TOKENS: "128000" }), { maxKrw: 50, contextTokens: 128_000 })
 })
 
 test("사진 설명 모델 — 기본은 gpt-6.1-terra · low, 에이전트 설정과 따로 바꾼다", () => {

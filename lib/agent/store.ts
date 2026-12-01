@@ -8,7 +8,7 @@ import { checkBudgetAlertsSoon } from "@/lib/ai-budget-alerts"
 import type { Prisma } from "@/generated/prisma/client"
 import { writeActivity } from "@/lib/api"
 import { getSystemUserId } from "@/lib/system-user"
-import { agentLimits, modelFor, modelKey, type ModelChoice } from "@/lib/ai-models"
+import { agentLimits, modelFor, modelKey, type AgentLimits, type ModelChoice } from "@/lib/ai-models"
 import { costOf } from "@/lib/ai-pricing"
 import type { AskSource } from "@/lib/omnis-ask"
 import { agentInstructions } from "./prompt"
@@ -31,7 +31,7 @@ export interface AgentContext {
   modelKey: string
   providerOptions: Record<string, Record<string, string | boolean | string[]>>
   tools: AgentToolSpec[]
-  limits: { maxTurns: number; maxKrw: number }
+  limits: AgentLimits
   spent: Spent
 }
 
@@ -59,7 +59,7 @@ export async function loadContext(runId: string): Promise<AgentContext | { ok: f
   return {
     ok: true,
     messages: run.messages as unknown as ModelMessage[],
-    instructions: agentInstructions({ today: kstToday(), userName: user?.name ?? "직원", maxTurns: limits.maxTurns }),
+    instructions: agentInstructions({ today: kstToday(), userName: user?.name ?? "직원" }),
     model,
     modelKey: modelKey(model),
     providerOptions: providerOptionsFor(model),
