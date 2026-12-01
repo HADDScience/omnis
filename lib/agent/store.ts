@@ -239,12 +239,8 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
         title: a.toolName, target: "", changes: [], risk: "", problem: `카드를 만들지 못했습니다: ${e instanceof Error ? e.message : e}`,
       })))
     }
-    const owner = await prisma.user.findUnique({ where: { id: run.userId }, select: { name: true, agentPermissionMode: true } })
-    const routes = routeWrites(
-      parseAgentPermissionMode(owner?.agentPermissionMode),
-      fresh.map((a, i) => ({ toolName: a.toolName, input: a.input, warning: previews[i].warning })),
-      { userName: owner?.name ?? "" },
-    )
+    const owner = await prisma.user.findUnique({ where: { id: run.userId }, select: { agentPermissionMode: true } })
+    const routes = routeWrites(parseAgentPermissionMode(owner?.agentPermissionMode), fresh)
     const drafts = []
     for (const [i, a] of fresh.entries()) {
       const route = routes[i]

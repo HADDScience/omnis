@@ -1,33 +1,28 @@
-/** 권한 모드 — 매번 묻기 · 자동 승인 · 읽기만이 쓰기를 바로 실행 · 카드 · 막음으로 가르는가. 실행: pnpm test:unit */
+/** 권한 모드 — 매번 묻기 · 자동 승인 · 읽기만이 쓰기를 카드 · 바로 실행 · 막음으로 가르는가. 실행: pnpm test:unit */
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
 import {
-  alwaysAskReason,
   AgentPermissionModeSchema,
   modeInstructions,
   parseAgentPermissionMode,
   READ_ONLY_BLOCK_REASON,
   routeWrites,
   toolsForMode,
-  WRITE_RULES,
   type AgentPermissionMode,
   type WriteRoute,
 } from "./permission-mode"
 import { checkExecution, type StepStatus } from "./approval"
 import { AGENT_WRITE_NAMES } from "@/lib/tools/registry"
 
-const me = { userName: "정우창" }
-const call = (toolName: string, input: Record<string, unknown> = {}, warning?: string) => ({ toolName, input, ...(warning ? { warning } : {}) })
-
 /** lib/agent/store.ts savePass 가 갈 곳을 카드 상태로 바꾸는 규칙과 같다 */
 const statusOf = (r: WriteRoute): StepStatus => (r.kind === "run" ? "APPROVED" : r.kind === "card" ? "PENDING" : "BLOCKED")
 
 /** 모드 → 그 쓰기가 실제로 실행되는가(checkExecution 을 지나는가) */
-function executes(mode: AgentPermissionMode, c: ReturnType<typeof call>): { route: WriteRoute["kind"]; ran: boolean } {
-  const [route] = routeWrites(mode, [c], me)
-  const step = { status: statusOf(route), toolName: c.toolName, input: c.input, planHash: "h", blockedReason: route.kind === "block" ? route.reason : null }
-  return { route: route.kind, ran: checkExecution(step, { toolName: c.toolName, input: c.input }).ok }
+function executes(mode: AgentPermissionMode, toolName: string, input: Record<string, unknown> = {}): { route: WriteRoute["kind"]; ran: boolean } {
+  const [route] = routeWrites(mode, [{ toolName }])
+  const step = { status: statusOf(route), toolName, input, planHash: "h", blockedReason: route.kind === "block" ? route.reason : null }
+  return { route: route.kind, ran: checkExecution(step, { toolName, input }).ok }
 }
 
 test("모드 값 — 모르는 값 · 빈 값은 매번 묻기로(느슨한 쪽으로 넘어가지 않는다)", () => {
@@ -41,68 +36,40 @@ test("모드 값 — 모르는 값 · 빈 값은 매번 묻기로(느슨한 쪽�
   assert.equal(AgentPermissionModeSchema.safeParse({}).success, false)
 })
 
-test("매번 묻기 — 쓰기는 모두 카드, 카드만으로는 실행되지 않는다", () => {
-  for (const name of ["update_checklist", "write_omnis_card", "delete_quote", "post_message"]) {
-    assert.deepEqual(executes("ASK", call(name)), { route: "card", ran: false }, name)
+test("매번 묻기 — 모든 쓰기 도구가 카드로 가고, 카드만으로는 실행되지 않는다", () => {
+  for (const name of AGENT_WRITE_NAMES) assert.deepEqual(executes("ASK", name), { route: "card", ran: false }, name)
+})
+
+test("자동 승인 — 예외 없이 모든 쓰기 도구가 카드 없이 바로 실행된다(삭제 · 돈 · 알림 · 공개 · 지식재산권 포함)", () => {
+  for (const name of AGENT_WRITE_NAMES) assert.deepEqual(executes("AUTO", name), { route: "run", ran: true }, name)
+  for (const name of ["delete_quote", "record_payment", "post_message", "save_website_post", "add_progress", "change_application_stage"]) {
+    assert.ok((AGENT_WRITE_NAMES as readonly string[]).includes(name), `${name} 가 앱 AI 쓰기 도구에 없다`)
   }
 })
 
-test("자동 승인 — 위험하지 않은 쓰기는 카드 없이 바로 실행된다", () => {
-  for (const name of ["update_checklist", "write_omnis_card", "create_quote", "draft_document", "record_stock"]) {
-    assert.deepEqual(executes("AUTO", call(name)), { route: "run", ran: true }, name)
-  }
+test("자동 승인 — 입력이 달라도, 레지스트리에 없는 새 도구여도 바로 실행된다", () => {
+  assert.deepEqual(executes("AUTO", "create_task", { name: "x", assignees: ["윤훈"] }), { route: "run", ran: true })
+  assert.deepEqual(executes("AUTO", "manage_notifications", { action: "delete", all: true }), { route: "run", ran: true })
+  assert.deepEqual(executes("AUTO", "brand_new_write_tool"), { route: "run", ran: true })
+  const many = routeWrites("AUTO", [{ toolName: "update_checklist" }, { toolName: "delete_quote" }])
+  assert.deepEqual(many.map((r) => r.kind), ["run", "run"])
 })
 
-test("자동 승인 — 위험 도구는 여전히 카드로 가고, 승인 없이는 실행되지 않는다", () => {
-  for (const name of [
-    "delete_quote", "delete_tax_invoice", "merge_projects", "post_message", "respond_notification",
-    "record_payment", "settle_payments", "set_ai_budget", "start_workbench", "save_website_post",
-    "manage_room", "set_calendar_audience", "add_progress", "ip_save_action", "change_application_stage", "send_feedback",
-  ]) {
-    assert.deepEqual(executes("AUTO", call(name)), { route: "card", ran: false }, name)
-  }
+test("자동 승인 — 서버가 승인해 둔 카드도 실행 규칙(checkExecution)은 그대로 지킨다", () => {
+  const input = { quote_id: "q1" }
+  const step = { status: "APPROVED" as const, toolName: "delete_quote", input, planHash: "h", blockedReason: null }
+  // 승인한 것과 다른 도구 · 입력이면 실행하지 않는다
+  assert.equal(checkExecution(step, { toolName: "delete_sample", input }).ok, false)
+  assert.equal(checkExecution(step, { toolName: "delete_quote", input: { quote_id: "q2" } }).ok, false)
+  // 한 번 실행한 카드는 다시 쓰지 않는다
+  assert.equal(checkExecution({ ...step, status: "EXECUTED" }, { toolName: "delete_quote", input }).ok, false)
+  // 막힌 카드(비밀 · 대상 없음)는 모드와 상관없이 실행하지 않는다
+  assert.equal(checkExecution({ ...step, status: "BLOCKED", blockedReason: "비밀" }, { toolName: "delete_quote", input }).ok, false)
 })
 
-test("자동 승인 — 입력에 따라 위험해지는 쓰기", () => {
-  // 남을 담당자로 넣으면 수락 알림이 간다
-  assert.equal(executes("AUTO", call("create_task", { name: "x", assignees: ["윤훈"] })).route, "card")
-  assert.equal(executes("AUTO", call("create_task", { name: "x", assignees: ["정우창", "윤훈"] })).route, "card")
-  assert.equal(executes("AUTO", call("create_task", { name: "x", assignees: ["정우창"] })).route, "run")
-  assert.equal(executes("AUTO", call("update_task", { task: "x", assignees: ["윤훈"] })).route, "card")
-  assert.equal(executes("AUTO", call("update_task", { task: "x", status: "DONE" })).route, "run")
-  // 알림 지우기는 되돌릴 수 없다 — 읽음 표시는 바로
-  assert.equal(executes("AUTO", call("manage_notifications", { action: "delete", all: true })).route, "card")
-  assert.equal(executes("AUTO", call("manage_notifications", { action: "read", all: true })).route, "run")
-  // 주간보고 제출 · 칼럼 게시
-  assert.equal(executes("AUTO", call("write_weekly_report", { markdown: "…", submit: true })).route, "card")
-  assert.equal(executes("AUTO", call("write_weekly_report", { markdown: "…" })).route, "run")
-  assert.equal(executes("AUTO", call("column_draft_action", { id: "d", action: "publish" })).route, "card")
-  assert.equal(executes("AUTO", call("column_draft_action", { id: "d", action: "review" })).route, "run")
-})
-
-test("자동 승인 — 카드에 경고가 붙으면(재고가 0 이 됨 등) 사람이 본다", () => {
-  assert.equal(executes("AUTO", call("record_shipment", {}, "재고가 0 이 됩니다")).route, "card")
-  assert.equal(executes("AUTO", call("record_shipment", {})).route, "run")
-})
-
-test("자동 승인 — 한 번에 부른 쓰기 중 하나라도 확인이 필요하면 묶음 전부 카드", () => {
-  const mixed = routeWrites("AUTO", [call("update_checklist"), call("delete_quote")], me)
-  assert.deepEqual(mixed.map((r) => r.kind), ["card", "card"])
-  const safe = routeWrites("AUTO", [call("update_checklist"), call("write_omnis_card")], me)
-  assert.deepEqual(safe.map((r) => r.kind), ["run", "run"])
-})
-
-test("자동 승인 — 표에 없는 쓰기 도구는 카드로(새 도구가 분류 없이 자동이 되지 않는다)", () => {
-  assert.equal(alwaysAskReason("brand_new_write_tool", {}, me), "분류되지 않은 쓰기 도구")
-  assert.equal(executes("AUTO", call("brand_new_write_tool")).route, "card")
-})
-
-test("읽기만 — 쓰기는 막히고 실행되지 않는다. 막힌 까닭이 모델에게 돌아간다", () => {
-  for (const name of ["update_checklist", "draft_document", "delete_quote"]) {
-    const r = executes("READ_ONLY", call(name))
-    assert.deepEqual(r, { route: "block", ran: false }, name)
-  }
-  const [route] = routeWrites("READ_ONLY", [call("update_checklist")], me)
+test("읽기만 — 모든 쓰기가 막히고 실행되지 않는다. 막힌 까닭이 모델에게 돌아간다", () => {
+  for (const name of AGENT_WRITE_NAMES) assert.deepEqual(executes("READ_ONLY", name), { route: "block", ran: false }, name)
+  const [route] = routeWrites("READ_ONLY", [{ toolName: "update_checklist" }])
   assert.deepEqual(route, { kind: "block", reason: READ_ONLY_BLOCK_REASON })
 })
 
@@ -117,12 +84,4 @@ test("지시문 — 매번 묻기는 덧붙이지 않고, 읽기만 · 자동 �
   assert.equal(modeInstructions("ASK"), "")
   assert.match(modeInstructions("READ_ONLY"), /읽기만/)
   assert.match(modeInstructions("AUTO"), /자동 승인/)
-})
-
-test("분류표 — 앱 AI 쓰기 도구가 하나도 빠지지 않고, 없는 도구를 적지 않는다", () => {
-  const writes = new Set(AGENT_WRITE_NAMES)
-  const missing = [...writes].filter((n) => !(n in WRITE_RULES))
-  assert.deepEqual(missing, [], `분류되지 않은 쓰기 도구: ${missing.join(", ")}`)
-  const extra = Object.keys(WRITE_RULES).filter((n) => !writes.has(n))
-  assert.deepEqual(extra, [], `레지스트리에 없는 도구: ${extra.join(", ")}`)
 })
