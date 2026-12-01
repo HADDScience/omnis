@@ -25,7 +25,9 @@ test("형식 가르기 — 이미지 · PDF · 엑셀 · 텍스트 · 그 밖", 
   assert.equal(attachmentKind("재고.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), "sheet")
   assert.equal(attachmentKind("memo.md", ""), "text")
   assert.equal(attachmentKind("data.csv", "text/csv; charset=utf-8"), "text")
-  assert.equal(attachmentKind("보고서.hwp", "application/x-hwp"), "other")
+  assert.equal(attachmentKind("보고서.hwp", "application/x-hwp"), "hwp")
+  assert.equal(attachmentKind("공고문.HWPX", "application/octet-stream"), "hwp")
+  assert.equal(attachmentKind("보고서.docx", "application/octet-stream"), "other")
 })
 
 test("자르기 — 상한을 넘으면 앞부분만, 넘지 않으면 그대로", () => {
@@ -90,12 +92,18 @@ test(`이미지는 ${ATTACH_IMAGE_MAX}장까지 — 넘는 것은 보지 못했�
   assert.ok(q.text.includes("보지 못했습니다"))
 })
 
+test("한글 첨부는 「한글 본문」 으로 본문을 넣는다", () => {
+  const q = questionWithAttachments("q", [{ name: "공고문.hwpx", kind: "hwp", raw: "(3쪽)\n사업명 : 가상 지원사업" }])
+  assert.ok(q.text.includes("[첨부 1] 공고문.hwpx — 한글 본문"))
+  assert.ok(q.text.includes("사업명 : 가상 지원사업"))
+})
+
 test("읽지 못한 파일 · 글자 없는 PDF 는 이유를 적는다", () => {
   const q = questionWithAttachments("q", [
-    { name: "a.hwp", kind: "other", raw: null, note: "이 형식은 본문을 읽지 못합니다." },
+    { name: "a.docx", kind: "other", raw: null, note: "이 형식은 본문을 읽지 못합니다." },
     { name: "scan.pdf", kind: "pdf", raw: "" },
   ])
-  assert.ok(q.text.includes("[첨부 1] a.hwp — 파일: 이 형식은 본문을 읽지 못합니다."))
+  assert.ok(q.text.includes("[첨부 1] a.docx — 파일: 이 형식은 본문을 읽지 못합니다."))
   assert.ok(q.text.includes("스캔한 PDF"))
 })
 

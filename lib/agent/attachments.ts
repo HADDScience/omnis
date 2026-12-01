@@ -1,11 +1,11 @@
 // 옴니스 질문에 붙은 파일 → 모델이 읽는 질문. 순수 함수 — 파일을 여는 쪽은 lib/agent/attachments-server.ts.
 //
-// 이미지는 이미지 그대로(모델 입력의 file part), 글 파일(텍스트 · 엑셀 · PDF)은 본문을 뽑아 질문 글 뒤에 붙인다.
+// 이미지는 이미지 그대로(모델 입력의 file part), 글 파일(텍스트 · 엑셀 · PDF · 한글)은 본문을 뽑아 질문 글 뒤에 붙인다.
 // 본문은 비밀 차단 규칙(lib/agent/secrets.ts)으로 값을 가린 뒤 길이를 자른다 — 모델에 비밀 값이 가지 않고,
 // 한 질문이 실행당 상한(OMNIS_AGENT_MAX_KRW)을 첨부만으로 다 먹지 않게.
 import { redactSecrets, findSecretsInText } from "./secrets"
 
-export type AttachmentKind = "image" | "text" | "sheet" | "pdf" | "other"
+export type AttachmentKind = "image" | "text" | "sheet" | "pdf" | "hwp" | "other"
 
 /** 파일 하나에서 모델에 넣는 글자 수 상한. 한국어 1글자 ≈ 1토큰 안팎 */
 export const ATTACH_TEXT_PER_FILE = 8_000
@@ -24,6 +24,7 @@ export function attachmentKind(name: string, mimeType: string): AttachmentKind {
   if (/^image\/(png|jpeg|gif|webp)$/.test(m) || ["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image"
   if (m === "application/pdf" || ext === "pdf") return "pdf"
   if (ext === "xlsx" || ext === "xls") return "sheet"
+  if (ext === "hwp" || ext === "hwpx") return "hwp"
   if (m.startsWith("text/") || m === "application/json" || ["md", "txt", "csv", "tsv", "json", "log", "xml", "yaml", "yml"].includes(ext)) return "text"
   return "other"
 }
@@ -58,7 +59,7 @@ export interface AttachmentPart {
   data: string
 }
 
-const KIND_LABEL: Record<AttachmentKind, string> = { image: "이미지", text: "텍스트", sheet: "엑셀(시트별 CSV)", pdf: "PDF 본문", other: "파일" }
+const KIND_LABEL: Record<AttachmentKind, string> = { image: "이미지", text: "텍스트", sheet: "엑셀(시트별 CSV)", pdf: "PDF 본문", hwp: "한글 본문", other: "파일" }
 
 /**
  * 질문 글 + 첨부 → 모델에 보내는 user 메시지 내용.

@@ -2,6 +2,7 @@
 import sharp from "sharp"
 import * as XLSX from "xlsx"
 import { extractText } from "unpdf"
+import { hwpToText } from "@/lib/hwp"
 import { openFileObject } from "@/lib/file-object"
 import { ATTACH_IMAGE_SIDE, ATTACH_READ_MAX_BYTES, attachmentKind, type ReadAttachment } from "./attachments"
 
@@ -15,7 +16,7 @@ async function readAll(file: { id: string; name: string; path: string; size: num
 /** 파일 하나를 모델이 읽을 모양으로. 실패해도 던지지 않는다 — 모델이 「읽지 못했다」 고 전한다 */
 export async function readAttachment(file: { id: string; name: string; path: string; size: number; mimeType: string }): Promise<ReadAttachment> {
   const kind = attachmentKind(file.name, file.mimeType)
-  if (kind === "other") return { name: file.name, kind, raw: null, note: "이 형식(워드 · 한글 등)은 본문을 읽지 못합니다. PDF · 텍스트 · 엑셀 · 이미지로 다시 붙여 달라고 안내하세요." }
+  if (kind === "other") return { name: file.name, kind, raw: null, note: "이 형식(워드 등)은 본문을 읽지 못합니다. PDF · 한글 · 텍스트 · 엑셀 · 이미지로 다시 붙여 달라고 안내하세요." }
   if (file.size > ATTACH_READ_MAX_BYTES) {
     const note = `${Math.round(file.size / 1024 / 1024)}MB 라 열지 않았습니다(상한 ${ATTACH_READ_MAX_BYTES / 1024 / 1024}MB).`
     return kind === "image" ? { name: file.name, kind, image: null, note } : { name: file.name, kind, raw: null, note }
@@ -34,6 +35,10 @@ export async function readAttachment(file: { id: string; name: string; path: str
     if (kind === "pdf") {
       const { text, totalPages } = await extractText(new Uint8Array(buf), { mergePages: true })
       return { name: file.name, kind, raw: text ? `(${totalPages}쪽)\n${text}` : "" }
+    }
+    if (kind === "hwp") {
+      const { text, pages } = await hwpToText(new Uint8Array(buf))
+      return { name: file.name, kind, raw: text ? `(${pages}쪽)\n${text}` : "" }
     }
     return { name: file.name, kind, raw: buf.toString("utf8") }
   } catch (err) {
