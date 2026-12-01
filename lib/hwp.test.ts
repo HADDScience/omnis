@@ -3,7 +3,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { hwpToText, isHwpName, tidyHwpText, wasmPath } from "./hwp"
+import { boldRanges, buildHwp, hwpToText, isHwpName, tidyHwpText, verifyHwp, wasmPath } from "./hwp"
 
 async function makeDoc(lines: string[]): Promise<{ hwp: Uint8Array; hwpx: Uint8Array }> {
   await hwpToText(new Uint8Array()).catch(() => null) // wasm 초기화(빈 바이트는 던진다)
@@ -52,4 +52,40 @@ test("직접 만든 HWP(5.x) 와 HWPX 의 본문 · 표 칸 글을 순서대로 
 
 test("깨진 파일은 던진다 — 부르는 쪽이 「열지 못했다」 로 바꾼다", async () => {
   await assert.rejects(hwpToText(new TextEncoder().encode("한글 파일이 아님")))
+})
+
+test("**굵게** 구간 — 표시를 걷고 글자 위치를 돌려준다", () => {
+  assert.deepEqual(boldRanges("완료 **3건** 과 **진행**"), { plain: "완료 3건 과 진행", bold: [[3, 5], [8, 10]] })
+  assert.deepEqual(boldRanges("굵게 없음 ** 홀로"), { plain: "굵게 없음 ** 홀로", bold: [] })
+})
+
+test("만들기 — 제목 · 소제목 · 목록 · 표 · 문단 순서대로, 표 뒤 글도 이어진다", async () => {
+  const buf = await buildHwp("가상 주간 보고", [
+    { type: "heading", level: 1, text: "이번 주" },
+    { type: "bullet", text: "인증 탭 **완료**" },
+    { type: "numbered", n: 2, text: "이식 161건" },
+    { type: "table", rows: [["항목", "담당"], ["NEP", "팀장"], ["한 칸만"]] },
+    { type: "paragraph", text: "표 뒤 문단\n둘째 줄" },
+  ])
+  const v = await verifyHwp(buf, "가상 주간 보고")
+  assert.equal(v.pages, 1)
+  const { text } = await hwpToText(buf)
+  assert.equal(text, "가상 주간 보고\n\n이번 주\n• 인증 탭 완료\n2. 이식 161건\n\n항목\n담당\nNEP\n팀장\n한 칸만\n\n표 뒤 문단\n둘째 줄")
+})
+
+test("만들기 — 새 문단이 제목 · 소제목 모양을 물려받지 않는다(한컴에서 전부 가운데 · 굵게로 보이던 문제)", async () => {
+  const buf = await buildHwp("가상 제목", [{ type: "heading", level: 1, text: "소제목" }, { type: "bullet", text: "본문 **굵게** 보통" }])
+  const m = await import("@rhwp/core")
+  const doc = new m.HwpDocument(new Uint8Array(buf))
+  try {
+    const char = (p: number, o: number) => JSON.parse(doc.getCharPropertiesAt(0, p, o)) as { bold: boolean; fontSize: number }
+    const align = (p: number) => (JSON.parse(doc.getParaPropertiesAt(0, p)) as { alignment: string }).alignment
+    assert.deepEqual([char(0, 0).bold, char(0, 0).fontSize, align(0)], [true, 1600, "center"]) // 제목
+    assert.deepEqual([char(2, 0).bold, char(2, 0).fontSize, align(2)], [true, 1400, "justify"]) // 소제목
+    assert.deepEqual([char(3, 0).bold, char(3, 0).fontSize, align(3)], [false, 1000, "justify"]) // 「• 본문」
+    assert.equal(char(3, 6).bold, true) // 「굵게」
+    assert.equal(char(3, 9).bold, false) // 「보통」
+  } finally {
+    doc.free()
+  }
 })
