@@ -77,6 +77,7 @@ export async function omnisAgentWorkflow(runId: string) {
     const saved = await saveAgentPass(runId, {
       messages: result.messages,
       steps: result.steps.map((s) => ({ ...usageOf(s.usage), finishReason: s.finishReason, text: s.text })),
+      lastPass: pass === MAX_PASSES - 1,
       ...("error" in result && result.error !== undefined ? { error: String(result.error instanceof Error ? result.error.message : result.error) } : {}),
     })
     status = saved.status

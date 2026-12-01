@@ -16,6 +16,7 @@ import type { BudgetBlock } from "@/lib/ai-budget-rules"
 import { omnisAgentWorkflow } from "./workflow"
 import { approvalResponses } from "./messages"
 import { checkDecision, type StepStatus } from "./approval"
+import { chatDecision } from "./chat-approval"
 import type { WritePreview } from "./tools"
 import { toolTrail, type ToolUse } from "./tool-trail"
 import { stopRun } from "./stop"
@@ -260,6 +261,7 @@ async function attachmentsFor(input: { roomId: string; userId: string; retryOf?:
  * 옴니스 방에 묻는다 — 질문 글을 남기고 실행을 연다. content 는 새 글, retryOf 는 답을 못 받은 내 글.
  * fileIds 는 질문에 붙일 파일(POST /api/files scope=private 로 올린 것) — 질문 글에 붙이고, 모델은 이미지 · 본문을 읽는다.
  * 확인을 기다리던 앞 실행이 있으면 버린다(카드는 EXPIRED) — 새 글이 오면 앞의 제안은 낡은 것이다.
+ * 다만 그 글이 「네, 진행해 줘」「취소」 처럼 짧은 확정이면 버리지 않고 카드를 누른 것과 같이 정한다(decideByChat).
  */
 export async function startAgentTurn(input: {
   roomId: string; userId: string; content?: string; retryOf?: string; fileIds?: string[]
@@ -271,6 +273,10 @@ export async function startAgentTurn(input: {
   if (!input.retryOf && !input.content) return { ok: false, status: 400, error: "보낼 내용이 없습니다" }
   const attach = await attachmentsFor(input)
   if (!attach.ok) return { ok: false, status: attach.status, error: attach.error }
+  if (input.content && !input.retryOf && attach.ids.length === 0) {
+    const decided = await decideByChat({ roomId, userId, content: input.content })
+    if (decided) return decided
+  }
 
   // 받을지 정하고(돌고 있는 실행 · 하루 상한) 질문 글 · 실행을 만드는 것까지 한 트랜잭션 — 사람마다 잠근다.
   // 잠그지 않으면 같은 사람이 연달아 보낸 두 요청이 둘 다 「돌고 있는 실행 없음」 을 보고 동시에 실행을 연다
@@ -478,6 +484,47 @@ export async function decideAgentStep(input: { stepId: string; userId: string; d
   await prisma.agentRun.update({ where: { id: runId }, data: { workflowRunId: wf.runId } })
   const r = streamResponse(wf.runId, wf.readable, { "x-agent-run-id": runId })
   return { ok: true, card, continued: { stream: r.stream, headers: r.headers } }
+}
+
+/**
+ * 확인을 기다리는 내 제안에 글로 답했다 — 「네, 진행해 줘」 는 [확인], 「취소」 는 [취소] 와 같다(판정: lib/agent/chat-approval.ts).
+ * 판정이 null 이거나 기다리는 내 실행이 없으면 null 을 돌려 보통 묻기로 간다. 공유 세션에서 남이 연 실행은 보지 않는다(버튼과 같다).
+ * 결정은 카드마다 decideAgentStep 으로 — 요청자 · planHash · PENDING 조건부 갱신 · 비밀 차단을 버튼과 똑같이 거친다.
+ * 마지막 카드가 정해지면 같은 실행이 이어 가고, 그 스트림을 이 글의 답으로 돌려준다.
+ */
+async function decideByChat(input: { roomId: string; userId: string; content: string }): Promise<Started | Fail | null> {
+  const decision = chatDecision(input.content)
+  if (!decision) return null
+  const run = await prisma.agentRun.findFirst({
+    where: { roomId: input.roomId, userId: input.userId, status: "AWAITING_APPROVAL" },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, userId: true, steps: { where: { status: "PENDING" }, orderBy: { createdAt: "asc" } } },
+  })
+  if (!run || run.steps.length === 0) return null
+  // 하나라도 버튼으로 눌러도 안 될 카드면 글을 남기기 전에 멈춘다 — 반쯤 승인된 채로 남지 않게
+  for (const s of run.steps) {
+    const check = checkDecision({ ...s, status: s.status as StepStatus }, { userId: input.userId, ownerId: run.userId, decision, planHash: s.planHash })
+    if (!check.ok) return check
+  }
+
+  const now = new Date()
+  const [question] = await prisma.$transaction([
+    prisma.chatMessage.create({ data: { roomId: input.roomId, authorId: input.userId, content: input.content, createdAt: now } }),
+    prisma.chatRoom.update({ where: { id: input.roomId }, data: { lastMessageAt: now } }),
+  ])
+  let continued: { stream: ReadableStream; headers: Record<string, string> } | null = null
+  for (const s of run.steps) {
+    const r = await decideAgentStep({ stepId: s.id, userId: input.userId, decision, planHash: s.planHash })
+    if (r.ok && r.continued) continued = r.continued
+  }
+  // 그사이 같은 카드를 버튼으로 눌러 이어 가기가 거기서 났다 — 이 글에 붙일 스트림이 없다
+  if (!continued) return { ok: false, status: 409, error: "이미 처리된 제안입니다" }
+  return {
+    ok: true, runId: run.id,
+    question: shapeMessage({ ...question, omnisQuery: null, author: { id: input.userId, name: "" } }),
+    stream: continued.stream,
+    headers: { ...continued.headers, "x-question-id": question.id },
+  }
 }
 
 /** 새로고침 뒤 돌고 있는 실행의 스트림에 다시 붙는다(처음부터 다시 보낸다) */
