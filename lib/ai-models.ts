@@ -61,6 +61,20 @@ export function modelFor(feature: AiFeature, env: Record<string, string | undefi
 export const modelKey = (c: Pick<ModelChoice, "vendor" | "model">) => `${c.vendor}:${c.model}`
 
 /**
+ * 모델별 컨텍스트 창(토큰) — 옴니스 채팅 입력창 아래 상태 줄의 분모. key 는 modelKey 모양.
+ * 출처: developers.openai.com/api/docs/models/<모델>.md, 2026-12-01 확인 — 세 모델 모두 「1,050,000 context window ·
+ * Maximum input tokens: 922,000 · 128,000 max output tokens」. 확인하지 않은 모델은 넣지 않는다(상태 줄이 비율 없이 토큰 수만 보인다).
+ */
+export const MODEL_CONTEXT_TOKENS: Record<string, number> = {
+  "openai:gpt-6.1-sol": 1_050_000,
+  "openai:gpt-6.1-terra": 1_050_000,
+  "openai:gpt-6-luna": 1_050_000,
+}
+
+/** 표에 없으면 null */
+export const contextWindowFor = (key: string): number | null => MODEL_CONTEXT_TOKENS[key] ?? null
+
+/**
  * 에이전트 실행당 상한. 확인 뒤 이어 간 것까지 한 실행으로 센다.
  * 모델 호출 수(턴)로는 자르지 않는다 — 실제 제약인 비용과 컨텍스트 창만 본다. 닿기 직전에 도구를 끄고
  * 그때까지 찾은 결과로 답하게 한다(lib/agent/limits.ts wrapUpReason)
