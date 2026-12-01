@@ -179,6 +179,8 @@ export const TOOL_LABEL: Record<string, string> = {
   column_draft_action: "칼럼 초안",
   list_files: "파일 보는 중",
   browse_nas: "NAS 보는 중",
+  search_nas: "NAS 에서 찾는 중",
+  read_nas_file: "NAS 파일 읽는 중",
   link_nas_file: "NAS 파일 잇기",
   list_omnis_cards: "지식 카드 목록",
   get_omnis_card: "지식 카드",
