@@ -120,6 +120,7 @@ import { findOrCreateProduct } from "@/lib/project-resolve"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { assignmentTargets } from "@/lib/notify-rules"
 import * as XLSX from "xlsx"
+import { hwpToText, isHwpName } from "@/lib/hwp"
 import { PUBLIC_FILE_WHERE, visibleFileWhere } from "@/lib/file-access"
 import { listCalendarText } from "@/lib/calendar/agent-tool"
 import { findVisibleFile } from "@/lib/file-access-server"
@@ -416,8 +417,8 @@ export const OMNIS_TOOLS = [
   {
     name: "read_file",
     description: [
-      "첨부 파일을 읽는다. 텍스트(md·csv·txt·json …)는 본문, 엑셀(xlsx·xls)은 시트별 CSV, 이미지는 이미지로 돌려준다.",
-      "PDF·워드·한글처럼 여기서 풀지 못하는 형식은 10분짜리 내려받기 링크를 준다 — 셸이 있으면 curl 로 받아 연다.",
+      "첨부 파일을 읽는다. 텍스트(md·csv·txt·json …)는 본문, 엑셀(xlsx·xls)은 시트별 CSV, 한글(hwp·hwpx)은 본문 글, 이미지는 이미지로 돌려준다.",
+      "PDF·워드처럼 여기서 풀지 못하는 형식은 10분짜리 내려받기 링크를 준다 — 셸이 있으면 curl 로 받아 연다.",
       "file 은 get_task 의 첨부 목록에 나오는 파일 ID. ID 를 모르면 task 와 name(일부)으로 찾는다.",
     ].join(" "),
     inputSchema: {
@@ -1539,10 +1540,11 @@ async function findFile(
 function fileKind(
   name: string,
   mimeType: string
-): "text" | "sheet" | "image" | "other" {
+): "text" | "sheet" | "hwp" | "image" | "other" {
   const ext = name.split(".").pop()?.toLowerCase() ?? ""
   const m = mimeType.split(";")[0].trim()
   if (ext === "xlsx" || ext === "xls") return "sheet"
+  if (isHwpName(name)) return "hwp"
   if (/^image\/(png|jpeg|gif|webp)$/.test(m)) return "image"
   if (
     m.startsWith("text/") ||
@@ -2322,6 +2324,15 @@ export async function runTool(
           (s) => `## ${s}\n${XLSX.utils.sheet_to_csv(wb.Sheets[s])}`
         ).join("\n\n")
         return { text: `${head}\n\n${clip(body)}` }
+      }
+      if (kind === "hwp") {
+        try {
+          const { text, pages } = await hwpToText(new Uint8Array(buf))
+          return { text: `${head}\n\n(${pages}쪽 · 한글 본문 글)\n${clip(text) || "(본문에 글자가 없습니다)"}` }
+        } catch (err) {
+          console.error("[mcp] 한글 본문 읽기 실패", f.id, err)
+          return { error: "한글 파일을 열지 못했습니다(암호가 걸렸거나 깨진 파일일 수 있습니다)." }
+        }
       }
       return { text: `${head}\n\n${clip(buf.toString("utf8"))}` }
     }

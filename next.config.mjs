@@ -8,6 +8,9 @@ import { collectLicenses, collectUpdates } from "./lib/app-info-build.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
+// 한글 읽기(lib/hwp.ts)가 fs 로 여는 rhwp wasm(28MB). pnpm 은 node_modules/@rhwp/core 를 .pnpm 아래로 잇는 링크라 두 자리를 다 적는다
+const RHWP_WASM = ["./node_modules/@rhwp/core/rhwp_bg.wasm", "./node_modules/.pnpm/@rhwp+core@*/node_modules/@rhwp/core/rhwp_bg.wasm"]
+
 // 앱 정보의 버전 표시(마이 > 앱 정보, lib/app-version.ts) — package 버전과 빌드 시각을 번들에 싣는다
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "package.json"), "utf8"))
 
@@ -70,9 +73,13 @@ const nextConfig = {
    * 실행이 RUNNING 에 멈췄다. 로컬 dev · next start 는 디스크에서 엔진을 찾아 드러나지 않았다.
    */
   outputFileTracingIncludes: {
-    "/.well-known/workflow/**": ["./generated/prisma/**/*.node", "./generated/prisma/schema.prisma"],
+    // 앱 AI 의 read_file(옴니스 방 단계)도 한글을 연다 — rhwp wasm 을 함께 싣는다(lib/hwp.ts)
+    "/.well-known/workflow/**": ["./generated/prisma/**/*.node", "./generated/prisma/schema.prisma", ...RHWP_WASM],
     // 면접자료 PDF(lib/hr/interview-pack-server.ts)가 읽는 글꼴 — fs 로 읽어 파일 추적이 따라가지 못한다
     "/api/hr/**": ["./assets/fonts/*.ttf"],
+    // 한글(HWP · HWPX) 본문 읽기 — 질문 첨부(/api/agent) · MCP read_file(/api/ip-mcp). fs 로 읽어 추적이 따라가지 못한다
+    "/api/agent/**": RHWP_WASM,
+    "/api/ip-mcp/**": RHWP_WASM,
   },
   typescript: {
     ignoreBuildErrors: false,
