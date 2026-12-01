@@ -25,6 +25,7 @@ const LEGACY = "폐기된 기능(#12) — 화면 · AI 모두 쓰지 않는다"
 const AIHELP = "화면 안에서 AI 를 부르는 보조 입구(초안 구조화 · 번역 · 설문 진행) — AI 가 다시 AI 를 부르지 않는다"
 const NOSCREEN = "API 만 있고 화면이 부르지 않는다(옛 hadd-ip 입구) — 화면에 없는 기능은 도구로 만들지 않는다(#248)"
 const HRFILE = "채용 지원서 파일(이력서 · 포트폴리오) — 개인정보라 AI 에 보내지 않는다(결정 D8). 목록 · 단계 · 이름은 list_applications"
+const HRSUMMARY = "지원자 AI 요약 만들기 — 화면 버튼이 부르는 AI 보조 입구(AI 가 다시 AI 를 부르지 않는다). 결과는 지원서 화면 · 면접자료 PDF 로만 본다"
 const HRACCESS = "채용 지원서를 볼 사람(채용 담당) — 개인정보 열람 권한이라 관리자가 화면에서 정하고, AI 가 바꾸지 않는다"
 const STAFFASSET = "서명 · 직인 원본 이미지 — 관리자 화면에서만 다룬다. 도구로 열지는 사용자 판단 대기(#248 보고서)"
 
@@ -162,6 +163,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "hr/applications/[id]/files/[slot] GET": system(HRFILE),
   "hr/applications/[id] PATCH": ["change_application_stage"],
   "hr/applications/[id]/interview-pack GET": ["get_interview_pack"],
+  "hr/applications/[id]/summary POST": system(HRSUMMARY),
   "hr/jobs/[slug]/interview-pack GET": ["get_interview_pack"],
   "hr/jobs/[slug] PATCH": ["update_job_posting"],
   "hr/reviewers GET": system(HRACCESS),

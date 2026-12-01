@@ -29,6 +29,7 @@ export async function purgeApplication(id: string, why: string, actorId: string 
   await prisma.$transaction([
     prisma.jobApplication.update({ where: { id }, data: { ...PURGED_FIELDS, interests: [], purgedAt: now } }),
     prisma.jobApplicationFile.updateMany({ where: { applicationId: id }, data: { fileName: null, deletedAt: now } }),
+    prisma.jobApplicationSummary.deleteMany({ where: { applicationId: id } }),
     prisma.jobApplicationEvent.updateMany({ where: { applicationId: id }, data: { note: null } }),
     prisma.jobApplicationEvent.create({ data: { applicationId: id, actorId, note: why } }),
     prisma.notification.deleteMany({ where: { entityId: id, type: "job_application" } }),

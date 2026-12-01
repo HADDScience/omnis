@@ -3,8 +3,8 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import { PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts } from "pdf-lib"
-import { buildApplicantPack, buildBundle, canPack, readOutline, wrap, type PackApplicant, type PackFonts } from "./interview-pack"
+import { PDFArray, PDFDocument, PDFName, PDFRawStream, StandardFonts, degrees } from "pdf-lib"
+import { buildApplicantPack, buildBundle, canPack, fitOnA4, normRotation, readOutline, wrap, type PackApplicant, type PackFonts } from "./interview-pack"
 
 const dir = join(process.cwd(), "assets/fonts")
 const fonts: PackFonts = {
@@ -13,10 +13,14 @@ const fonts: PackFonts = {
   extraBold: readFileSync(join(dir, "NanumSquare_acEB.ttf")),
 }
 
-async function fakePdf(pages: number) {
+async function fakePdf(pages: number, size: [number, number] = [595, 842], rotate = 0) {
   const d = await PDFDocument.create()
   const f = await d.embedFont(StandardFonts.Helvetica)
-  for (let i = 0; i < pages; i++) d.addPage([595, 842]).drawText(`fake page ${i + 1}`, { x: 50, y: 780, size: 20, font: f })
+  for (let i = 0; i < pages; i++) {
+    const pg = d.addPage(size)
+    pg.drawText(`fake page ${i + 1}`, { x: 50, y: size[1] - 62, size: 20, font: f })
+    if (rotate) pg.setRotation(degrees(rotate))
+  }
   return d.save()
 }
 
@@ -108,4 +112,60 @@ test("묶음 표지 — 적어 둔 면접 정보가 있으면 표지에 줄이 �
   }
   assert.equal(await coverBytes(none.bytes), await coverBytes(plain.bytes))
   assert.ok((await coverBytes(withMeta.bytes)) > (await coverBytes(plain.bytes)))
+})
+
+const A4W = 210 * 72 / 25.4
+const A4H = 297 * 72 / 25.4
+const near = (a: number, b: number) => Math.abs(a - b) < 0.01
+
+test("모든 쪽 A4 세로 — 가로 · 레터 · 큰 쪽 · 돌린 쪽 모두 A4 로, 쪽수 · 책갈피는 그대로", async () => {
+  const r = await buildApplicantPack(
+    { applicant: who(1), files: [
+      { label: "이력서", fileName: "resume.pdf", size: 1, bytes: await fakePdf(1, [842, 595]) },
+      { label: "포트폴리오", fileName: "portfolio.pdf", size: 1, bytes: await fakePdf(3, [1920, 1080], 90) },
+    ] },
+    "[시험용] 인턴", fonts,
+  )
+  const doc = await PDFDocument.load(r.bytes)
+  assert.equal(doc.getPageCount(), 5)
+  for (const pg of doc.getPages()) {
+    const { width, height } = pg.getSize()
+    assert.ok(near(width, A4W) && near(height, A4H), `${width}x${height}`)
+    assert.equal(pg.getRotation().angle, 0)
+  }
+  assert.deepEqual(readOutline(doc).map((b) => b.page), [0, 1, 2])
+})
+
+test("A4 맞춤 — 원래 비율로 줄이고 잘리지 않는다, 작은 쪽은 키우지 않는다", () => {
+  const inside = (w: number, h: number, r: number) => {
+    const f = fitOnA4(w, h, r)
+    // 돌린 뒤 보이는 상자의 네 꼭짓점이 A4 안에 있어야 한다
+    const rad = (f.rotate * Math.PI) / 180
+    const pts = [[0, 0], [w, 0], [0, h], [w, h]].map(([px, py]) => [f.x + f.scale * (px * Math.cos(rad) - py * Math.sin(rad)), f.y + f.scale * (px * Math.sin(rad) + py * Math.cos(rad))])
+    return { f, ok: pts.every(([x, y]) => x > -0.01 && y > -0.01 && x < A4W + 0.01 && y < A4H + 0.01) }
+  }
+  for (const r of [0, 90, 180, 270]) for (const [w, h] of [[842, 595], [1920, 1080], [612, 792], [595.28, 841.89], [300, 200]]) {
+    const { f, ok } = inside(w, h, r)
+    assert.ok(ok, `${w}x${h} r${r}`)
+    assert.ok(f.scale <= 1)
+  }
+  assert.equal(fitOnA4(300, 200, 0).scale, 1)
+  assert.ok(near(fitOnA4(1920, 1080, 0).scale, A4W / 1920))
+  assert.deepEqual([450, -90, 180, 0].map(normRotation), [90, 270, 180, 0])
+})
+
+test("AI 요약 칸 — 있으면 요약 쪽에 그려지고, 쪽수는 늘지 않는다", async () => {
+  const sum = { summary: "세포배양 실험을 해 봤고 데이터 분석 교육을 듣고 있음", keywords: ["세포배양", "RT-PCR"], track: "AI 기반 바이오 연구", trackReason: "3D 배양 데이터를 다루고 싶다고 썼음", questions: ["2D 와 3D 는 무엇이 다를까요?", "가장 어려웠던 실험은?"] }
+  const plain = await buildApplicantPack({ applicant: who(1), files: [] }, "[시험용] 인턴", fonts)
+  const withSum = await buildApplicantPack({ applicant: who(1, { summary: sum }), files: [] }, "[시험용] 인턴", fonts)
+  const long = await buildApplicantPack({ applicant: who(1, { summary: sum, motivation: "길게 쓴 지원 동기 ".repeat(300) }), files: [] }, "[시험용] 인턴", fonts)
+  assert.equal(withSum.pages, 1)
+  assert.equal(long.pages, 1)
+  const len = async (b: Uint8Array) => {
+    const d = await PDFDocument.load(b)
+    const c = d.context.lookup(d.getPage(0).node.get(PDFName.of("Contents")))
+    const streams = c instanceof PDFArray ? c.asArray().map((x) => d.context.lookup(x)) : [c]
+    return streams.reduce((n, st) => n + ((st as PDFRawStream).contents?.length ?? 0), 0)
+  }
+  assert.ok((await len(withSum.bytes)) > (await len(plain.bytes)))
 })

@@ -5,6 +5,7 @@ import { Download04Icon } from "@hugeicons/core-free-icons"
 
 import { Header } from "@/components/layout/header"
 import { NotReviewer } from "@/components/hr/not-reviewer"
+import { ApplicationSummary, type SummaryView } from "@/components/hr/application-summary"
 import { auth } from "@/lib/auth"
 import { writeActivity } from "@/lib/api"
 import { apiUrl } from "@/lib/base-path"
@@ -12,6 +13,8 @@ import { isHrReviewer } from "@/lib/hr/reviewers"
 import { getApplication } from "@/lib/hr/queries"
 import { SLOT_LABEL, STAGE_LABEL, interestLabel, purgeDeadline, slotParam } from "@/lib/hr/rules"
 import { canPack } from "@/lib/hr/stage-label"
+import { loadJobTracks } from "@/lib/hr/job-tracks"
+import { readSources, trackLabel } from "@/lib/hr/summary"
 
 export const metadata: Metadata = { title: "지원서" }
 export const dynamic = "force-dynamic"
@@ -52,6 +55,20 @@ export default async function HrApplicationPage({ params }: Props) {
   })
 
   const purged = !!app.purgedAt
+  const s = app.aiSummary
+  let summaryView: SummaryView | null = null
+  if (s && !purged) {
+    const tracks = await loadJobTracks(app.jobSlug)
+    const read = readSources(s.sources).map((x) => (x.status === "read" ? `${x.label}${x.truncated ? "(앞부분)" : ""}` : `${x.label}(못 읽음)`))
+    summaryView = {
+      summary: s.summary,
+      keywords: s.keywords,
+      trackLabel: trackLabel(s.track, tracks),
+      trackReason: s.trackReason,
+      questions: s.questions,
+      meta: `${dateTime.format(s.updatedAt)} · 근거 ${read.join(" · ")}`,
+    }
+  }
   const deadline = purgeDeadline(app)
   const fields: [string, string | null][] = [
     ["이름", app.name],
@@ -102,6 +119,8 @@ export default async function HrApplicationPage({ params }: Props) {
           </section>
         ) : (
           <>
+            <ApplicationSummary applicationId={app.id} view={summaryView} />
+
             <section className={SECTION} aria-labelledby="hr-app-fields">
               <h2 id="hr-app-fields" className="mb-3 text-[13px] font-semibold text-muted-foreground">지원자</h2>
               <dl className="grid grid-cols-[6.5rem_1fr] gap-x-3 gap-y-2 text-sm">

@@ -42,6 +42,7 @@ export async function getApplication(id: string) {
     include: {
       files: { orderBy: { slot: "asc" } },
       events: { orderBy: { createdAt: "asc" } },
+      aiSummary: true,
     },
   })
 }
