@@ -5,7 +5,7 @@
 // 옴니스 글의 작성자는 시스템 계정(id "system"), 출처는 OmnisQuery 에 있고 글이 omnisQueryId 로 가리킨다.
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
-import { askOmnisRoute, type AskSource } from "@/lib/omnis-ask"
+import { askOmnisRoute, OMNIS_ROOM_TIME_BUDGET_MS, type AskSource } from "@/lib/omnis-ask"
 import { buildOmnisHistory, HISTORY_MAX_MESSAGES } from "@/lib/omnis-history"
 import { getSystemUserId, SYSTEM_USER_ID } from "@/lib/system-user"
 
@@ -121,7 +121,8 @@ export async function askInOmnisRoom(input: {
 
   let result: Awaited<ReturnType<typeof askOmnisRoute>>
   try {
-    result = await askOmnisRoute(question.content, userId, { history, endpoint: "omnisAsk.room" })
+    // 라우트(app/api/chat/rooms/[roomId]/ask) maxDuration 60초 — 앞뒤 DB 몫을 남긴다
+    result = await askOmnisRoute(question.content, userId, { history, endpoint: "omnisAsk.room", timeBudgetMs: OMNIS_ROOM_TIME_BUDGET_MS })
   } catch (err) {
     console.error("[omnis-room] 답 생성 실패", { roomId, err })
     const limit = err instanceof Error && /한도/.test(err.message)

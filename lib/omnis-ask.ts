@@ -8,7 +8,7 @@ import type { Prisma } from "@/generated/prisma/client"
 import { assigneeLabel } from "@/lib/task-assignees"
 import { retrieveContext, retrieveHybrid, type EmbeddingSource, type RetrievedChunk } from "@/lib/embeddings"
 import { stockBalance, quoteTotals, QUOTE_STATUS_LABEL } from "@/lib/crm"
-import { answerWithOmnis, runGeminiToolLoop, type GeminiFunctionDeclaration, type ToolLoopUsage } from "@/lib/ai"
+import { answerWithOmnis, runGeminiToolLoop, type GeminiFunctionDeclaration, type ToolLoopResult, type ToolLoopUsage } from "@/lib/ai"
 import { writeActivity } from "@/lib/api"
 import { listCases, listOpenTurns } from "@/lib/ip-data"
 import type { OmnisTurn } from "@/lib/omnis-history"
@@ -259,6 +259,8 @@ export interface AskMeta {
   /** 전체 · 모델 호출 합계 · 도구(검색·DB) 합계 */
   ms: { total: number; llm: number; tools: number }
   trace: { step: number; tool: string; args: Record<string, unknown>; resultChars: number; ms: number }[]
+  /** 시간 · 컨텍스트 · 예산에 가까워 도구를 끊고 마무리했으면 그 까닭과 방법(lib/ai.ts ToolLoopResult) */
+  wrappedUp?: ToolLoopResult["wrappedUp"]
 }
 
 export interface AskResult {
@@ -288,7 +290,19 @@ export interface RouteOptions {
   history?: OmnisTurn[]
   /** 사용량(GeminiUsage) 기록 이름. 메신저 방은 "omnisAsk.room" 으로 따로 센다 */
   endpoint?: string
+  /**
+   * 이 질문에 쓸 수 있는 시간(ms) — 부르는 라우트의 maxDuration 에서 저장·응답 몫을 뺀 값.
+   * 도구 루프는 단계 수가 아니라 이 시간 · 컨텍스트 · AI 예산에 닿기 직전에 멈추고 찾은 결과로 답한다(lib/tool-loop-guard.ts)
+   */
+  timeBudgetMs?: number
 }
+
+/**
+ * 질문 시간 예산 기본값 — 오른쪽 패널(app/api/omnis/ask, maxDuration 120)과 MCP ask_omnis(app/api/ip-mcp, Vercel 기본 300초).
+ * 메신저 옴니스 방은 라우트가 60초라 OMNIS_ROOM_TIME_BUDGET_MS 를 넘긴다
+ */
+export const ASK_TIME_BUDGET_MS = 100_000
+export const OMNIS_ROOM_TIME_BUDGET_MS = 45_000
 
 /** 질문 한 번 — 검색·생성·기록까지. 실패는 그대로 던진다(호출자가 응답 형식을 정한다). */
 export async function askOmnis(question: string, userId: string): Promise<AskResult> {
@@ -461,15 +475,17 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
   const today = `${seoulDayLabel(new Date())} · 시간대 Asia/Seoul`
   const history = opts.history ?? []
   const loop = await runGeminiToolLoop(routeSystemPrompt(today, user.name, history.length > 0), question, tools, runOne, {
-    model, thinking, maxSteps: 6, endpoint: opts.endpoint ?? "omnisAsk.route", userId, history,
+    model, thinking, endpoint: opts.endpoint ?? "omnisAsk.route", userId, history,
+    deadlineAt: Date.now() - (performance.now() - t0) + (opts.timeBudgetMs ?? ASK_TIME_BUDGET_MS),
   })
-  const answer = loop.text || (loop.error ? `답을 정리하지 못했습니다 (${loop.error}). 질문을 더 구체적으로 바꿔 주세요.` : "관련 내용을 찾지 못했습니다.")
+  // 한도에 가까워 멈췄어도 루프가 찾은 결과로 답을 채워 온다(못 찾은 항목은 「못 찾음」). 빈 답은 도구가 아무것도 못 찾은 경우뿐이다
+  const answer = loop.text || "관련 내용을 찾지 못했습니다."
 
   const sources: AskSource[] = [...found.values()].map((c) => ({
     id: c.id, source: c.source, sourceId: c.sourceId, title: c.title, sourceLabel: SOURCE_LABEL[c.source], similarity: Math.round(c.similarity * 100),
   }))
   const meta: AskMeta = {
-    mode: "route", model, calls: loop.calls, usage: loop.usage,
+    mode: "route", model, calls: loop.calls, usage: loop.usage, ...(loop.wrappedUp ? { wrappedUp: loop.wrappedUp } : {}),
     ms: { total: Math.round(performance.now() - t0), llm: loop.llmMs, tools: loop.toolMs }, trace: loop.trace,
   }
 

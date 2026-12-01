@@ -9,7 +9,7 @@ import assert from "node:assert/strict"
 import { CALENDAR_WRITE_RULE, SOURCE_FILE_RULE, WORKS_CALENDAR_URL, agentInstructions } from "./prompt"
 import { routeSystemPrompt } from "@/lib/omnis-ask"
 
-const agent = agentInstructions({ today: "2026-10-30(금)", userName: "예시 사용자", maxTurns: 12 })
+const agent = agentInstructions({ today: "2026-10-30(금)", userName: "예시 사용자" })
 const route = routeSystemPrompt("2026-10-30(금) · 시간대 Asia/Seoul", "예시 사용자")
 
 test("일정 쓰기 규칙 — 할 수 없다 · 직접 등록 부탁 · 링크 · 「등록했다」 금지", () => {

@@ -9,7 +9,7 @@ import { WorkflowAgent, type ModelCallStreamPart } from "@ai-sdk/workflow"
 import { jsonSchema, tool, type ToolSet } from "ai"
 import { getWorkflowMetadata, getWritable } from "workflow"
 import { OmnisLanguageModel } from "./model"
-import { limitReason, spentWith, usageOf } from "./limits"
+import { limitReason, spentWith, usageOf, wrapUpFor, wrapUpNote } from "./limits"
 import { RUN_STOPPED_RESULT } from "./stop-stream"
 import { closeAgentStream, loadAgentContext, runAgentReadTool, runAgentWriteTool, saveAgentPass } from "./steps"
 
@@ -61,7 +61,14 @@ export async function omnisAgentWorkflow(runId: string) {
       // 여러 구간을 한 스트림으로 보낸다 — 닫는 것은 Workflow 가 끝날 때
       preventClose: true,
       sendFinish: false,
-      // 상한에 닿았거나, 도구가 도는 동안 사용자가 멈췄으면(도구가 RUN_STOPPED_RESULT 를 돌려준다) 모델을 더 부르지 않는다
+      // 턴 수로는 자르지 않는다. 비용 · 컨텍스트 상한에 닿기 직전이면 도구를 끄고(toolChoice none) 그때까지 찾은 결과로 답하게 한다 —
+      // 그 호출은 도구를 부를 수 없으니 답을 내고 끝난다. 찾은 것을 버리고 「범위를 좁혀」 로 끝내지 않기 위해서다(limits.ts wrapUpReason)
+      prepareStep: ({ steps }) => {
+        const reason = wrapUpFor(ctx.spent, ctx.modelKey, steps.map((s) => usageOf(s.usage)), ctx.limits)
+        return reason ? { toolChoice: "none", system: `${ctx.instructions}\n\n${wrapUpNote(reason)}` } : undefined
+      },
+      // 이미 상한을 넘었거나(마무리 호출도 못 하는 마지막 안전장치), 도구가 도는 동안 사용자가 멈췄으면
+      // (도구가 RUN_STOPPED_RESULT 를 돌려준다) 모델을 더 부르지 않는다
       stopWhen: ({ steps }) =>
         steps.some((s) => s.toolResults.some((r) => r.output === RUN_STOPPED_RESULT)) ||
         limitReason(spentWith(ctx.spent, ctx.modelKey, steps.map((s) => usageOf(s.usage))), ctx.limits) !== null,

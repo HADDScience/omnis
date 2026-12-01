@@ -6,6 +6,8 @@ import { apiError, parseJson } from "@/lib/api"
 import { askOmnis } from "@/lib/omnis-ask"
 
 export const runtime = "nodejs"
+// 도구 루프는 이 시간 안에서 멈추고 찾은 결과로 답한다(lib/omnis-ask.ts ASK_TIME_BUDGET_MS = 100초)
+export const maxDuration = 120
 
 const askSchema = z.object({
   question: z

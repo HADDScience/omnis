@@ -7,8 +7,21 @@ import {
 import {
   assertGeminiUsageAllowed,
   estimateGeminiTokens,
+  GeminiQuotaError,
   recordGeminiUsage,
 } from "@/lib/gemini-usage"
+import {
+  callTimeoutMs,
+  canFinalizeInTime,
+  contextCause,
+  fallbackAnswer,
+  finalizeTimeoutMs,
+  timeCause,
+  wrapUpInstruction,
+  type LoopClock,
+  type ToolTraceItem,
+  type WrapUpCause,
+} from "@/lib/tool-loop-guard"
 import { KNOWLEDGE_CATEGORIES, matchCategory } from "@/lib/knowledge-categories"
 
 const GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -758,21 +771,33 @@ export interface ToolLoopResult {
   /** 모델 호출에 걸린 시간 합계(ms) · 도구 실행 시간 합계(ms) */
   llmMs: number
   toolMs: number
-  /** 단계 한도 안에 답을 못 냈으면 이유 */
-  error?: string
+  /**
+   * 시간 · 컨텍스트 · 예산에 가까워 도구를 끊고 마무리했으면 그 까닭. 답(text)은 그래도 채워 돌려준다 —
+   * 마무리 호출이 답을 만들었으면 "model", 그것도 못 해 찾은 결과를 그대로 묶었으면 "raw"
+   */
+  wrappedUp?: { cause: WrapUpCause; by: "model" | "raw" }
 }
 
 export interface ToolLoopOptions {
   model?: string
   /** 2.5 계열은 budget(0 = 끔), 3.x 계열은 level */
   thinking?: { budget?: number; level?: "minimal" | "low" | "medium" | "high" }
-  maxSteps?: number
   temperature?: number
   endpoint?: string
   userId?: string
   /** 이번 질문 앞의 대화(오래된 것 → 최근). user 로 시작해 model 로 끝나고 번갈아 와야 한다 — lib/omnis-history.ts 가 맞춘다 */
   history?: { role: "user" | "model"; text: string }[]
+  /**
+   * 이 시각(Date.now 기준 ms)까지 답을 돌려줘야 한다 — 부르는 라우트의 maxDuration 에서 저장 몫을 뺀 값.
+   * 다음 단계와 마무리 호출을 할 시간이 남지 않으면 도구를 끊고 마무리한다. 단계 수로는 자르지 않는다
+   */
+  deadlineAt?: number
+  /** 모델의 컨텍스트 창(토큰). 보낼 프롬프트가 그 85% 에 닿으면 마무리한다. 기본은 Gemini 3 계열 1,048,576 */
+  contextTokens?: number
 }
+
+const GEMINI_CONTEXT_TOKENS = 1_048_576
+const TOOL_RESULT_MAX_CHARS = 12_000
 
 type GeminiPart = Record<string, unknown> & {
   text?: string
@@ -784,6 +809,13 @@ type GeminiPart = Record<string, unknown> & {
  * 시스템 지시 + 도구 목록으로 질문을 풀 때까지 모델과 도구를 번갈아 부른다.
  * 도구 실행은 호출자가 준다(runTool). 모델이 낸 parts 는 thoughtSignature 까지 그대로 되돌려 보낸다 —
  * Gemini 3 는 함수 호출 뒤 그 서명이 없으면 거절한다.
+ *
+ * 단계 수 상한은 두지 않는다. 대신 실제 제약에 닿기 직전에 멈춘다(lib/tool-loop-guard.ts):
+ * - 시간: deadlineAt 까지 「다음 단계 + 마무리 호출」 몫이 남지 않으면
+ * - 컨텍스트: 보낼 프롬프트가 contextTokens 의 85% 에 닿으면
+ * - 예산: 「이번 호출 + 마무리 호출」 을 하면 일일 한도를 넘게 되면
+ * 멈출 때는 도구를 끈 마무리 호출로 그때까지 찾은 결과로 답하고, 못 찾은 항목은 「못 찾음」 으로 적게 한다.
+ * 마무리 호출도 못 하면 찾은 결과를 그대로 묶어 돌려준다 — 빈 답으로 버리지 않는다.
  */
 export async function runGeminiToolLoop(
   system: string,
@@ -796,10 +828,11 @@ export async function runGeminiToolLoop(
   if (!apiKey) throw new Error("GEMINI_API_KEY가 설정되지 않았습니다")
   const model = opts.model ?? "gemini-3.8-flash"
   const endpoint = opts.endpoint ?? "toolLoop"
-  const maxSteps = opts.maxSteps ?? 6
+  const contextTokens = opts.contextTokens ?? GEMINI_CONTEXT_TOKENS
   const generationConfig: Record<string, unknown> = { temperature: opts.temperature ?? 0.2, maxOutputTokens: 4096 }
   if (opts.thinking?.budget !== undefined) generationConfig.thinkingConfig = { thinkingBudget: opts.thinking.budget }
   else if (opts.thinking?.level) generationConfig.thinkingConfig = { thinkingLevel: opts.thinking.level.toUpperCase() }
+  const declarations = tools.map((t) => (t.parameters ? { ...t, parameters: geminiSchema(t.parameters) as Record<string, unknown> } : t))
 
   const contents: { role: "user" | "model"; parts: GeminiPart[] }[] = [
     ...(opts.history ?? []).map((h) => ({ role: h.role, parts: [{ text: h.text }] as GeminiPart[] })),
@@ -807,20 +840,26 @@ export async function runGeminiToolLoop(
   ]
   const usage: ToolLoopUsage = { promptTokens: 0, candidateTokens: 0, thinkingTokens: 0, cachedTokens: 0 }
   const trace: ToolLoopResult["trace"] = []
+  const found: ToolTraceItem[] = []
   let calls = 0
   let llmMs = 0
   let toolMs = 0
+  let maxLlmMs = 0
+  let maxToolTurnMs = 0
+  const clock = (): LoopClock => ({ now: Date.now(), deadlineAt: opts.deadlineAt, maxLlmMs, maxToolTurnMs })
+  const done = (text: string, extra: Partial<ToolLoopResult> = {}): ToolLoopResult =>
+    ({ text, usage, calls, trace, llmMs: Math.round(llmMs), toolMs: Math.round(toolMs), ...extra })
 
-  for (let step = 1; step <= maxSteps; step++) {
-    const body = JSON.stringify({
-      systemInstruction: { parts: [{ text: system }] },
-      contents,
-      tools: [{ functionDeclarations: tools.map((t) => (t.parameters ? { ...t, parameters: geminiSchema(t.parameters) as Record<string, unknown> } : t)) }],
-      toolConfig: { functionCallingConfig: { mode: "AUTO" } },
-      generationConfig,
-    })
-    await assertGeminiUsageAllowed({ endpoint, userId: opts.userId, estimatedTokens: estimateGeminiTokens([body]) + 4096 })
+  const bodyOf = (mode: "AUTO" | "NONE") => JSON.stringify({
+    systemInstruction: { parts: [{ text: system }] },
+    contents,
+    tools: [{ functionDeclarations: declarations }],
+    toolConfig: { functionCallingConfig: { mode } },
+    generationConfig,
+  })
 
+  /** 모델 한 번. 일시 오류(503 · 429)는 다시 시도한다 */
+  const callModel = async (body: string, timeoutMs: number): Promise<GeminiPart[]> => {
     const t0 = performance.now()
     let res: Response | undefined
     let lastErr = ""
@@ -829,7 +868,7 @@ export async function runGeminiToolLoop(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-        signal: AbortSignal.timeout(GEMINI_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
       if (res.ok) break
       lastErr = await res.text()
@@ -841,7 +880,9 @@ export async function runGeminiToolLoop(
       await new Promise((r) => setTimeout(r, Math.min(2000 * (attempt + 1), 9000)))
     }
     if (!res?.ok) throw new Error(`Gemini API 오류 (${endpoint}): ${lastErr}`)
-    llmMs += performance.now() - t0
+    const ms = performance.now() - t0
+    llmMs += ms
+    maxLlmMs = Math.max(maxLlmMs, ms)
     calls++
 
     const data = (await res.json()) as {
@@ -860,17 +901,56 @@ export async function runGeminiToolLoop(
         console.error("[gemini-usage] 사용량 기록 실패", { endpoint, err })
       }
     }
+    return data.candidates?.[0]?.content?.parts ?? []
+  }
+  const textOf = (parts: GeminiPart[]) => parts.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim()
 
-    const parts = data.candidates?.[0]?.content?.parts ?? []
-    const callsInTurn = parts.filter((p) => p.functionCall)
-    if (callsInTurn.length === 0) {
-      const text = parts.filter((p) => !p.thought).map((p) => p.text ?? "").join("").trim()
-      return { text, usage, calls, trace, llmMs: Math.round(llmMs), toolMs: Math.round(toolMs) }
+  /**
+   * 도구를 끄고 한 번 더 — 그때까지 찾은 결과로 답하게 한다. 지시는 마지막 user 턴(도구 결과)에 붙인다.
+   * 마무리도 못 하면(시간 · 예산 부족, 호출 실패) 찾은 결과를 그대로 묶는다
+   */
+  const wrapUp = async (cause: WrapUpCause, budgetOk: boolean): Promise<ToolLoopResult> => {
+    if (budgetOk && canFinalizeInTime(clock())) {
+      contents[contents.length - 1].parts.push({ text: wrapUpInstruction(cause) })
+      try {
+        const text = textOf(await callModel(bodyOf("NONE"), finalizeTimeoutMs(clock(), GEMINI_TIMEOUT_MS)))
+        if (text) return done(text, { wrappedUp: { cause, by: "model" } })
+      } catch (err) {
+        console.error("[tool-loop] 마무리 호출 실패 — 찾은 결과를 그대로 돌려준다", { endpoint, cause, err: String(err).slice(0, 300) })
+      }
     }
+    return done(fallbackAnswer(cause, found), { wrappedUp: { cause, by: "raw" } })
+  }
+
+  for (let step = 1; ; step++) {
+    const body = bodyOf("AUTO")
+    const estimated = estimateGeminiTokens([body]) + 4096
+
+    // 도구 결과가 하나라도 있어야 마무리할 거리가 있다. 첫 호출 전이면 예전처럼 그대로 진행·실패한다
+    if (step > 1) {
+      const cause = timeCause(clock()) ?? contextCause(estimated, contextTokens)
+      if (cause) return wrapUp(cause, await quotaAllows(endpoint, opts.userId, estimated))
+      // 이번 호출과 마무리 호출을 둘 다 할 예산이 없으면 지금 마무리한다
+      if (!(await quotaAllows(endpoint, opts.userId, estimated * 2))) return wrapUp("budget", await quotaAllows(endpoint, opts.userId, estimated))
+    } else {
+      await assertGeminiUsageAllowed({ endpoint, userId: opts.userId, estimatedTokens: estimated })
+    }
+
+    let parts: GeminiPart[]
+    try {
+      parts = await callModel(body, step > 1 ? callTimeoutMs(clock(), GEMINI_TIMEOUT_MS) : GEMINI_TIMEOUT_MS)
+    } catch (err) {
+      // 마감에 맞추려 줄인 타임아웃에 걸렸으면 찾은 결과로 마무리한다. 다른 오류는 그대로 던진다
+      if (step > 1 && opts.deadlineAt !== undefined && err instanceof Error && err.name === "TimeoutError") return wrapUp("time", true)
+      throw err
+    }
+    const callsInTurn = parts.filter((p) => p.functionCall)
+    if (callsInTurn.length === 0) return done(textOf(parts))
 
     // 모델 턴은 받은 그대로(thoughtSignature 포함) 되돌리고, 도구 결과를 한 턴에 모아 보낸다.
     contents.push({ role: "model", parts })
     const responses: GeminiPart[] = []
+    let turnMs = 0
     for (const p of callsInTurn) {
       const call = { name: p.functionCall!.name, args: p.functionCall!.args ?? {} }
       const tt = performance.now()
@@ -882,13 +962,25 @@ export async function runGeminiToolLoop(
       }
       const ms = Math.round(performance.now() - tt)
       toolMs += ms
+      turnMs += ms
       trace.push({ step, tool: call.name, args: call.args, resultChars: result.length, ms })
-      responses.push({ functionResponse: { name: call.name, response: { result: result.slice(0, 12_000) } } })
+      found.push({ tool: call.name, args: call.args, excerpt: result.startsWith("오류:") ? "" : result })
+      responses.push({ functionResponse: { name: call.name, response: { result: result.slice(0, TOOL_RESULT_MAX_CHARS) } } })
     }
+    maxToolTurnMs = Math.max(maxToolTurnMs, turnMs)
     contents.push({ role: "user", parts: responses })
   }
+}
 
-  return { text: "", usage, calls, trace, llmMs: Math.round(llmMs), toolMs: Math.round(toolMs), error: `${maxSteps}단계 안에 답을 내지 못했습니다` }
+/** 일일 한도 안인가 — 한도 오류만 false, 다른 오류(DB 등)는 그대로 던진다 */
+async function quotaAllows(endpoint: string, userId: string | undefined, estimatedTokens: number): Promise<boolean> {
+  try {
+    await assertGeminiUsageAllowed({ endpoint, userId, estimatedTokens })
+    return true
+  } catch (err) {
+    if (err instanceof GeminiQuotaError) return false
+    throw err
+  }
 }
 
 // ─── 지식 카드 자동 갱신 ──────────────────────────────────────────
