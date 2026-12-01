@@ -45,6 +45,8 @@ export interface AgentCard {
   requester?: { id: string; name: string }
   /** 보는 사람이 누를 수 있는가 */
   canDecide?: boolean
+  /** 자동 승인 모드에서 서버가 승인한 카드(lib/agent/permission-mode.ts) */
+  auto?: boolean
 }
 
 /** 사람 방(@옴니스)에서 연 공유 세션이면 그 방 — 보는 사람 기준 이름(1:1 은 상대 이름) */
@@ -113,13 +115,15 @@ function shapeMessage(m: { id: string; content: string; createdAt: Date; authorI
 
 function shapeCard(s: {
   id: string; runId: string; toolName: string; status: string; preview: unknown; planHash: string
-  blockedReason: string | null; result: string | null; createdAt: Date; decidedAt: Date | null
+  blockedReason: string | null; result: string | null; createdAt: Date; decidedAt: Date | null; decidedById?: string | null
 }, requester?: { id: string; name: string }, viewerId?: string): AgentCard {
   return {
     id: s.id, runId: s.runId, toolName: s.toolName, status: s.status as StepStatus, preview: s.preview as WritePreview,
     planHash: s.planHash, blockedReason: s.blockedReason, result: s.result,
     createdAt: s.createdAt.toISOString(), decidedAt: s.decidedAt?.toISOString() ?? null,
     ...(requester ? { requester, canDecide: requester.id === viewerId } : {}),
+    // 자동 승인 — 사람 없이 승인 시각만 있다(lib/agent/store.ts savePass)
+    ...(s.decidedAt && !s.decidedById && ["APPROVED", "EXECUTED", "FAILED"].includes(s.status) ? { auto: true } : {}),
   }
 }
 
