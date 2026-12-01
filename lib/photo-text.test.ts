@@ -47,7 +47,16 @@ test("색인 글은 빈 칸을 빼고, 가림을 글 전체에 건다", () => {
 
 test("프롬프트에 업무와 대화가 들어간다", () => {
   const p = photoPrompt({ task: "부스 운영", lines: ["[10-29 10:00] 김: 부스 사진", "<<이 사진>>"] })
-  assert.match(p, /이 사진이 붙은 업무: 부스 운영/)
+  assert.match(p, /이 사진이 붙은 업무 카드 이름\(틀릴 수 있다[^)]*\): 부스 운영/)
   assert.match(p, /<<이 사진>>$/)
-  assert.match(photoPrompt({ task: null, lines: [] }), /업무: \(없음\)/)
+  assert.match(photoPrompt({ task: null, lines: [] }), /사진을 따른다\): \(없음\)/)
+})
+
+test("근거 순서 — 사진 속 글자 · 장면이 먼저, 카드 이름 · 대화는 참고, 어긋나면 사진, 확신 없으면 용도를 비운다", () => {
+  const p = photoPrompt({ task: "가 행사 부스 준비", lines: ["<<이 사진>>"] })
+  assert.match(p, /사진에 보이는 글자·장면 → 앞뒤 대화 → 업무 카드 이름/)
+  assert.match(p, /카드 이름이나 대화와 다르면 사진 쪽을 따른다/)
+  assert.match(p, /다른 행사·업무의 이름을 "업무"·"설명"·"검색어"에 옮기지 않는다/)
+  assert.match(p, /"업무"는 빈 문자열로 둔다/)
+  assert.match(p, /참고 — 이 사진이 붙은 업무 카드 이름/)
 })
