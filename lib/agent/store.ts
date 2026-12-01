@@ -18,6 +18,7 @@ import { checkExecution, planHash, type StepStatus } from "./approval"
 import { redactSecrets, secretBlockReason } from "./secrets"
 import { limitMessage, limitReason, type Spent, type StepUsage } from "./limits"
 import { approvalResponses, pendingApprovals } from "./messages"
+import { alreadyNudged, calledWriteTool, NOTHING_WRITTEN_NOTE, writePromise, writePromiseNudge } from "./chat-approval"
 import { RUN_STOPPED_RESULT } from "./stop-stream"
 import { dispatchAgentPushSafe } from "@/lib/chat-push"
 import { noticeRunEnd } from "@/lib/omnis-mention-notice"
@@ -130,6 +131,8 @@ export interface PassResult {
   messages: ModelMessage[]
   steps: PassStep[]
   error?: string
+  /** Workflow 의 마지막 구간 — 여기서 autoContinue 를 돌려주면 이어 갈 구간이 없다 */
+  lastPass?: boolean
 }
 
 async function postOmnisMessage(roomId: string, content: string, omnisQueryId?: string) {
@@ -281,8 +284,22 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
     return { autoContinue: false, status: "LIMIT" }
   }
 
+  // 「적겠습니다」 라고 하면서 이 실행에서 쓰기 도구를 하나도 부르지 않았다(2026-11-10 김아리 1:1) — 판정은 lib/agent/chat-approval.ts.
+  // 한 번 더 돌려 도구를 부르게 하고(부르면 확인 카드), 그래도 쓰지 않았으면 답 끝에 사실 한 줄을 붙인다
+  let note = ""
+  const promise = writePromise(lastText)
+  if (promise && !calledWriteTool(messages, (n) => isWriteTool(n) || isOutputTool(n))) {
+    if (!alreadyNudged(messages) && !pass.lastPass && !reason) {
+      if (!(await moveFromRunning(runId, { ...base, messages: [...messages, writePromiseNudge(promise)] as unknown as Prisma.InputJsonValue }))) {
+        return saveStopped(run, base, lastText)
+      }
+      return { autoContinue: true, status: "RUNNING" }
+    }
+    note = `\n\n${NOTHING_WRITTEN_NOTE}`
+  }
+
   const question = await prisma.chatMessage.findUnique({ where: { id: run.questionMessageId }, select: { content: true } })
-  const answer = lastText || "관련 내용을 찾지 못했습니다."
+  const answer = (lastText || "관련 내용을 찾지 못했습니다.") + note
   const sources = (run.sources as unknown as AskSource[]) ?? []
   const saved = await prisma.omnisQuery.create({
     data: { userId: run.userId, question: question?.content ?? "", answer, sources: sources as unknown as Prisma.InputJsonValue },
