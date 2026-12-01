@@ -20,6 +20,27 @@ const PPTX = FileSpecSchema.parse({
   slides: [{ title: "왜", bullets: ["대화가 지식이 된다"] }, { title: "어떻게" }],
 })
 
+const HWP = FileSpecSchema.parse({ ...DOCX, format: "hwp", file_name: "10월 보고서.hwp" })
+
+test("hwp 를 만들고 다시 열면 통과한다 — 제목 · 본문 · 표 칸 글이 그대로", async () => {
+  const buf = await buildFile(HWP)
+  const v = await verifyOfficeFile(buf, expectOf(HWP))
+  assert.equal(v.pages, 1)
+  const { hwpToText } = await import("@/lib/hwp")
+  const { text } = await hwpToText(buf)
+  for (const want of ["10월 업무 보고", "요약", "• 완료 3건", "견적", "완료", "특수문자 & < > 도 그대로"]) assert.ok(text.includes(want), want)
+  assert.ok(!text.includes("**"), "굵게 표시는 걷는다")
+  assert.equal(safeFileName(HWP.file_name, "hwp"), "10월 보고서.hwp")
+  assert.equal(specShape(HWP), `제목 「10월 업무 보고」 · 본문 ${HWP.format === "hwp" ? HWP.body.length.toLocaleString() : 0}자`)
+})
+
+test("hwp 검증 — 한글 파일이 아니거나 제목이 없으면 거부", async () => {
+  await assert.rejects(verifyOfficeFile(await buildFile(DOCX), expectOf(HWP)), /한글\(HWP 5\.x\) 파일이 아닙니다/)
+  await assert.rejects(verifyOfficeFile(await buildFile(HWP), { format: "hwp", text: "없는 제목" }), /제목을 찾지 못했습니다/)
+  const buf = await buildFile(HWP)
+  await assert.rejects(verifyOfficeFile(buf.subarray(0, Math.floor(buf.length / 2)), expectOf(HWP)), /다시 열지 못했습니다/)
+})
+
 test("docx · xlsx · pptx 를 만들고 다시 열면 통과한다", async () => {
   const d = await verifyOfficeFile(await buildFile(DOCX), expectOf(DOCX))
   assert.ok(d.xmlParts >= 5)
@@ -132,7 +153,8 @@ test("크기 한도를 넘는 요청은 카드에서 막는다 (거부되어야 
   const rows = Array.from({ length: LIMITS.rows + 1 }, (_, i) => [i])
   assert.match(specProblem({ format: "xlsx", file_name: "t", sheets: [{ name: "s", rows }] }) ?? "", /형식에 맞지 않습니다/)
   assert.match(specProblem({ format: "pptx", file_name: "t", title: "t", slides: [] }) ?? "", /slides/)
-  assert.match(specProblem({ format: "hwp", file_name: "t" }) ?? "", /형식에 맞지 않습니다/)
+  assert.match(specProblem({ format: "hwp", file_name: "t" }) ?? "", /형식에 맞지 않습니다/) // 제목 · 본문이 없다
+  assert.match(specProblem({ format: "hwpx", file_name: "t", title: "t", body: "" }) ?? "", /형식에 맞지 않습니다/)
   assert.equal(specProblem(XLSX_SPEC), null)
   assert.equal(specShape(XLSX_SPEC), "시트 2개(재고 3행 · 요약 합계 1행)")
 })

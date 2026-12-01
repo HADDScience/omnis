@@ -1,4 +1,5 @@
-// 옴니스가 만드는 파일 — docx · xlsx · pptx 를 함수 안에서 만들고, 다시 열어 검증한다.
+// 옴니스가 만드는 파일 — docx · hwp · xlsx · pptx 를 함수 안에서 만들고, 다시 열어 검증한다.
+// hwp 는 rhwp(wasm, lib/hwp.ts)로 만들고 다시 연다.
 // 순수 모듈(prisma · NAS 없음). 저장은 lib/agent/outputs.ts 가 storeVerified 에 실제 저장소를 넣어 부른다.
 // 시험: lib/agent/doc-files.test.ts
 //
@@ -14,17 +15,19 @@ import {
   AlignmentType, BorderStyle, Document, HeadingLevel, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType,
 } from "docx"
 import PptxGenJS from "pptxgenjs"
+import { buildHwp, verifyHwp } from "@/lib/hwp"
 
-export const FILE_FORMATS = ["docx", "xlsx", "pptx"] as const
+export const FILE_FORMATS = ["docx", "hwp", "xlsx", "pptx"] as const
 export type FileFormat = (typeof FILE_FORMATS)[number]
 
 export const MIME: Record<FileFormat, string> = {
   docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  hwp: "application/x-hwp",
   xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
 }
 
-export const FORMAT_LABEL: Record<FileFormat, string> = { docx: "워드 문서", xlsx: "엑셀 표", pptx: "파워포인트" }
+export const FORMAT_LABEL: Record<FileFormat, string> = { docx: "워드 문서", hwp: "한글 문서", xlsx: "엑셀 표", pptx: "파워포인트" }
 
 /** 한 파일의 크기 한도 — 모델이 끝없는 표를 넣어 함수 시간을 다 쓰지 않게. 첨부 상한(4MB)보다 훨씬 작다 */
 export const LIMITS = { bodyChars: 30_000, sheets: 10, rows: 2_000, cols: 40, cellChars: 2_000, slides: 30, bullets: 12, bulletChars: 400 }
@@ -34,6 +37,12 @@ const cell = z.union([z.string().max(LIMITS.cellChars), z.number(), z.boolean(),
 export const FileSpecSchema = z.discriminatedUnion("format", [
   z.object({
     format: z.literal("docx"),
+    file_name: z.string().min(1).max(120),
+    title: z.string().min(1).max(200),
+    body: z.string().max(LIMITS.bodyChars),
+  }),
+  z.object({
+    format: z.literal("hwp"),
     file_name: z.string().min(1).max(120),
     title: z.string().min(1).max(200),
     body: z.string().max(LIMITS.bodyChars),
@@ -249,6 +258,7 @@ export async function buildPptx(spec: { title: string; subtitle?: string; slides
 
 export async function buildFile(spec: FileSpec): Promise<Buffer> {
   if (spec.format === "docx") return buildDocx(spec)
+  if (spec.format === "hwp") return buildHwp(spec.title, markdownBlocks(spec.body))
   if (spec.format === "xlsx") return buildXlsx(spec)
   return buildPptx({ ...spec, slides: spec.slides.map((s) => ({ ...s, bullets: s.bullets ?? [] })) })
 }
@@ -260,14 +270,14 @@ export interface Expect {
   sheets?: string[]
   /** pptx — 슬라이드 수(표지 포함) */
   slides?: number
-  /** docx · pptx — 본문 어딘가에 있어야 하는 글(제목) */
+  /** docx · hwp · pptx — 본문 어딘가에 있어야 하는 글(제목) */
   text?: string
 }
 
 export function expectOf(spec: FileSpec): Expect {
   if (spec.format === "xlsx") return { format: "xlsx", sheets: sheetNames(spec.sheets.map((s) => s.name)) }
   if (spec.format === "pptx") return { format: "pptx", slides: spec.slides.length + 1, text: spec.title }
-  return { format: "docx", text: spec.title }
+  return { format: spec.format, text: spec.title }
 }
 
 // ─── 다시 열어 검증 ─────────────────────────────────────────────────
@@ -280,9 +290,11 @@ export interface Verified {
   xmlParts: number
   sheets?: string[]
   slides?: number
+  /** hwp — 다시 연 쪽 수 */
+  pages?: number
 }
 
-const REQUIRED: Record<FileFormat, string> = { docx: "word/document.xml", xlsx: "xl/workbook.xml", pptx: "ppt/presentation.xml" }
+const REQUIRED: Record<Exclude<FileFormat, "hwp">, string> = { docx: "word/document.xml", xlsx: "xl/workbook.xml", pptx: "ppt/presentation.xml" }
 
 const xmlText = (xml: string, tag: string) =>
   [...xml.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([^<]*)</${tag}>`, "g"))].map((m) => m[1]).join("")
@@ -294,6 +306,10 @@ const unescape = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").re
  * 하나라도 어긋나면 던진다(이유는 사람에게 그대로 보일 한국어).
  */
 export async function verifyOfficeFile(buf: Buffer, expect: Expect): Promise<Verified> {
+  if (expect.format === "hwp") {
+    const { pages } = await verifyHwp(buf, expect.text)
+    return { bytes: buf.length, sha256: createHash("sha256").update(buf).digest("hex"), entries: 0, xmlParts: 0, pages }
+  }
   if (buf.length < 22 || buf.readUInt32LE(0) !== 0x04034b50) throw new Error("zip 파일이 아닙니다")
   let zip: JSZip
   try {
@@ -383,7 +399,7 @@ export async function storeVerified(ops: StoreOps, key: string, buf: Buffer, con
 
 /** 확인 카드에 보일 내용 미리보기(글) — 무엇을 만들지 사람이 읽고 정한다 */
 export function specPreviewText(spec: FileSpec): string {
-  if (spec.format === "docx") return spec.body
+  if (spec.format === "docx" || spec.format === "hwp") return spec.body
   if (spec.format === "pptx") {
     return [
       `[표지] ${spec.title}${spec.subtitle ? ` — ${spec.subtitle}` : ""}`,
@@ -401,7 +417,7 @@ export function specPreviewText(spec: FileSpec): string {
 
 /** 구성 한 줄 — 「시트 2개(매출 13행 · 재고 5행)」 */
 export function specShape(spec: FileSpec): string {
-  if (spec.format === "docx") return `제목 「${spec.title}」 · 본문 ${spec.body.length.toLocaleString()}자`
+  if (spec.format === "docx" || spec.format === "hwp") return `제목 「${spec.title}」 · 본문 ${spec.body.length.toLocaleString()}자`
   if (spec.format === "pptx") return `슬라이드 ${spec.slides.length + 1}장(표지 포함)`
   const names = sheetNames(spec.sheets.map((s) => s.name))
   return `시트 ${spec.sheets.length}개(${spec.sheets.map((s, i) => `${names[i]} ${s.rows.length}행`).join(" · ")})`

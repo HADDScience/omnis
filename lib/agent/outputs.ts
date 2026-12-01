@@ -5,7 +5,7 @@
 // 여기는 카드의 모양(buildOutputPreview)과 확인 뒤 실행(executeOutput)만 있다.
 //
 //   draft_document  보고서 · 메일 회신 초안 → [저장] 하면 워드 파일로 이 방에. 메일은 보내지 않는다(복사 단추)
-//   create_file     docx · xlsx · pptx → [만들기] 하면 만들고 · 다시 열어 검증하고 · 이 방에 파일로
+//   create_file     docx · hwp · xlsx · pptx → [만들기] 하면 만들고 · 다시 열어 검증하고 · 이 방에 파일로
 //   propose_records 대화에서 연혁 후보 → [제안 올리기] 하면 기존 연혁 제안 큐(RecordProposal, 사람이 채택)로
 // 주간보고 초안은 기존 write_weekly_report(MCP 와 같은 함수)를 쓴다 — 카드 모양만 tools.ts buildPreview 에 있다.
 import { randomUUID } from "node:crypto"
@@ -57,9 +57,9 @@ const BASE_OUTPUT_SPECS: AgentToolSpec[] = [
   {
     name: "create_file",
     description:
-      "워드(docx) · 엑셀(xlsx) · 파워포인트(pptx) 파일을 만든다. 내용만 JSON 으로 주면 모양은 서버가 정한다. " +
+      "워드(docx) · 한글(hwp) · 엑셀(xlsx) · 파워포인트(pptx) 파일을 만든다. 내용만 JSON 으로 주면 모양은 서버가 정한다. " +
       "[만들기] 하면 파일을 만들고 다시 열어 검증한 뒤 이 대화방에 붙인다(방 주인만 본다). " +
-      "docx: title · body(마크다운). xlsx: sheets=[{ name, rows: [[머리줄…], [값…]] }] (첫 줄은 열 이름). pptx: title · subtitle · slides=[{ title, bullets[], notes }] (표지는 자동). " +
+      "docx · hwp: title · body(마크다운 — 제목 · 목록 · 표 · **굵게**). xlsx: sheets=[{ name, rows: [[머리줄…], [값…]] }] (첫 줄은 열 이름). pptx: title · subtitle · slides=[{ title, bullets[], notes }] (표지는 자동). " +
       "숫자는 문자열이 아니라 숫자로 넣는다. 도구 결과에 있는 값만 넣는다." +
       WRITE_SUFFIX,
     schema: {
@@ -67,8 +67,8 @@ const BASE_OUTPUT_SPECS: AgentToolSpec[] = [
       properties: {
         format: { type: "string", enum: [...FILE_FORMATS] },
         file_name: { type: "string", description: "파일 이름(확장자 없이)" },
-        title: { type: "string", description: "docx · pptx 제목" },
-        body: { type: "string", description: "docx 본문 마크다운" },
+        title: { type: "string", description: "docx · hwp · pptx 제목" },
+        body: { type: "string", description: "docx · hwp 본문 마크다운" },
         subtitle: { type: "string", description: "pptx 표지 부제" },
         sheets: {
           type: "array",
@@ -193,7 +193,7 @@ function filePreview(args: Record<string, unknown>): WritePreview {
   const format = FILE_FORMATS.find((f) => f === args.format)
   const title = format ? `${FORMAT_LABEL[format]} 만들기` : "파일 만들기"
   const problem = specProblem(args)
-  if (problem || !format) return { title, target: s(args.file_name) || "(이름 없음)", changes: [], risk: "", problem: problem ?? "형식은 docx · xlsx · pptx 중 하나입니다" }
+  if (problem || !format) return { title, target: s(args.file_name) || "(이름 없음)", changes: [], risk: "", problem: problem ?? "형식은 docx · hwp · xlsx · pptx 중 하나입니다" }
   const spec = FileSpecSchema.parse(args)
   return {
     title,
@@ -410,11 +410,12 @@ export async function saveFileToRoom(spec: FileSpec, ctx: OutputCtx, note: strin
     await ops.del(key).catch(() => {})
     throw e
   }
-  const shape = verified.sheets ? ` · 시트 ${verified.sheets.length}개` : verified.slides ? ` · 슬라이드 ${verified.slides}장` : ""
+  const shape = verified.sheets ? ` · 시트 ${verified.sheets.length}개` : verified.slides ? ` · 슬라이드 ${verified.slides}장` : verified.pages ? ` · ${verified.pages}쪽` : ""
+  const checked = verified.pages !== undefined ? "한글 파일로 다시 열어 본문 · 제목 정상" : `zip · XML ${verified.xmlParts}개 모두 정상`
   return {
     ok: true,
     fileId: id,
-    text: `만들었습니다: ${name} (${kb(verified.bytes)}${shape}). 저장한 뒤 다시 열어 확인 — zip · XML ${verified.xmlParts}개 모두 정상. 이 대화방에 붙였습니다(파일 ID ${id}).`,
+    text: `만들었습니다: ${name} (${kb(verified.bytes)}${shape}). 저장한 뒤 다시 열어 확인 — ${checked}. 이 대화방에 붙였습니다(파일 ID ${id}).`,
   }
 }
 
