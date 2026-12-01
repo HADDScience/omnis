@@ -48,6 +48,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "agent/rooms POST": system(AGENT),
   "agent/runs/[runId]/stop POST": system(AGENT),
   "agent/runs/[runId]/stream GET": system(AGENT),
+  "agent/status GET": system(AGENT),
   "agent/steps/[stepId] POST": system(AGENT),
   "ai-budget/raise POST": ["set_ai_budget"],
   "ai-budget GET": ["ai_budget"],

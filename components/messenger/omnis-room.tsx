@@ -30,6 +30,7 @@ import { useComposerHandoff } from "@/hooks/use-composer-handoff"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { EMPTY_LIVE, foldChunk, liveText, readAgentStream, TOOL_LABEL, type LiveAnswer, type LiveTool } from "@/lib/agent/client-stream"
 import { AgentCard } from "./agent-card"
+import { AgentStatusLine } from "./agent-status-line"
 import { HomeSuggestionCards } from "./home-suggestions"
 import { ToolTrail } from "./tool-trail"
 import { RoomHeader } from "./room-header"
@@ -849,6 +850,7 @@ export function OmnisRoom({
         waitingCard={waitingCard}
         attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
       />
+      <AgentStatusLine roomId={roomId} busy={busy} />
     </div>
   )
 }
