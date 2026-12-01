@@ -39,6 +39,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "admin/onboarding POST": system(AUTH),
   "admin/users/[id]/unlock POST": system(AUTH),
   "admin/users GET": system(AUTH),
+  "agent/permission-mode GET": system(AGENT),
+  "agent/permission-mode PATCH": system(AGENT),
   "agent/rooms/[roomId]/handover POST": system(AGENT),
   "agent/rooms/[roomId] GET": system(AGENT),
   "agent/rooms/[roomId] POST": system(AGENT),

@@ -26,6 +26,8 @@ model User {
   /// 마지막으로 마치거나 건너뛴 안내 판(lib/onboarding-version.ts). 비어 있으면 마친 시각이 있을 때 1판으로 본다
   onboardingVersion     Int?
   workspaceLayout       Json?
+  /// 옴니스 AI 가 쓰기 도구를 다루는 방식 — ASK(매번 묻기, 기본) · AUTO(자동 승인) · READ_ONLY(읽기만). lib/agent/permission-mode.ts
+  agentPermissionMode   String    @default("ASK")
   createdAt             DateTime  @default(now())
 
   assignedTasks         TaskAssignee[]

@@ -13,8 +13,11 @@ import { limitReason, spentWith, usageOf, wrapUpFor, wrapUpNote } from "./limits
 import { RUN_STOPPED_RESULT } from "./stop-stream"
 import { closeAgentStream, loadAgentContext, runAgentReadTool, runAgentWriteTool, saveAgentPass } from "./steps"
 
-/** 막힌 제안만 있어 곧바로 이어 가는 일이 끝없이 돌지 않게 */
-const MAX_PASSES = 3
+/**
+ * 누를 카드 없이 곧바로 이어 가는 일(막힌 제안 · 자동 승인한 쓰기)이 끝없이 돌지 않게.
+ * 자동 승인(lib/agent/permission-mode.ts)은 쓰기 하나마다 한 구간이 더 돈다 — 실제 상한은 savePass 가 보는 턴 · 비용 상한이다
+ */
+const MAX_PASSES = 12
 
 export async function omnisAgentWorkflow(runId: string) {
   "use workflow"

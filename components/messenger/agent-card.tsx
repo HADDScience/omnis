@@ -49,7 +49,10 @@ export function AgentCard({
     >
       <header className="flex flex-wrap items-center gap-2 border-b px-3.5 py-2.5 in-data-[messenger]:gap-2.5 in-data-[messenger]:px-[18px] in-data-[messenger]:py-[14px]">
         <span className="text-[13px] font-semibold in-data-[messenger]:text-[16.5px]">{p.title}</span>
-        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium in-data-[messenger]:px-2.5 in-data-[messenger]:text-[13px]", s.tone)}>{s.label}</span>
+        <span className={cn("rounded-full px-2 py-0.5 text-[11px] font-medium in-data-[messenger]:px-2.5 in-data-[messenger]:text-[13px]", s.tone)} data-agent-card-auto={card.auto ? "" : undefined}>
+          {/* 자동 승인 모드에서 사람 확인 없이 실행한 카드 — 실행 기록으로 남는다 */}
+          {card.auto && card.status !== "FAILED" ? `자동 ${s.label}` : s.label}
+        </span>
         <span className="min-w-0 basis-full break-keep text-[12.5px] text-muted-foreground in-data-[messenger]:text-[15px] [overflow-wrap:anywhere]">{p.target}</span>
       </header>
 

@@ -23,6 +23,7 @@ import { RUN_STOPPED_RESULT } from "./stop-stream"
 import { dispatchAgentPushSafe } from "@/lib/chat-push"
 import { noticeRunEnd } from "@/lib/omnis-mention-notice"
 import { seoulDayLabel } from "@/lib/calendar/time"
+import { modeInstructions, parseAgentPermissionMode, routeWrites, toolsForMode } from "./permission-mode"
 
 export interface AgentContext {
   ok: true
@@ -52,7 +53,9 @@ export async function loadContext(runId: string): Promise<AgentContext | { ok: f
   const run = await prisma.agentRun.findUnique({ where: { id: runId } })
   if (!run) return { ok: false, reason: "실행이 없습니다" }
   if (run.status !== "RUNNING") return { ok: false, reason: `실행 상태가 ${run.status} 입니다` }
-  const user = await prisma.user.findUnique({ where: { id: run.userId }, select: { name: true } })
+  const user = await prisma.user.findUnique({ where: { id: run.userId }, select: { name: true, agentPermissionMode: true } })
+  // 권한 모드(lib/agent/permission-mode.ts) — 구간마다 DB 에서 읽는다. 읽기만이면 쓰기 도구를 주지 않는다
+  const mode = parseAgentPermissionMode(user?.agentPermissionMode)
   const [vendor, ...rest] = run.model.split(":")
   const base = modelFor("agent")
   const model: ModelChoice = { vendor: vendor as ModelChoice["vendor"], model: rest.join(":"), reasoning: base.reasoning }
@@ -60,11 +63,13 @@ export async function loadContext(runId: string): Promise<AgentContext | { ok: f
   return {
     ok: true,
     messages: run.messages as unknown as ModelMessage[],
-    instructions: agentInstructions({ today: kstToday(), userName: user?.name ?? "직원" }),
+    instructions: [agentInstructions({ today: kstToday(), userName: user?.name ?? "직원" }), modeInstructions(mode)]
+      .filter(Boolean)
+      .join("\n\n"),
     model,
     modelKey: modelKey(model),
     providerOptions: providerOptionsFor(model),
-    tools: await agentToolSpecs({ userId: run.userId }),
+    tools: toolsForMode(await agentToolSpecs({ userId: run.userId }), mode),
     limits,
     spent: { turns: run.turns, krw: Number(run.costKrw) },
   }
@@ -227,37 +232,54 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
   const fresh = approvals.filter((a) => !known.has(a.toolCallId))
 
   if (fresh.length > 0) {
-    const drafts = []
+    // 권한 모드 — 바로 실행(카드를 승인해 둔다) · 확인 카드 · 막음. 모드는 지금 DB 의 값이다(화면 값을 믿지 않는다)
+    const previews: WritePreview[] = []
     for (const a of fresh) {
-      const preview = await buildPreview(a.toolName, a.input, { userId: run.userId, roomId: run.roomId }).catch((e): WritePreview => ({
+      previews.push(await buildPreview(a.toolName, a.input, { userId: run.userId, roomId: run.roomId }).catch((e): WritePreview => ({
         title: a.toolName, target: "", changes: [], risk: "", problem: `카드를 만들지 못했습니다: ${e instanceof Error ? e.message : e}`,
-      }))
+      })))
+    }
+    const owner = await prisma.user.findUnique({ where: { id: run.userId }, select: { name: true, agentPermissionMode: true } })
+    const routes = routeWrites(
+      parseAgentPermissionMode(owner?.agentPermissionMode),
+      fresh.map((a, i) => ({ toolName: a.toolName, input: a.input, warning: previews[i].warning })),
+      { userName: owner?.name ?? "" },
+    )
+    const drafts = []
+    for (const [i, a] of fresh.entries()) {
+      const route = routes[i]
+      const preview = previews[i]
       const secret = secretBlockReason(a.input)
-      const blockedReason = secret ?? (preview.problem ? `${preview.problem} — 실행해도 실패합니다` : null)
+      const blockedReason = secret ?? (preview.problem ? `${preview.problem} — 실행해도 실패합니다` : null) ?? (route.kind === "block" ? route.reason : null)
       // 막힌 카드에는 값을 가려 남긴다 — 비밀을 카드 표에 옮겨 적지 않는다
       if (secret) {
         preview.target = redactSecrets(preview.target)
         preview.changes = preview.changes.map((c) => ({ ...c, before: c.before === null ? null : redactSecrets(c.before), after: redactSecrets(c.after) }))
       }
+      const status: StepStatus = blockedReason ? "BLOCKED" : route.kind === "run" ? "APPROVED" : "PENDING"
       drafts.push({
         runId, toolCallId: a.toolCallId, approvalId: a.approvalId, toolName: a.toolName,
         input: a.input as Prisma.InputJsonValue, preview: preview as unknown as Prisma.InputJsonValue,
         planHash: planHash({ runId, toolCallId: a.toolCallId, toolName: a.toolName, input: a.input, preview }),
-        status: blockedReason ? ("BLOCKED" as const) : ("PENDING" as const), blockedReason,
+        status, blockedReason,
+        // 자동 승인은 서버가 카드를 승인해 둔다(decidedById 없이 decidedAt 만) — 실행은 늘 그렇듯 checkExecution 을 지나고 카드가 기록으로 남는다
+        decidedAt: status === "APPROVED" ? now : null,
       })
     }
     // 상태를 먼저 잡고 카드를 만든다 — 그사이 사용자가 멈췄으면(STOPPED) 카드를 만들지 않는다
-    const allBlocked = drafts.every((d) => d.status === "BLOCKED")
+    // 사람이 누를 카드(PENDING)가 없으면(막힘 · 자동 승인뿐) 응답을 붙여 바로 이어 간다
+    const noPending = drafts.every((d) => d.status !== "PENDING")
     const nextMessages = [...messages, approvalResponses(drafts)]
-    // 막힌 것만 있으면 바로 이어 간다 — 다만 상한에 닿았으면 멈춘다
-    const reason = allBlocked ? limitReason(spent, agentLimits()) : null
-    const target = !allBlocked ? "AWAITING_APPROVAL" : reason ? "LIMIT" : "RUNNING"
+    // 누를 것 없이 이어 갈 때 — 다만 상한에 닿았으면 멈춘다
+    const reason = noPending ? limitReason(spent, agentLimits()) : null
+    const target = !noPending ? "AWAITING_APPROVAL" : reason ? "LIMIT" : "RUNNING"
     const claimed = await moveFromRunning(
       runId,
-      allBlocked ? { ...base, messages: nextMessages as unknown as Prisma.InputJsonValue, status: target } : { ...base, status: target },
+      noPending ? { ...base, messages: nextMessages as unknown as Prisma.InputJsonValue, status: target } : { ...base, status: target },
     )
     if (!claimed) return saveStopped(run, base, lastText)
-    for (const d of drafts) await prisma.agentStep.create({ data: d })
+    // 상한에 닿아 이어 가지 않으면 자동 승인해 둔 카드는 실행되지 않는다 — 「실행 중」 으로 남기지 않는다
+    for (const d of drafts) await prisma.agentStep.create({ data: target === "LIMIT" && d.status === "APPROVED" ? { ...d, status: "EXPIRED" as const } : d })
     if (lastText) await postOmnisMessage(run.roomId, lastText)
     if (target === "LIMIT") {
       await postOmnisMessage(run.roomId, limitMessage(reason!, spent))
