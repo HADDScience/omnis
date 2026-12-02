@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test"
 import { login } from "./_setup"
-import { gotoTab, openMy } from "./_actions"
+import { gotoTab, openMy, resetArchiveTabs } from "./_actions"
 
 /**
  * 폰(390px 터치) 화면 게이트. `mobile` 프로젝트가 이 파일(@mobile)만 돈다.
@@ -36,8 +36,7 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
   // 지키는 것: 아카이브 막대는 어느 칸이든 바꿀 수 있다 — 지금 탭 칸을 한 번 더 누르면 시트가 오르고, 고르면 그 칸만
   // 바뀐다(다른 칸 · 순서는 그대로). 막대 · ^v 는 화면 도착을 기다리지 않고 바로 바뀐다(2026-12-02 「마지막 칸만 바뀐다 · 멈춰 있다」)
   test("아카이브 막대는 어느 칸이든 시트로 바꾸고, 막대는 누른 즉시 바뀐다", async ({ page }) => {
-    await page.request.put("/api/workspace-layout", { data: { layout: {} } })
-    await page.evaluate(() => localStorage.removeItem("omnis.archiveTabs"))
+    await resetArchiveTabs(page)
     await gotoTab(page, "아카이브")
     const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
     const order = () => nav.locator("[data-archive-tabs] [data-archive-tab]").evaluateAll((els) => els.map((e) => e.getAttribute("data-archive-tab")))
@@ -68,6 +67,53 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
     const saved = await (await page.request.get("/api/workspace-layout")).json()
     expect(saved.layout?.archiveTabs).toEqual(["ip", "grants", "crm", "nas"])
     await page.request.put("/api/workspace-layout", { data: { layout: {} } })
+  })
+
+  // 지키는 것(2026-12-02 운영 버그): 칸에서 지식 카드를 빼고 다른 탭으로 나갔다가 아카이브로 다시 들어오면
+  // 마지막으로 본 하위 탭이 열리고, 칸 구성은 그대로다. 앱을 다시 열어도 같다(서버의 사람별 설정)
+  test("아카이브에 다시 들어오면 마지막으로 본 탭 — 지식 카드로 돌아가지 않고 칸 구성도 그대로", async ({ page }) => {
+    await resetArchiveTabs(page)
+    await gotoTab(page, "아카이브")
+    await page.waitForURL(/\/omnis$/)
+    const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
+    const order = () => nav.locator("[data-archive-tabs] [data-archive-tab]").evaluateAll((els) => els.map((e) => e.getAttribute("data-archive-tab")))
+    const tab = (k: string) => nav.locator(`[data-archive-tab="${k}"]`)
+
+    // 지식 카드 칸을 고객·견적으로 바꾼다
+    await tab("cards").click()
+    await page.locator('[data-archive-choice="crm"]').click()
+    await page.waitForURL(/\/crm\//)
+    await expect.poll(order).toEqual(["crm", "grants", "certs", "nas"])
+    // 국가과제를 보고 나간다
+    await tab("grants").click()
+    await page.waitForURL(/\/omnis\/grants/)
+    await gotoTab(page, "업무")
+
+    // 다시 들어오면 국가과제 — 칸 구성은 그대로
+    await gotoTab(page, "아카이브")
+    await page.waitForURL(/\/omnis\/grants/)
+    await expect.poll(order).toEqual(["crm", "grants", "certs", "nas"])
+
+    // 앱을 다시 연다(기기 사본을 지우고 서버 값만으로)
+    await page.evaluate(() => {
+      localStorage.removeItem("omnis.archiveTabs")
+      localStorage.removeItem("omnis.archiveLast")
+    })
+    await page.goto("/tasks")
+    await gotoTab(page, "아카이브")
+    await page.waitForURL(/\/omnis\/grants/)
+    await expect.poll(order).toEqual(["crm", "grants", "certs", "nas"])
+
+    // 주소로 지식 카드에 바로 들어가면 마지막 칸에 잠시 보일 뿐 — 저장된 구성은 그대로, 나갔다 들어오면 고정한 탭의 첫 칸
+    await page.goto("/omnis")
+    await expect.poll(order).toEqual(["crm", "grants", "certs", "cards"])
+    await gotoTab(page, "업무")
+    await gotoTab(page, "아카이브")
+    await page.waitForURL(/\/crm\//)
+    await expect.poll(order).toEqual(["crm", "grants", "certs", "nas"])
+    const saved = await (await page.request.get("/api/workspace-layout")).json()
+    expect(saved.layout?.archiveTabs).toEqual(["crm", "grants", "certs", "nas"])
+    await resetArchiveTabs(page)
   })
 
   // 지키는 것: 폰에서도 하단 nav 오른쪽의 마이 원으로 계정 화면에 간다(PC 와 같은 「캡슐 + 내 원」)

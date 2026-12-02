@@ -1,7 +1,7 @@
 // 아카이브 하위 탭 고르기(폰 막대). 실행: pnpm test:unit
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activeArchiveKey, ARCHIVE_ITEMS, defaultSlots, displaySlots, normalizeSlots, replaceSlot, sheetChoices, slotCount } from "./archive-tabs"
+import { activeArchiveKey, ARCHIVE_ITEMS, defaultSlots, archiveEntryKey, displaySlots, lastFrom, mergeVisible, movePinned, normalizeSlots, pcTabs, pinnedFrom, replaceSlot, sheetChoices, slotCount, togglePin } from "./archive-tabs"
 
 test("지금 화면의 하위 탭 — 지식 카드는 국가과제 · 인증 · 시놀로지 밖의 /omnis", () => {
   assert.equal(activeArchiveKey("/omnis"), "cards")
@@ -54,6 +54,52 @@ test("어느 칸이든 — 지금 탭이 있는 그 칸만 고른 탭으로 바�
   })
   // 이미 막대에 있는 탭이면 그대로
   assert.deepEqual(replaceSlot(slots, "grants", "nas"), [...slots])
-  // 지금 탭이 칸에 없으면(주소로 바로 들어와 마지막 칸에 잠시 보이는 탭) 그 마지막 칸
-  assert.deepEqual(replaceSlot(slots, "ip", "crm"), ["cards", "grants", "certs", "crm"])
+  // 지금 탭이 칸에 없으면(주소로 바로 들어와 마지막 칸에 잠시 보이는 탭) 칸 구성은 그대로 — 임시 화면이 구성을 덮지 않는다
+  assert.deepEqual(replaceSlot(slots, "ip", "crm"), [...slots])
+})
+
+test("고정한 탭 — 저장값 그대로(채우지 않음), 저장한 적이 없으면 기본 넷", () => {
+  assert.deepEqual(pinnedFrom(undefined), ["cards", "grants", "certs", "nas"])
+  assert.deepEqual(pinnedFrom(["crm", "x", "crm", "ip", "cards", "nas", "grants"]), ["crm", "ip", "cards", "nas", "grants"])
+  assert.deepEqual(pinnedFrom([]), [])
+  // 폰은 앞에서부터 칸 수만큼, 모자라면 목록 순서로 채운다
+  assert.deepEqual(normalizeSlots(pinnedFrom(["crm", "ip", "cards", "nas", "grants"]), 4), ["crm", "ip", "cards", "nas"])
+  assert.deepEqual(normalizeSlots(pinnedFrom(["ip"]), 3), ["ip", "cards", "grants"])
+})
+
+test("폰에서 칸을 바꿔도 PC 에서 더 고정한 탭은 남는다", () => {
+  const pinned = pinnedFrom(["crm", "ip", "cards", "nas", "grants"])
+  const visible = replaceSlot(normalizeSlots(pinned, 4), "ip", "certs")
+  assert.deepEqual(visible, ["crm", "certs", "cards", "nas"])
+  assert.deepEqual(mergeVisible(pinned, visible), ["crm", "certs", "cards", "nas", "grants"])
+  // 뒤에 고정돼 있던 탭을 막대로 꺼내면 뒤에서는 빠진다
+  assert.deepEqual(mergeVisible(pinned, ["crm", "grants", "cards", "nas"]), ["crm", "grants", "cards", "nas"])
+})
+
+test("PC 띠 — 여섯 개 모두, 고정한 탭이 같은 순서로 앞에 · 나머지는 목록 순서로 뒤에", () => {
+  assert.deepEqual(pcTabs(["ip", "crm"]).map((t) => `${t.key}${t.pinned ? "*" : ""}`), ["ip*", "crm*", "cards", "grants", "certs", "nas"])
+  assert.equal(pcTabs([]).length, 6)
+})
+
+test("고정 · 해제 · 끌어 순서 바꾸기", () => {
+  assert.deepEqual(togglePin(["ip", "crm"], "nas"), ["ip", "crm", "nas"])
+  assert.deepEqual(togglePin(["ip", "crm"], "ip"), ["crm"])
+  assert.deepEqual(movePinned(["cards", "grants", "certs", "nas"], "nas", 0), ["nas", "cards", "grants", "certs"])
+  assert.deepEqual(movePinned(["cards", "grants", "certs"], "cards", 9), ["grants", "certs", "cards"])
+  assert.deepEqual(movePinned(["cards"], "ip", 0), ["cards"])
+})
+
+test("아카이브에 들어가기 — 마지막으로 본 탭, 고정에 없거나 기록이 없으면 고정한 탭의 첫 칸(지식 카드 기본값이 아니다)", () => {
+  // 사람이 지식 카드를 칸에서 뺐다
+  const pinned = ["grants", "crm", "ip", "nas"] as const
+  assert.equal(archiveEntryKey("crm", pinned), "crm")
+  assert.equal(archiveEntryKey(null, pinned), "grants")
+  // 주소로 지식 카드에 직접 들어갔다 나온 뒤 — 지식 카드는 고정에 없으니 첫 칸
+  assert.equal(archiveEntryKey("cards", pinned), "grants")
+  assert.equal(archiveEntryKey(null, []), "cards")
+  assert.equal(lastFrom("crm"), "crm")
+  assert.equal(lastFrom("x"), null)
+  // 그 사이 막대는 지식 카드를 마지막 칸에 잠시 보이지만 구성은 그대로다
+  assert.deepEqual(displaySlots([...pinned], "cards"), ["grants", "crm", "ip", "cards"])
+  assert.deepEqual(replaceSlot([...pinned], "cards", "certs"), [...pinned])
 })

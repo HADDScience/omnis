@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test"
 import { login } from "./_setup"
-import { gotoTab } from "./_actions"
+import { gotoTab, resetArchiveTabs } from "./_actions"
 
 test.describe("HADD DB (Omnis 지식 허브)", { tag: "@archive" }, () => {
   test.beforeEach(async ({ page }) => {
@@ -9,6 +9,8 @@ test.describe("HADD DB (Omnis 지식 허브)", { tag: "@archive" }, () => {
 
   // 지키는 것: 주 메뉴의 아카이브 탭으로 회사 지식(HADD DB) 화면에 온다
   test("아카이브 탭 클릭 → /omnis 진입", async ({ page }) => {
+    // 처음(고정한 탭 · 마지막 탭 없음)이면 고정한 탭의 첫 칸 = 지식 카드
+    await resetArchiveTabs(page)
     await gotoTab(page, "아카이브")
     await expect(page).toHaveURL(/\/omnis$/)
     // 2026-09-16(PR #29) 에 h1 이 바뀌었다. 계획서의 결정 기록:
