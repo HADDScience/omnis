@@ -11,7 +11,9 @@ import {
   Calendar03Icon,
   Task01Icon,
 } from "@hugeicons/core-free-icons"
+import { AnimatePresence, LayoutGroup, MotionConfig, motion } from "motion/react"
 import { LinkPendingMark } from "@/components/ui/pending-link"
+import { PRESS_SCALE, SPRING, SWAP } from "@/lib/motion-springs"
 import { tapHaptic } from "@/lib/haptics"
 import { cn } from "@/lib/utils"
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open"
@@ -26,7 +28,7 @@ import { flushQueuedReports, reportNavFailure } from "@/lib/report-client-error"
 import { markStalled, noteRscFailure, resetStall, routerStalled, setNavStatus } from "@/lib/nav-status"
 import { activeArchiveKey } from "@/lib/archive-tabs"
 import { useArchiveSlots } from "@/hooks/use-archive-slots"
-import { ArchiveTabs } from "./archive-tab-bar"
+import { ArchiveTabs, NavPill } from "./archive-tab-bar"
 
 /**
  * 채팅 화면(홈)이 들어오기 전에는 채팅 탭이 오른쪽 채팅 패널을 열었다 — 「전체」 팀 채팅이 거기 있다.
@@ -242,6 +244,9 @@ export function FloatingNav() {
       {/* 폰: 하단 가운데. 홈 인디케이터 위로 띄운다. 캡슐(탭 넷) + 원(마이) — PC 와 같은 「캡슐 + 내 원」 짜임이다.
           마이를 다섯째 탭으로 넣지 않는다: 자주 쓰지 않는 계정 화면이 일하는 곳과 같은 무게를 갖게 된다(2026-10-29 작업지시자).
           터치 기기에서 칸은 44px 이상 — 200px 폭에서 네 칸(176px)은 들어가지만, 넘치면 캡슐 안에서 민다 */}
+      {/* 말랑한 움직임(Motion 스프링, 값은 lib/motion-springs.ts). 움직임 줄이기에서는 위치 · 크기 움직임을 끈다 */}
+      <MotionConfig reducedMotion="user" transition={SPRING}>
+      <LayoutGroup id="phone-nav">
       <nav
         aria-label="주 메뉴"
         data-phone-bottom-nav
@@ -251,30 +256,36 @@ export function FloatingNav() {
         )}
         data-archive-mode={archiveMode ? "" : undefined}
       >
-        {/* ← 원 — 아카이브에서만. 왼쪽에서 밀려 나오고(폭 0 → 54px), 캡슐은 그만큼 좁아진다 */}
-        <div
-          aria-hidden={!archiveMode}
-          className={cn(
-            // 보일 때는 자르지 않는다 — 잘라 두면 유리 그림자가 네모로 잘려 원 뒤에 회색 네모가 보였다
-            "flex shrink-0 transition-[width,margin,opacity,transform] duration-[250ms] ease-[cubic-bezier(0.2,0.9,0.3,1)] motion-reduce:transition-none",
-            archiveMode ? "mr-2 w-[54px] translate-x-0 overflow-visible opacity-100" : "mr-0 w-0 -translate-x-6 overflow-hidden opacity-0"
+        {/* ← 원 — 아카이브에서만. 캡슐 왼쪽 끝(아래 TabCapsule 의 nav-back 자리)과 layoutId 를 나눠 써서
+            막대에서 떨어져 나오듯 왼쪽으로 빠져나온다. 캡슐은 layout 으로 그만큼 좁아진다 */}
+        <AnimatePresence initial={false} mode="popLayout">
+          {archiveMode && (
+            <motion.div
+              key="back"
+              layoutId="nav-back"
+              className="mr-2 flex h-full shrink-0 aspect-square"
+              style={{ borderRadius: 999 }}
+              exit={{ opacity: 0, scale: 0.7 }}
+            >
+              <MotionLink
+                href={backTab.href}
+                data-archive-back
+                aria-label={`아카이브에서 나가기 — ${TABS.find((t) => t.key === backTab.key)?.label ?? "채팅"}`}
+                whileTap={{ scale: PRESS_SCALE }}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+                  tapHaptic()
+                  select(backTab.key, backTab.href)
+                }}
+                className={cn(CIRCLE_BASE, "size-auto h-full aspect-square")}
+              >
+                <motion.span {...SWAP} className="flex">
+                  <HugeiconsIcon icon={ArrowLeft01Icon} size={24} aria-hidden />
+                </motion.span>
+              </MotionLink>
+            </motion.div>
           )}
-        >
-          <Link
-            href={backTab.href}
-            data-archive-back
-            aria-label={`아카이브에서 나가기 — ${TABS.find((t) => t.key === backTab.key)?.label ?? "채팅"}`}
-            tabIndex={archiveMode ? 0 : -1}
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
-              tapHaptic()
-              select(backTab.key, backTab.href)
-            }}
-            className={cn(CIRCLE, "size-auto h-full aspect-square")}
-          >
-            <HugeiconsIcon icon={ArrowLeft01Icon} size={24} aria-hidden />
-          </Link>
-        </div>
+        </AnimatePresence>
         <TabCapsule
           variant="bottom"
           activeKey={activeKey}
@@ -287,16 +298,24 @@ export function FloatingNav() {
         />
         {/* 원의 지름 = 캡슐 높이. nav 높이를 54px 로 고정해야 정사각이 된다 — 높이가 내용으로 정해지면
             aspect-square 가 폭을 못 잡아 26px 막대가 됐다(2026-10-29 실측). 아카이브에서는 ← 원에 자리를 내준다 */}
-        <div
-          aria-hidden={archiveMode}
-          className={cn(
-            "flex shrink-0 transition-[width,margin,opacity] duration-[250ms] ease-[cubic-bezier(0.2,0.9,0.3,1)] motion-reduce:transition-none",
-            archiveMode ? "pointer-events-none ml-0 w-0 overflow-hidden opacity-0" : "ml-2 w-[54px] overflow-visible opacity-100"
+        <AnimatePresence initial={false} mode="popLayout">
+          {!archiveMode && (
+            <motion.div
+              key="me"
+              layout
+              className="ml-2 flex h-full shrink-0 aspect-square"
+              initial={{ opacity: 0, scale: 0.7 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.7 }}
+              whileTap={{ scale: PRESS_SCALE }}
+            >
+              <MeAvatarLink className={cn(CIRCLE_BASE, "size-auto h-full aspect-square [&>span]:size-8 [&>span]:text-[12px]")} />
+            </motion.div>
           )}
-        >
-          <MeAvatarLink className={cn(CIRCLE, "size-auto h-full aspect-square [&>span]:size-8 [&>span]:text-[12px]")} />
-        </div>
+        </AnimatePresence>
       </nav>
+      </LayoutGroup>
+      </MotionConfig>
     </>
   )
 }
@@ -347,6 +366,11 @@ function useRscFailureReport() {
 /** 따로 뜬 동작 원. 탭 캡슐과 같은 높이(2.5rem) */
 const CIRCLE =
   "glass flex size-10 shrink-0 items-center justify-center rounded-full transition-transform duration-150 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+/** 폰 막대의 원 — 눌림은 Motion(whileTap, 스프링)이 맡아 CSS 눌림을 뺀다 */
+const CIRCLE_BASE =
+  "glass flex size-10 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+
+const MotionLink = motion.create(Link)
 
 /**
  * 탭 캡슐. 현재 탭 표시는 탭마다 칠하지 않고 캡슐 안의 알약 하나가 그 탭 밑으로 미끄러진다 —
@@ -374,14 +398,16 @@ function TabCapsule({
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null)
 
   const archiveOn = !!archive
+  // 폰 막대는 재지 않는다 — 알약이 Motion layoutId(nav-pill)로 탭 사이를 스프링으로 옮겨 간다
+  const bottom = variant === "bottom"
   const measure = useCallback(() => {
-    const el = activeKey && !archiveOn ? tabs.current.get(activeKey) : undefined
+    const el = activeKey && !archiveOn && !bottom ? tabs.current.get(activeKey) : undefined
     if (!el || !capsule.current || el.offsetWidth === 0) {
       setPill(null)
       return
     }
     setPill({ x: el.offsetLeft, w: el.offsetWidth })
-  }, [activeKey, archiveOn])
+  }, [activeKey, archiveOn, bottom])
 
   useLayoutEffect(() => {
     measure()
@@ -393,33 +419,7 @@ function TabCapsule({
     return () => ro.disconnect()
   }, [measure])
 
-  return (
-    <div
-      ref={capsule}
-      data-onboarding={archive ? "resources" : undefined}
-      className={cn(
-        "glass flex items-stretch rounded-full p-1",
-        variant === "top" ? "flex-1" : "min-w-0 flex-1 gap-0.5 overflow-x-auto rounded-[24px] [scrollbar-width:none]"
-      )}
-    >
-      {archive ? (
-        // 칸 내용만 바뀐다 — 짧게 스며들고(0.2초), 움직임 줄이기에서는 바로
-        <div key="archive" data-archive-tabs className="flex min-w-0 flex-1 items-stretch gap-0.5 animate-in fade-in-0 slide-in-from-left-3 duration-200 motion-reduce:animate-none">
-          {archive}
-        </div>
-      ) : (
-      <>
-      {pill && (
-        <span
-          aria-hidden
-          className={cn(
-            "glass-pill pointer-events-none absolute left-0 top-1 bottom-1 rounded-full transition-[transform,width] duration-300 ease-[cubic-bezier(0.3,1.3,0.5,1)] motion-reduce:transition-none",
-            variant === "bottom" && "rounded-[20px]"
-          )}
-          style={{ transform: `translateX(${pill.x}px)`, width: pill.w }}
-        />
-      )}
-      {TABS.map((tab) => {
+  const mainTabs = TABS.map((tab) => {
         const active = tab.key === activeKey
         // 채팅 화면이 없는 동안의 채팅 탭은 이동이 아니라 패널 여닫기다
         const panelTab = tab.key === "chat" && !CHAT_HOME_READY
@@ -427,14 +427,17 @@ function TabCapsule({
           <HugeiconsIcon icon={ICONS[tab.key as keyof typeof ICONS]} size={variant === "top" ? 16 : 20} aria-hidden />
         )
         const className = cn(
-          "relative z-[1] flex items-center justify-center rounded-full transition-[color,transform] duration-150 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          "relative z-[1] flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+          // PC 는 CSS 눌림, 폰은 Motion 눌림(whileTap · 스프링)
+          !bottom && "transition-[color,transform] duration-150 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100",
+          bottom && "transition-colors duration-150",
           variant === "top"
             ? // md 는 아이콘만(폭 2.5rem), lg 부터 글자까지(5.75rem) — 이 폭이 globals.css 의 --nav-w 를 만든다
               "h-8 w-10 shrink-0 gap-1.5 text-[12.5px] lg:w-[5.75rem]"
             : "touch-target min-w-0 flex-1 flex-col gap-0.5 rounded-[20px] py-1.5 text-[10.5px]",
           active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
           // 재기 전에는 현재 탭이 직접 알약을 입는다
-          active && !pill && "glass-pill"
+          !bottom && active && !pill && "glass-pill"
         )
         const label = (
           <span
@@ -453,25 +456,28 @@ function TabCapsule({
 
         if (panelTab) {
           return (
-            <button
+            <motion.button
               key={tab.key}
               ref={ref}
               type="button"
+              whileTap={bottom ? { scale: PRESS_SCALE } : undefined}
               data-onboarding={tab.onboarding}
               aria-pressed={active}
               title={variant === "top" ? tab.label : undefined}
               onClick={() => (rightPanel.open ? rightPanel.setOpen(false) : rightPanel.openWith("chat"))}
               className={className}
             >
+              {bottom && active && <NavPill />}
               {icon}
               {label}
-            </button>
+            </motion.button>
           )
         }
         return (
-          <Link
+          <MotionLink
             key={tab.key}
             ref={ref}
+            whileTap={bottom ? { scale: PRESS_SCALE } : undefined}
             // PC 에서 오른쪽 패널을 연 채 「채팅」 을 누르면 패널에서 보던 방을 본문에 연다 — 패널은 채팅 화면에 들어가며 닫힌다(right-panel.tsx).
             // 아래 nav(폰)에는 패널이 없다
             href={tab.key === "chat" && variant === "top" ? chatTabHref(rightPanel.open, rightPanel.lastRoom) : tab.href}
@@ -487,14 +493,58 @@ function TabCapsule({
             title={variant === "top" ? tab.label : undefined}
             className={className}
           >
+            {bottom && active && <NavPill />}
             {icon}
             {label}
             <LinkPendingMark />
-          </Link>
+          </MotionLink>
         )
-      })}
-      </>
+      })
+
+  if (!bottom) {
+    return (
+      <div ref={capsule} className="glass flex flex-1 items-stretch rounded-full p-1">
+        {pill && (
+          <span
+            aria-hidden
+            className="glass-pill pointer-events-none absolute left-0 top-1 bottom-1 rounded-full transition-[transform,width] duration-300 ease-[cubic-bezier(0.3,1.3,0.5,1)] motion-reduce:transition-none"
+            style={{ transform: `translateX(${pill.x}px)`, width: pill.w }}
+          />
+        )}
+        {mainTabs}
+      </div>
+    )
+  }
+
+  // 폰: 캡슐(유리)은 그대로 두고 폭 · 모서리를 layout 스프링으로 이어서 바꾼다. 안의 칸은 흐려졌다 맑아지며 바뀐다
+  return (
+    <motion.div
+      ref={capsule}
+      layout
+      data-onboarding={archive ? "resources" : undefined}
+      style={{ borderRadius: 24 }}
+      className="glass relative flex min-w-0 flex-1 items-stretch overflow-x-auto p-1 [scrollbar-width:none]"
+    >
+      {/* ← 원이 떨어져 나오는 자리 — 막대 왼쪽 끝. 보이지 않고, 아카이브에 들어가면 ← 원이 여기서 왼쪽으로 빠져나온다 */}
+      {!archive && (
+        <motion.span
+          layoutId="nav-back"
+          aria-hidden
+          style={{ borderRadius: 999 }}
+          className="pointer-events-none absolute bottom-1 left-1 top-1 aspect-square opacity-0"
+        />
       )}
-    </div>
+      <AnimatePresence initial={false} mode="popLayout">
+        {archive ? (
+          <motion.div key="archive" data-archive-tabs {...SWAP} className="flex min-w-0 flex-1 items-stretch gap-0.5">
+            {archive}
+          </motion.div>
+        ) : (
+          <motion.div key="main" {...SWAP} className="flex min-w-0 flex-1 items-stretch gap-0.5">
+            {mainTabs}
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </motion.div>
   )
 }

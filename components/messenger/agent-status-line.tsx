@@ -8,6 +8,8 @@ import { apiUrl } from "@/lib/base-path"
 import { chipText, compactTokens, contextPercent, modelName, percentLabel, statusLine, REASONING_LABEL, type AgentStatus } from "@/lib/agent/status-line"
 import { AGENT_PERMISSION_MODES, AGENT_PERMISSION_MODE_LABELS, DEFAULT_AGENT_PERMISSION_MODE, type AgentPermissionMode } from "@/lib/agent/permission-mode"
 import { cn } from "@/lib/utils"
+import { motion, useReducedMotion } from "motion/react"
+import { POP, PRESS_SCALE, SHEET_STYLE, SPRING_SOFT } from "@/lib/motion-springs"
 
 /**
  * 옴니스 입력창의 모델 · 컨텍스트 · 사용량 · 권한 모드(lib/agent/status-line.ts, GET /api/agent/status).
@@ -161,6 +163,7 @@ export function AgentStatusSheet({
   const ctxPct = status ? contextPercent(status.context.tokens, status.context.limit) : null
   const b = status?.budget
   const mode = status?.permissionMode ?? DEFAULT_AGENT_PERMISSION_MODE
+  const reduce = useReducedMotion()
   const row = "rounded-2xl bg-muted/50 px-4 py-3.5"
   const label = "text-[13px] text-muted-foreground"
   return (
@@ -170,13 +173,14 @@ export function AgentStatusSheet({
         aria-describedby={undefined}
         overlayClassName="bg-black/40 supports-backdrop-filter:backdrop-blur-none"
         onCloseAutoFocus={(e) => e.preventDefault()}
+        style={reduce ? undefined : SHEET_STYLE}
         className="mx-auto pb-[calc(var(--safe-bottom)+16px)] pl-[var(--safe-left)] pr-[var(--safe-right)] md:max-w-[520px] md:rounded-t-2xl"
       >
         <DrawerTitle className="pt-3 text-center text-[17px] font-semibold">옴니스 AI</DrawerTitle>
         {!status ? (
           <p className="px-5 py-8 text-center text-[15px] text-muted-foreground">정보를 불러오지 못했습니다</p>
         ) : (
-          <div ref={body} className="flex flex-col gap-3 overflow-y-auto px-4 pt-4 text-[15px]">
+          <motion.div ref={body} {...POP} transition={SPRING_SOFT} className="flex flex-col gap-3 overflow-y-auto px-4 pt-4 text-[15px]">
             <section data-status-section="model" className={row}>
               <p className={label}>모델</p>
               <p className="mt-1 flex items-baseline gap-2">
@@ -215,9 +219,10 @@ export function AgentStatusSheet({
               <p id="agent-sheet-mode" className={label}>권한 모드</p>
               <div role="radiogroup" aria-labelledby="agent-sheet-mode" className="mt-2 grid grid-cols-3 gap-1.5">
                 {AGENT_PERMISSION_MODES.map((m) => (
-                  <button
+                  <motion.button
                     key={m}
                     type="button"
+                    whileTap={{ scale: PRESS_SCALE }}
                     role="radio"
                     aria-checked={mode === m}
                     data-mode={m}
@@ -229,11 +234,11 @@ export function AgentStatusSheet({
                     )}
                   >
                     {AGENT_PERMISSION_MODE_LABELS[m]}
-                  </button>
+                  </motion.button>
                 ))}
               </div>
             </section>
-          </div>
+          </motion.div>
         )}
       </DrawerContent>
     </Drawer>

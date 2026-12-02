@@ -983,7 +983,8 @@ export function OmnisRoom({
           waitingCard={waitingCard}
           attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
           beforeSend={<AgentContextButton status={agentStatus} onOpen={() => setSheet({ open: true })} />}
-          overlay={commands && <OmnisCommandList items={commands} active={commandIndex} onPick={runCommand} onHover={setCommandActive} />}
+          // 늘 그린다 — 목록이 비면 팝업이 스프링으로 닫히는 움직임을 보여야 해서(목록 안의 AnimatePresence)
+          overlay={<OmnisCommandList items={commands ?? []} active={commandIndex} onPick={runCommand} onHover={setCommandActive} />}
           onKeyIntercept={commandKeys}
         />
 
