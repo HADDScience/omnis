@@ -402,11 +402,22 @@ ${SOURCE_FILE_RULE}
 - 굵은 글씨는 꼭 짚어야 할 한두 곳에만 쓰세요.`
 }
 
+/**
+ * ip_overview 설명 — 질문 경로 · 앱 AI 가 같이 쓴다. 건마다 지금 상태(단계) · 출원 · 등록 줄을 주므로(buildIpOverview)
+ * 「○○ 상표 어디까지 갔어?」 같은 단계 질문의 첫 도구다. 그 건의 메일 · 대화 원문은 그다음 search_knowledge
+ */
+export const IP_OVERVIEW_DESCRIPTION =
+  "상표·특허 전량을 한 건에 한 줄로 — 건마다 지금 상태(출원 · 심사 · 등록 단계) · 출원번호 · 출원일 · 등록번호 · 등록일 — 와 우리 차례로 남은 지식재산권 업무. 상표·특허 목록과, 「○○ 상표 출원 어디까지 갔어?」 처럼 한 건이 지금 어느 단계인지 물으면 먼저 쓴다. 그 건을 두고 오간 메일 · 대화 원문이 더 필요할 때만 그다음 search_knowledge."
+
+/** search_knowledge 의 경계 문장 — 질문 경로 · 앱 AI 의 검색 설명 끝에 붙는다 */
+export const SEARCH_BOUNDARY =
+  " 상표·특허가 지금 어느 단계인지는 ip_overview, 국가과제의 단계 · 담당 · 마감은 list_grant_decisions 가 먼저다 — 검색은 그 경위(누가 · 언제 · 무엇을 말했나)를 볼 때."
+
 /** 질문 경로의 search_knowledge — 이 경로 전용 정의(각주 번호를 실행에 이어 붙인다) */
 export const ROUTE_SEARCH_DECL: GeminiFunctionDeclaration = {
   name: "search_knowledge",
   description:
-    "의미 + 키워드 검색. 질문에 가까운 채팅·업무·지식 카드·주간보고·지식재산권·사진(설명) 조각을 돌려준다. 대화 내용·진행 상황·결정을 물으면 먼저 쓴다. types 를 주면 옴니스 코어 대상(연혁 · 국가과제 · 기관 …)도 찾는다.",
+    "의미 + 키워드 검색. 질문에 가까운 채팅·업무·지식 카드·주간보고·지식재산권·사진(설명) 조각을 돌려준다. 대화 내용·진행 상황·결정을 물으면 먼저 쓴다. types 를 주면 옴니스 코어 대상(연혁 · 국가과제 · 기관 …)도 찾는다." + SEARCH_BOUNDARY,
   parameters: {
     type: "object",
     properties: {
@@ -436,7 +447,7 @@ export function routeToolDeclarations(omnisTools: readonly { name: string; descr
       description: `${t.description} — 이 경로에서는 미리보기만 한다(기록하지 않는다).`,
       parameters: routePreviewSchema(t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] }),
     })),
-    { name: "ip_overview", description: "상표·특허 전량 한 줄 요약과 우리 차례로 남은 지식재산권 업무. 상표·특허·출원·등록을 물으면 쓴다." },
+    { name: "ip_overview", description: IP_OVERVIEW_DESCRIPTION },
   ]
 }
 
