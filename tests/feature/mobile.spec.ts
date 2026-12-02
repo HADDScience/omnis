@@ -38,7 +38,9 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
   test("아카이브 막대는 어느 칸이든 시트로 바꾸고, 막대는 누른 즉시 바뀐다", async ({ page }) => {
     await resetArchiveTabs(page)
     await gotoTab(page, "아카이브")
-    const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
+    // 막대는 DOM 으로 찾는다 — 시트가 닫히는 동안(0.3초 남짓) 페이지가 aria-hidden 이라 역할로 찾으면 막대가 0개로 읽힌다.
+    // 이 시험은 막대가 「즉시」 바뀌는지를 보므로, 그 사이에도 막대 자체를 읽어야 한다(2026-12-02 CI #327)
+    const nav = page.locator('nav[aria-label="주 메뉴"]').filter({ visible: true })
     const order = () => nav.locator("[data-archive-tabs] [data-archive-tab]").evaluateAll((els) => els.map((e) => e.getAttribute("data-archive-tab")))
     await expect.poll(order).toEqual(["cards", "grants", "certs", "nas"])
     const tab = (k: string) => nav.locator(`[data-archive-tab="${k}"]`)
@@ -75,7 +77,9 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
     await resetArchiveTabs(page)
     await gotoTab(page, "아카이브")
     await page.waitForURL(/\/omnis$/)
-    const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
+    // 막대는 DOM 으로 찾는다 — 시트가 닫히는 동안(0.3초 남짓) 페이지가 aria-hidden 이라 역할로 찾으면 막대가 0개로 읽힌다.
+    // 이 시험은 막대가 「즉시」 바뀌는지를 보므로, 그 사이에도 막대 자체를 읽어야 한다(2026-12-02 CI #327)
+    const nav = page.locator('nav[aria-label="주 메뉴"]').filter({ visible: true })
     const order = () => nav.locator("[data-archive-tabs] [data-archive-tab]").evaluateAll((els) => els.map((e) => e.getAttribute("data-archive-tab")))
     const tab = (k: string) => nav.locator(`[data-archive-tab="${k}"]`)
 
