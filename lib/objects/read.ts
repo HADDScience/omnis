@@ -1,0 +1,427 @@
+// 옴니스 코어 일반 읽기 — describe_type · list_objects · get_object 의 본체(P5).
+// 등록한 유형이면 무엇이든 같은 세 도구로 읽는다. 유형을 하나 더 등록해도 도구 수는 그대로다(계획 §2-6).
+// 계획: mydocs/plans/2026-11-27-ontology-phase1.md §7-2 · §2-4. 시험: lib/objects/read.test.ts(음성 권한 시험 포함)
+//
+// - 모든 결과는 canSee(lib/objects/access.ts)를 지난다: 유형 · 행 · 이웃(ref) · 값 이력 · 근거.
+// - 못 보는 것과 없는 것은 같은 말로 답한다. 가린 개수도 말하지 않는다 — 있다는 사실도 새면 안 된다.
+// - 데이터는 ObjectStore 로 읽는다. 운영은 lib/objects/store.ts(prisma), 시험은 메모리 저장소.
+// - 값은 옴니스 코어 말로 돌려준다: 칸 키 · 선택지 키(이름표를 괄호로). 기존 값(GRANT 등)은 보이지 않는다.
+import type { FieldDef, OptionSetDef, TypeDef } from "./define"
+import { DATA_TYPE_LABEL } from "./define"
+import { OBJECT_TYPES, OPTION_SET_MAP } from "./index"
+import { canSee, canSeeRow, canSeeType, historyTokens, visibleColumnValues, type Viewer } from "./access"
+
+export type Row = Record<string, unknown>
+
+export const FILTER_OPS = ["eq", "ne", "in", "contains", "gte", "lte", "is_empty"] as const
+export type FilterOp = (typeof FILTER_OPS)[number]
+
+/** 칼럼 기준으로 바꾼 거르기 하나 — 값은 칼럼 타입으로 바꿔 둔다 */
+export interface ColumnFilter {
+  column: string
+  op: FilterOp
+  /** in 은 배열, is_empty 는 boolean */
+  value: unknown
+  /** 문자열 칼럼인가(is_empty 가 빈 문자열도 본다 · contains 를 쓸 수 있다) */
+  stringy: boolean
+}
+
+export interface ObjectQuery {
+  filters: ColumnFilter[]
+  /** 공개 범위로 미리 거르기(column 유형) — 이 칼럼 값만 */
+  allow: { column: string; values: string[] } | null
+  orderBy: { column: string; dir: "asc" | "desc" }[]
+  skip: number
+  take: number
+}
+
+export interface RevisionRow {
+  fieldKey: string | null
+  op: string
+  value: unknown
+  prevValue: unknown
+  authorKind: string
+  createdAt: Date
+}
+
+export interface EvidenceRow {
+  fieldKey: string | null
+  sourceKind: string
+  sourceId: string
+  quote: string | null
+  visibility: string[]
+  capturedAt: Date
+  goneAt: Date | null
+}
+
+/** 데이터를 읽는 곳 — 권한은 보지 않는다(권한은 이 파일이 본다) */
+export interface ObjectStore {
+  list(def: TypeDef, q: ObjectQuery): Promise<Row[]>
+  get(def: TypeDef, id: string): Promise<Row | null>
+  /** 최근 것부터 */
+  revisions(def: TypeDef, id: string, take: number): Promise<RevisionRow[]>
+  evidence(def: TypeDef, id: string, take: number): Promise<EvidenceRow[]>
+  /** table:<표> 연결의 상대 — 이름표만 */
+  linked(def: TypeDef, via: string, id: string): Promise<{ id: string; label: string }[]>
+}
+
+export interface ReadCtx {
+  viewer: Viewer
+  store: ObjectStore
+  /** 시험이 바꾼다. 기본은 등록한 유형 */
+  types?: readonly TypeDef[]
+  sets?: ReadonlyMap<string, OptionSetDef>
+}
+
+export type ReadResult = { text: string } | { error: string }
+
+export const LIST_DEFAULT = 20
+export const LIST_MAX = 50
+const HISTORY_MAX = 20
+const EVIDENCE_MAX = 20
+const VALUE_MAX = 600
+
+const NO_TYPE = (key: string) =>
+  `「${key}」 유형이 없습니다. describe_type 을 type 없이 불러 볼 수 있는 유형을 고르세요.`
+const NOT_FOUND = "그 대상을 찾지 못했습니다(없거나 볼 수 없습니다)."
+
+function typesOf(ctx: ReadCtx) {
+  return ctx.types ?? OBJECT_TYPES
+}
+function setsOf(ctx: ReadCtx) {
+  return ctx.sets ?? OPTION_SET_MAP
+}
+
+/** 볼 수 있는 유형 — 못 보는 유형은 없는 것과 같다 */
+function visibleType(ctx: ReadCtx, key: unknown): TypeDef | null {
+  if (typeof key !== "string") return null
+  const def = typesOf(ctx).find((t) => t.key === key)
+  return def && canSeeType(ctx.viewer, def) ? def : null
+}
+
+const titleField = (def: TypeDef) => def.fields.find((f) => f.frame === "title")!
+
+// ─── 값 보이기 ────────────────────────────────────────────────────
+
+const ymd = (v: unknown) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10))
+
+/** 칼럼 값 → 옴니스 코어 값(사람이 읽는 글). 빈 값은 null */
+export function showValue(f: FieldDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>): string | null {
+  if (raw === null || raw === undefined || raw === "") return null
+  if (Array.isArray(raw)) {
+    if (!raw.length) return null
+    return raw.map((x) => showValue({ ...f, dataType: f.dataType === "multi_option" ? "option" : f.dataType }, x, sets) ?? "").join(", ")
+  }
+  switch (f.dataType) {
+    case "option":
+    case "multi_option": {
+      const o = f.optionSetKey ? sets.get(f.optionSetKey)?.options.find((x) => x.legacyValue === raw) : undefined
+      return o ? `${o.key}(${o.label})` : String(raw)
+    }
+    case "date":
+      return ymd(raw)
+    case "datetime":
+      return raw instanceof Date ? raw.toISOString() : String(raw)
+    case "money_krw":
+      return `${Number(raw).toLocaleString("ko-KR")}원`
+    case "bool":
+      return raw ? "예" : "아니오"
+    default: {
+      const s = String(raw)
+      return s.length > VALUE_MAX ? `${s.slice(0, VALUE_MAX)}…` : s
+    }
+  }
+}
+
+/** 이력 · 근거의 값(이미 옴니스 코어 값 — 선택지 키 · 문자열 금액) */
+function showStored(f: FieldDef | undefined, v: unknown, sets: ReadonlyMap<string, OptionSetDef>): string {
+  if (v === null || v === undefined || v === "") return "(빈 값)"
+  if (f && (f.dataType === "option" || f.dataType === "multi_option") && f.optionSetKey) {
+    const o = sets.get(f.optionSetKey)?.options.find((x) => x.key === v)
+    if (o) return `${o.key}(${o.label})`
+  }
+  if (f?.dataType === "money_krw") return `${Number(v).toLocaleString("ko-KR")}원`
+  if (f?.dataType === "date") return ymd(v)
+  const s = typeof v === "string" ? v : JSON.stringify(v)
+  return s.length > 200 ? `${s.slice(0, 200)}…` : s
+}
+
+// ─── describe_type ───────────────────────────────────────────────
+
+export async function describeType(args: Record<string, unknown>, ctx: ReadCtx): Promise<ReadResult> {
+  const sets = setsOf(ctx)
+  if (args.type === undefined || args.type === null || args.type === "") {
+    const visible = typesOf(ctx).filter((t) => canSeeType(ctx.viewer, t))
+    if (!visible.length) return { text: "볼 수 있는 유형이 없습니다." }
+    return {
+      text: [
+        `옴니스 코어 유형 ${visible.length}개 — list_objects · get_object 의 type 에 키를 넣는다.`,
+        ...visible.map((t) => `- ${t.key} · ${t.label} — ${t.llmDescription}`),
+      ].join("\n"),
+    }
+  }
+  const def = visibleType(ctx, args.type)
+  if (!def) return { error: NO_TYPE(String(args.type)) }
+
+  const fieldLine = (f: FieldDef) => {
+    const bits = [`${f.key} · ${f.label} · ${DATA_TYPE_LABEL[f.dataType]}`]
+    if (f.optionSetKey) {
+      const set = sets.get(f.optionSetKey)
+      if (set) bits.push(`선택지 ${set.options.map((o) => `${o.key}(${o.label})`).join(" · ")}`)
+    }
+    if (f.refTypeKey) bits.push(`→ ${f.refTypeKey}`)
+    const flags = [f.frame && `틀 ${f.frame}`, f.required && "필수", f.filterable && "거르기", f.sortable && "정렬", f.readOnly && "읽기 전용"].filter(Boolean)
+    if (flags.length) bits.push(flags.join(" · "))
+    if (f.llmDescription) bits.push(f.llmDescription)
+    return `- ${bits.join(" · ")}`
+  }
+  // 못 보는 유형을 가리키는 칸은 칸째 뺀다 — 그 유형이 있다는 것도 알리지 않는다
+  const hiddenRef = (f: FieldDef) => {
+    const to = f.refTypeKey ? typesOf(ctx).find((t) => t.key === f.refTypeKey) : undefined
+    return !!to && !canSeeType(ctx.viewer, to)
+  }
+  const fields = def.fields.filter((f) => !hiddenRef(f))
+  const filterable = fields.filter((f) => f.filterable).map((f) => f.key)
+  const sortable = fields.filter((f) => f.sortable).map((f) => f.key)
+  const lines = [
+    `${def.key} · ${def.label}`,
+    def.llmDescription,
+    `예: ${def.examples.map((e) => `「${e.text}」${e.note ? `(${e.note})` : ""}`).join(" · ")}`,
+    "",
+    "칸:",
+    ...fields.map(fieldLine),
+    "",
+    `거를 수 있는 칸: ${filterable.join(", ") || "없음"} · 연산 ${FILTER_OPS.join(" · ")}(value 는 늘 문자열, in 은 쉼표로 나눈다, is_empty 는 "true" · "false")`,
+    `정렬할 수 있는 칸: ${sortable.join(", ") || "없음"}(앞에 - 를 붙이면 내림차순)`,
+  ]
+  if (def.links?.length) lines.push("", "연결:", ...def.links.map((l) => `- ${l.key} · ${l.label} → ${l.toType}`))
+  if (def.actions.length)
+    lines.push("", "동작(쓰기는 이 기존 도구로):", ...def.actions.map((a) => `- ${a.key} · ${a.label} → ${a.tool}${a.risk === "destructive" ? " (되돌리기 어려움)" : ""}`))
+  return { text: lines.join("\n") }
+}
+
+// ─── list_objects ────────────────────────────────────────────────
+
+function parseScalar(f: FieldDef, raw: string, sets: ReadonlyMap<string, OptionSetDef>): unknown {
+  const s = raw.trim()
+  switch (f.dataType) {
+    case "option":
+    case "multi_option": {
+      const set = f.optionSetKey ? sets.get(f.optionSetKey) : undefined
+      const o = set?.options.find((x) => x.key === s || x.label === s)
+      if (!o) throw new Error(`${f.key} 의 선택지가 아닙니다: 「${s}」 — ${set?.options.map((x) => x.key).join(" · ")}`)
+      return o.legacyValue ?? o.key
+    }
+    case "date":
+    case "datetime": {
+      if (!/^\d{4}-\d{2}-\d{2}([T ][\d:.]+(Z|[+-]\d{2}:?\d{2})?)?$/.test(s)) throw new Error(`${f.key} 는 YYYY-MM-DD 로 주세요: 「${s}」`)
+      const d = new Date(s.length === 10 ? `${s}T00:00:00Z` : s)
+      if (Number.isNaN(d.getTime())) throw new Error(`${f.key} 날짜를 읽지 못했습니다: 「${s}」`)
+      return d
+    }
+    case "number": {
+      const n = Number(s.replace(/,/g, ""))
+      if (!Number.isFinite(n)) throw new Error(`${f.key} 는 숫자로 주세요: 「${s}」`)
+      return n
+    }
+    case "money_krw": {
+      const t = s.replace(/[,원\s]/g, "")
+      if (!/^-?\d+$/.test(t)) throw new Error(`${f.key} 는 원 단위 정수로 주세요: 「${s}」`)
+      return BigInt(t)
+    }
+    case "bool":
+      if (s !== "true" && s !== "false") throw new Error(`${f.key} 는 "true" · "false" 로 주세요`)
+      return s === "true"
+    default:
+      return s
+  }
+}
+
+const STRINGY = new Set(["text", "longtext", "url", "ref", "person", "file"])
+const ORDERABLE_OPS: Record<FilterOp, (f: FieldDef) => boolean> = {
+  eq: () => true,
+  ne: () => true,
+  in: () => true,
+  is_empty: () => true,
+  contains: (f) => STRINGY.has(f.dataType),
+  gte: (f) => ["number", "money_krw", "date", "datetime"].includes(f.dataType),
+  lte: (f) => ["number", "money_krw", "date", "datetime"].includes(f.dataType),
+}
+
+/** 도구 입력(filters) → 칼럼 거르기. 어긋나면 던진다 — 부르는 쪽이 오류 글로 바꾼다 */
+export function toColumnFilters(def: TypeDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>): ColumnFilter[] {
+  if (raw === undefined || raw === null) return []
+  if (!Array.isArray(raw)) throw new Error("filters 는 [{ field, op, value }] 배열입니다")
+  if (raw.length > 10) throw new Error("filters 는 10개까지입니다")
+  return raw.map((x) => {
+    const r = (x ?? {}) as Record<string, unknown>
+    const key = String(r.field ?? "")
+    const f = def.fields.find((y) => y.key === key)
+    if (!f || !f.filterable || !f.column)
+      throw new Error(`거를 수 없는 칸: 「${key}」 — ${def.key} 에서 거를 수 있는 칸: ${def.fields.filter((y) => y.filterable).map((y) => y.key).join(", ")}`)
+    const op = String(r.op ?? "eq") as FilterOp
+    if (!(FILTER_OPS as readonly string[]).includes(op)) throw new Error(`모르는 연산: 「${op}」 — ${FILTER_OPS.join(" · ")}`)
+    if (!ORDERABLE_OPS[op](f)) throw new Error(`${f.key}(${DATA_TYPE_LABEL[f.dataType]})에는 ${op} 를 쓸 수 없습니다`)
+    const v = r.value === undefined || r.value === null ? "" : String(r.value)
+    const stringy = STRINGY.has(f.dataType)
+    if (op === "is_empty") return { column: f.column, op, value: v.trim() !== "false", stringy }
+    if (!v.trim()) throw new Error(`${f.key} ${op} 의 value 가 비었습니다`)
+    if (op === "in") {
+      const parts = v.split(",").map((p) => p.trim()).filter(Boolean)
+      if (!parts.length || parts.length > 30) throw new Error("in 은 쉼표로 나눈 값 1~30개입니다")
+      return { column: f.column, op, value: parts.map((p) => parseScalar(f, p, sets)), stringy }
+    }
+    return { column: f.column, op, value: op === "contains" ? v.trim() : parseScalar(f, v, sets), stringy }
+  })
+}
+
+function toOrderBy(def: TypeDef, sort: unknown): ObjectQuery["orderBy"] {
+  const tail = [{ column: "id", dir: "asc" as const }]
+  if (typeof sort === "string" && sort.trim()) {
+    const desc = sort.trim().startsWith("-")
+    const key = sort.trim().replace(/^-/, "")
+    const f = def.fields.find((x) => x.key === key)
+    if (!f || !f.sortable || !f.column)
+      throw new Error(`정렬할 수 없는 칸: 「${key}」 — ${def.fields.filter((x) => x.sortable).map((x) => x.key).join(", ") || "없음"}`)
+    return [{ column: f.column, dir: desc ? "desc" : "asc" }, ...tail]
+  }
+  const starts = def.fields.find((f) => f.frame === "startsOn" && f.sortable && f.column)
+  if (starts) return [{ column: starts.column!, dir: "desc" }, ...tail]
+  return [{ column: titleField(def).column!, dir: "asc" }, ...tail]
+}
+
+/** 목록 한 줄에 보일 칸 — 틀 칸(제목 빼고) + 요청한 칸 */
+function listFields(def: TypeDef, want: unknown): FieldDef[] {
+  const frame = def.fields.filter((f) => f.frame && f.frame !== "title")
+  if (want === undefined || want === null) return frame
+  if (!Array.isArray(want)) throw new Error("fields 는 칸 키 배열입니다")
+  const extra = want.map((k) => {
+    const f = def.fields.find((x) => x.key === String(k))
+    if (!f) throw new Error(`없는 칸: 「${String(k)}」 — describe_type 으로 칸을 보세요`)
+    return f
+  })
+  return [...frame, ...extra.filter((f) => !frame.includes(f) && f.frame !== "title")]
+}
+
+function line(def: TypeDef, row: Row, fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>): string {
+  const t = titleField(def)
+  const bits = fields.map((f) => [f, showValue(f, row[f.column!], sets)] as const).filter(([, v]) => v !== null).map(([f, v]) => `${f.key}: ${v}`)
+  return `- [${String(row.id)}] ${String(row[t.column!] ?? "(제목 없음)")}${bits.length ? ` · ${bits.join(" · ")}` : ""}`
+}
+
+export async function listObjects(args: Record<string, unknown>, ctx: ReadCtx): Promise<ReadResult> {
+  const sets = setsOf(ctx)
+  const def = visibleType(ctx, args.type)
+  if (!def) return { error: NO_TYPE(String(args.type ?? "")) }
+  let filters: ColumnFilter[], orderBy: ObjectQuery["orderBy"], fields: FieldDef[]
+  try {
+    filters = toColumnFilters(def, args.filters, sets)
+    orderBy = toOrderBy(def, args.sort)
+    fields = listFields(def, args.fields)
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+  const limit = Math.min(LIST_MAX, Math.max(1, Math.floor(Number(args.limit) || LIST_DEFAULT)))
+  const skip = Math.max(0, Math.floor(Number(args.cursor) || 0))
+
+  const visSet = def.fields.find((f) => f.frame === "visibility")?.optionSetKey
+  const allow = visibleColumnValues(def, ctx.viewer, (visSet && sets.get(visSet)?.options) || [])
+  if (allow && !allow.values.length) return { text: `${def.label} — 조건에 맞는 것이 없습니다.` }
+
+  const rows = await ctx.store.list(def, { filters, allow, orderBy, skip, take: limit + 1 })
+  const more = rows.length > limit
+  // DB 에서 미리 걸렀어도 행마다 다시 본다 — 미리 거르기가 틀려도 새지 않게
+  const shown = rows.slice(0, limit).filter((r) => canSeeRow(ctx.viewer, def, r))
+  if (!shown.length) return { text: `${def.label} — 조건에 맞는 것이 없습니다.` }
+  const sortNote = orderBy[0].column === "id" ? "" : ` · 정렬 ${def.fields.find((f) => f.column === orderBy[0].column)?.key ?? orderBy[0].column} ${orderBy[0].dir === "desc" ? "내림차순" : "오름차순"}`
+  return {
+    text: [
+      `${def.label}(${def.key}) ${skip + 1}–${skip + shown.length}번째${sortNote} — 한 건 전체는 get_object(type: "${def.key}", id)`,
+      ...shown.map((r) => line(def, r, fields, sets)),
+      ...(more ? [`다음 쪽: cursor "${skip + limit}"`] : []),
+    ].join("\n"),
+  }
+}
+
+// ─── get_object ──────────────────────────────────────────────────
+
+const INCLUDES = ["links", "history", "evidence"] as const
+type Include = (typeof INCLUDES)[number]
+
+const kstStamp = (d: Date) => new Date(d.getTime() + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ")
+
+export async function getObject(args: Record<string, unknown>, ctx: ReadCtx): Promise<ReadResult> {
+  const sets = setsOf(ctx)
+  const def = visibleType(ctx, args.type)
+  if (!def) return { error: NO_TYPE(String(args.type ?? "")) }
+  const id = typeof args.id === "string" ? args.id.trim() : ""
+  if (!id) return { error: "id 를 주세요(list_objects 의 [ ] 안 값)." }
+  let include: Include[] = []
+  if (args.include !== undefined && args.include !== null) {
+    if (!Array.isArray(args.include)) return { error: `include 는 ${INCLUDES.join(" · ")} 중에서 고른 배열입니다` }
+    const bad = args.include.find((x) => !(INCLUDES as readonly string[]).includes(String(x)))
+    if (bad !== undefined) return { error: `include 에 쓸 수 없는 값: 「${String(bad)}」 — ${INCLUDES.join(" · ")}` }
+    include = [...new Set(args.include.map(String))] as Include[]
+  }
+
+  const row = await ctx.store.get(def, id)
+  if (!row || !canSeeRow(ctx.viewer, def, row)) return { error: NOT_FOUND }
+
+  const t = titleField(def)
+  const out = [`${def.label}(${def.key}) [${String(row.id)}] ${String(row[t.column!] ?? "")}`]
+  for (const f of def.fields) {
+    if (f === t || !f.column) continue
+    if (f.dataType === "ref") continue // 아래 「이웃」 에서 권한을 지나 보인다
+    const v = showValue(f, row[f.column], sets)
+    if (v !== null) out.push(`${f.key} · ${f.label}: ${v}`)
+  }
+
+  // 이웃 — ref 칸이 가리키는 대상. 등록한 유형이면 그 대상도 canSee 를 지나야 보인다. 못 보면 칸째 뺀다
+  const refs = def.fields.filter((f) => f.dataType === "ref" && f.column && row[f.column])
+  for (const f of refs) {
+    const refId = String(row[f.column!])
+    const refDef = typesOf(ctx).find((x) => x.key === f.refTypeKey)
+    if (!refDef) {
+      out.push(`${f.key} · ${f.label}: ${f.refTypeKey}:${refId}`)
+      continue
+    }
+    if (!canSeeType(ctx.viewer, refDef)) continue
+    const n = await ctx.store.get(refDef, refId)
+    if (!n || !canSeeRow(ctx.viewer, refDef, n)) continue
+    out.push(`${f.key} · ${f.label}: [${refDef.key}:${refId}] ${String(n[titleField(refDef).column!] ?? "")}`)
+  }
+
+  if (include.includes("links"))
+    for (const l of def.links ?? []) {
+      if (!l.via.startsWith("table:")) continue
+      const to = typesOf(ctx).find((x) => x.key === l.toType)
+      if (to && !canSeeType(ctx.viewer, to)) continue
+      const items = await ctx.store.linked(def, l.via, String(row.id))
+      out.push(`${l.key} · ${l.label}: ${items.length ? items.map((x) => x.label).join(", ") : "없음"}`)
+    }
+
+  if (include.includes("history")) {
+    if (!canSee(ctx.viewer, historyTokens(def, row))) out.push("", "값 이력: 없음")
+    else {
+      const revs = await ctx.store.revisions(def, String(row.id), HISTORY_MAX)
+      out.push("", `값 이력(최근 ${revs.length}건):`)
+      if (!revs.length) out.push("- 없음 — 옴니스 코어가 변경을 잡기 시작한 뒤의 것만 남는다")
+      for (const r of revs) {
+        const f = r.fieldKey ? def.fields.find((x) => x.key === r.fieldKey) : undefined
+        const what =
+          r.op === "update" && r.fieldKey ? `${r.fieldKey}: ${showStored(f, r.prevValue, sets)} → ${showStored(f, r.value, sets)}` : r.op === "create" ? "만듦" : r.op === "delete" ? "지움" : r.op
+        out.push(`- ${kstStamp(r.createdAt)} · ${r.authorKind} · ${what}`)
+      }
+    }
+  }
+
+  if (include.includes("evidence")) {
+    const evs = canSee(ctx.viewer, historyTokens(def, row)) ? await ctx.store.evidence(def, String(row.id), EVIDENCE_MAX) : []
+    // 근거는 원천의 범위(방 · 그룹)를 더해 하나씩 본다 — 못 보는 근거는 개수도 말하지 않는다
+    const ok = evs.filter((e) => canSee(ctx.viewer, historyTokens(def, row, e.visibility)))
+    out.push("", ok.length ? `근거(${ok.length}건):` : "근거: 없음")
+    for (const e of ok)
+      out.push(`- ${e.fieldKey ?? "전체"} · ${e.sourceKind}:${e.sourceId}${e.goneAt ? " · 원천이 지워짐" : ""}${e.quote ? ` · 「${e.quote}」` : ""}`)
+  }
+  return { text: out.join("\n") }
+}

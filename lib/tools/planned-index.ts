@@ -17,6 +17,8 @@ import { FILE_READ_NAMES, type FileReadName } from "./defs-files"
 import { FILE_PLANNERS, runFileRead } from "./plan-files"
 import { GRANT_READ_NAMES, type GrantReadName } from "./defs-grants"
 import { GRANT_PLANNERS, runGrantRead } from "./plan-grants"
+import { OBJECT_READ_NAMES, type ObjectReadName } from "./defs-objects"
+import { runObjectRead } from "./plan-objects"
 
 type Reader = (args: Record<string, unknown>, caller: Caller) => Promise<{ text: string } | { error: string }>
 
@@ -31,6 +33,7 @@ const READERS: Record<string, Reader> = Object.fromEntries([
   ...WEBSITE_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runWebsiteRead(n as WebsiteReadName, args, caller)] as const),
   ...FILE_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runFileRead(n as FileReadName, args, caller)] as const),
   ...GRANT_READ_NAMES.map((n) => [n, (args: Record<string, unknown>) => runGrantRead(n as GrantReadName, args)] as const),
+  ...OBJECT_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runObjectRead(n as ObjectReadName, args, caller)] as const),
 ])
 
 /** 계획을 먼저 세우는 쓰기 도구면 그 계획 함수 */
