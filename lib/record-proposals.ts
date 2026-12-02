@@ -220,7 +220,7 @@ export async function loadTypeStats(): Promise<TypeStats[]> {
 }
 
 /** 이 제안을 사람 확인 없이 등록해도 되나. 주요 등급 · 대외비 · 근거가 좁은 것은 언제나 사람이 본다 */
-async function autoApplicable(payload: RecordPayload, needsWiden: boolean): Promise<boolean> {
+export async function autoApplicable(payload: RecordPayload, needsWiden: boolean): Promise<boolean> {
   const stats = await loadGroupStats("record", RECORD_RULE, legacyDecisions)
   return coreCanAutoApply(RECORD_RULE, { payload: payload as unknown as Record<string, unknown>, needsWiden }, stats)
 }
@@ -254,7 +254,7 @@ export function recordInputFrom(p: ProposalFields, opts: { auto: boolean; today?
 
 // ─── 추출 (Gemini) ───────────────────────────────────────────────
 
-interface Msg {
+export interface Msg {
   id: string
   at: Date
   author: string
@@ -280,12 +280,9 @@ interface RawCandidate {
 
 const kst = (d: Date) => d.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 16)
 
-export function extractionPrompt(msgs: Msg[], context: string, existing: string, secrets = ""): string {
-  const lines = msgs.map((m, i) => `[${i + 1}] ${kst(m.at)} ${m.author}${m.task ? ` (업무: ${m.task})` : ""}: ${m.content.slice(0, 600)}`)
-  return `당신은 HADD Science 의 회사 연혁을 관리합니다. 아래 사내 대화에서 **회사 연혁에 남길 사건**을 찾으세요.
-오늘은 ${kst(new Date()).slice(0, 10)} 입니다. ${context}
-
-## 종류 (kind)
+/** 연혁 종류 · 등급 · 대외비 규칙 — 옛 추출 프롬프트와 옴니스 코어 분류(lib/objects/classify, 단계 C)가 같은 글을 쓴다 */
+export function recordRulesText(secrets = ""): string {
+  return `## 종류 (kind)
 ${RECORD_KINDS.map((k) => `- ${k}: ${RECORD_KIND_LABEL[k]}`).join("\n")}
 (GRANT 지원사업 선정 · AWARD 수상 · EXHIBITION 학회·전시·부스 · FORUM 포럼·세미나·웨비나 참석/발표 · EDUCATION 교육 수강 · NETWORKING 네트워킹·교류회·멘토 위촉 · INTERNAL 내부행사·입주·현장점검·실사 · MILESTONE 협약/MOU·인증·기관 위촉·설립 같은 주요 사건)
 
@@ -306,7 +303,15 @@ ${RECORD_KINDS.map((k) => `- ${k}: ${RECORD_KIND_LABEL[k]}`).join("\n")}
 ## 대외비 (confidential)
 대화에 「비밀」「대외비」「아직 공개 X」「외부에 말하지 말 것」 같은 말이 그 사건에 걸려 있으면 true.
 ${secrets ? `최근 대화에 이런 비밀 표시가 있었다 — 같은 상대 · 같은 사안이면 true:\n${secrets}\n` : ""}
-## 이미 있는 연혁 (같은 사건이면 내지 마세요)
+`
+}
+
+export function extractionPrompt(msgs: Msg[], context: string, existing: string, secrets = ""): string {
+  const lines = msgs.map((m, i) => `[${i + 1}] ${kst(m.at)} ${m.author}${m.task ? ` (업무: ${m.task})` : ""}: ${m.content.slice(0, 600)}`)
+  return `당신은 HADD Science 의 회사 연혁을 관리합니다. 아래 사내 대화에서 **회사 연혁에 남길 사건**을 찾으세요.
+오늘은 ${kst(new Date()).slice(0, 10)} 입니다. ${context}
+
+${recordRulesText(secrets)}## 이미 있는 연혁 (같은 사건이면 내지 마세요)
 ${existing || "(없음)"}
 
 ## 대화
@@ -324,7 +329,7 @@ ${lines.join("\n")}
 {"candidates": [{"kind": "AWARD", "grade": "MAJOR|GENERAL|EXCLUDE", "confidential": false, "title": "…", "date": "YYYY-MM-DD", "period": null, "organizer": "주관 기관", "evidence": [{"n": 3, "quote": "그 대화의 구절 그대로"}], "reason": "한 줄", "confidence": 0.0~1.0}]}`
 }
 
-async function existingNearby(msgs: Msg[]): Promise<{ title: string; date: Date | null; kind: string }[]> {
+export async function existingNearby(msgs: Msg[]): Promise<{ title: string; date: Date | null; kind: string }[]> {
   const first = msgs[0]?.at ?? new Date()
   const last = msgs.at(-1)?.at ?? new Date()
   // 사건 날짜는 대화 날짜와 다를 수 있다(지난 수상을 오늘 이야기한다) — 넉넉히 1년 앞뒤를 본다
@@ -386,7 +391,7 @@ export async function knownProposals(): Promise<KnownProposal[]> {
 }
 
 /** 앞 45일 · 뒤 7일 안의 비밀 표시. 사건보다 며칠 앞서 나오는 일이 많다 */
-async function secretSignals(msgs: Msg[]): Promise<{ text: string; task: string | null; at: Date }[]> {
+export async function secretSignals(msgs: Msg[]): Promise<{ text: string; task: string | null; at: Date }[]> {
   const first = msgs[0]?.at ?? new Date()
   const last = msgs.at(-1)?.at ?? new Date()
   const rows = await prisma.chatMessage.findMany({

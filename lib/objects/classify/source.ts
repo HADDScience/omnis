@@ -1,0 +1,149 @@
+// 분류 한 번에 읽을 것 — 전부 읽기만. db 를 받아, 운영을 READ ONLY 트랜잭션으로 읽는 건식 스크립트도 같은 함수를 쓴다.
+import type { Prisma, PrismaClient, RecordKind } from "@/generated/prisma/client"
+import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
+import { fieldsOf } from "@/lib/record-payload"
+import { kstMonthStart } from "@/lib/ai-budget-rules"
+import type { ClassifyMsg } from "./filter"
+
+type Db = Prisma.TransactionClient | PrismaClient
+
+export const CLASSIFY_ENTITY = "CLASSIFY"
+export const CLASSIFY_RUN_ACTION = "classify.run"
+export const CLASSIFY_DAY_ACTION = "classify.daily"
+/** Proposal.trigger — 하루 상한을 셀 때 쓴다 */
+export const CLASSIFY_TRIGGER = "classify"
+
+const DAY_MS = 86_400_000
+const KST = 9 * 3600_000
+export const kstDayStartOf = (d: Date) => new Date(Math.floor((d.getTime() + KST) / DAY_MS) * DAY_MS - KST)
+
+export interface KnownRecordProposal {
+  /** 옛 표에서 옮기지 않은 것은 null — 묶을(superseded) 수 없고 대조에만 쓴다 */
+  id: string | null
+  status: string
+  title: string
+  date: Date | null
+  kind: RecordKind
+  proxy: Date | null
+}
+
+export interface ClassifyInput {
+  since: Date
+  until: Date
+  msgs: ClassifyMsg[]
+  /** 이미 제안 근거로 쓴 글 */
+  used: Set<string>
+  /** 지난 분류 실행(dry · on)에서 본 글 */
+  seen: Set<string>
+  records: { title: string; date: Date | null; kind: string }[]
+  proposals: KnownRecordProposal[]
+  /** 비밀 표시 글(앞 45일 · 뒤 7일) — lib/record-proposals.ts secretSignals 와 같은 규칙 */
+  secrets: { text: string; task: string | null; at: Date }[]
+  /** 오늘(한국 날짜) 분류가 만든 제안 수 */
+  todayCreated: number
+  /** 이번 달 회사 AI 사용(원) */
+  monthKrw: number
+}
+
+export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date; now: Date; lookbackDays: number }): Promise<ClassifyInput> {
+  const { since, until, now } = opts
+  const rows = await db.chatMessage.findMany({
+    // 전사방 글만(업무 글 포함) — 다른 방 글은 참여자만 본다. 제안 목록은 근거 범위로 거르지만 모델에 넘기지 않는 편이 낫다
+    where: { ...PUBLIC_MESSAGE_WHERE, createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null },
+    orderBy: { createdAt: "asc" },
+    take: 5000,
+    select: {
+      id: true,
+      content: true,
+      createdAt: true,
+      author: { select: { name: true } },
+      externalSpeaker: { select: { name: true } },
+      task: { select: { name: true } },
+      room: { select: { id: true, kind: true } },
+    },
+  })
+  const msgs: ClassifyMsg[] = rows.map((m) => ({
+    id: m.id,
+    at: m.createdAt,
+    author: m.externalSpeaker?.name ?? m.author.name,
+    content: m.content,
+    task: m.task?.name ?? null,
+    room: m.room,
+  }))
+  const ids = msgs.map((m) => m.id)
+  const first = msgs[0]?.at ?? since
+  const last = msgs.at(-1)?.at ?? until
+
+  const [usedRows, runs, records, props, legacy, movedRows, secretRows, todayCreated, month] = await Promise.all([
+    ids.length ? db.evidence.findMany({ where: { sourceKind: "chat_message", sourceId: { in: ids } }, select: { sourceId: true } }) : Promise.resolve([]),
+    db.activityLog.findMany({
+      where: { entity: CLASSIFY_ENTITY, action: CLASSIFY_RUN_ACTION, createdAt: { gte: new Date(now.getTime() - (opts.lookbackDays + 2) * DAY_MS) } },
+      select: { metadata: true },
+    }),
+    db.companyRecord.findMany({
+      // 사건 날짜는 대화 날짜와 다를 수 있다 — 1년 앞뒤(lib/record-proposals.ts existingNearby 와 같다)
+      where: { OR: [{ startsOn: { gte: new Date(first.getTime() - 365 * DAY_MS), lte: new Date(last.getTime() + 365 * DAY_MS) } }, { startsOn: null }] },
+      select: { title: true, startsOn: true, kind: true },
+    }),
+    db.proposal.findMany({
+      where: { typeKey: "record", status: { in: ["pending", "accepted", "rejected", "auto_applied"] } },
+      select: { id: true, status: true, payload: true, evidence: { where: { sourceKind: "chat_message" }, select: { sourceId: true } } },
+    }),
+    db.recordProposal.findMany({
+      where: { status: { in: ["PENDING", "ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
+      select: { id: true, status: true, title: true, occurredOn: true, kind: true, sourceRefs: true },
+    }),
+    db.proposal.findMany({ where: { legacyRef: { startsWith: "record:" } }, select: { legacyRef: true } }),
+    db.chatMessage.findMany({
+      where: {
+        ...PUBLIC_MESSAGE_WHERE,
+        createdAt: { gte: new Date(first.getTime() - 45 * DAY_MS), lte: new Date(last.getTime() + 7 * DAY_MS) },
+        kind: "NORMAL",
+        deletedAt: null,
+        OR: ["대외비", "비밀", "비공개", "공개하지", "공개 X", "공개x", "외부에"].map((w) => ({ content: { contains: w } })),
+      },
+      take: 200,
+      select: { content: true, createdAt: true, task: { select: { name: true } } },
+    }),
+    db.proposal.count({ where: { trigger: CLASSIFY_TRIGGER, createdAt: { gte: kstDayStartOf(now) } } }),
+    db.aiUsage.aggregate({ where: { createdAt: { gte: kstMonthStart(now) } }, _sum: { costKrw: true } }),
+  ])
+
+  const seen = new Set<string>()
+  for (const r of runs) for (const id of ((r.metadata as { seen?: unknown } | null)?.seen as string[] | undefined) ?? []) if (typeof id === "string") seen.add(id)
+
+  // 제안의 근거 대화 날짜(날짜 없는 후보끼리 대조할 때)
+  const evIds = props.flatMap((p) => p.evidence.map((e) => e.sourceId))
+  const at = new Map(
+    (evIds.length ? await db.chatMessage.findMany({ where: { id: { in: evIds } }, select: { id: true, createdAt: true } }) : []).map((m) => [m.id, m.createdAt])
+  )
+  const dayOf = (d: Date) => new Date(`${d.toISOString().slice(0, 10)}T00:00:00Z`)
+  const moved = new Set(movedRows.map((r) => r.legacyRef!.slice("record:".length)))
+  const proxyOf = (refs: unknown): Date | null => {
+    const a = Array.isArray(refs) ? (refs as { at?: string }[]).find((r) => typeof r?.at === "string")?.at : undefined
+    return a ? new Date(`${a}T00:00:00Z`) : null
+  }
+  const proposals: KnownRecordProposal[] = [
+    ...props.map((p) => {
+      const f = fieldsOf(p.payload)
+      const times = p.evidence.map((e) => at.get(e.sourceId)?.getTime()).filter((x): x is number => x !== undefined)
+      return { id: p.id, status: p.status, title: f.title, date: f.occurredOn, kind: f.kind, proxy: times.length ? dayOf(new Date(Math.min(...times))) : null }
+    }),
+    ...legacy
+      .filter((p) => !moved.has(p.id))
+      .map((p) => ({ id: null, status: p.status.toLowerCase(), title: p.title, date: p.occurredOn, kind: p.kind, proxy: proxyOf(p.sourceRefs) })),
+  ]
+
+  return {
+    since,
+    until,
+    msgs,
+    used: new Set(usedRows.map((r) => r.sourceId)),
+    seen,
+    records: records.map((r) => ({ title: r.title, date: r.startsOn, kind: r.kind })),
+    proposals,
+    secrets: secretRows.map((r) => ({ text: r.content.slice(0, 300), task: r.task?.name ?? null, at: r.createdAt })),
+    todayCreated,
+    monthKrw: Number(month._sum.costKrw ?? 0),
+  }
+}
