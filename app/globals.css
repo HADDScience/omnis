@@ -721,13 +721,25 @@ html[data-keyboard-docked] [data-survey-dock-wrap] {
   -webkit-mask-image: linear-gradient(0deg, #000 45%, transparent);
   mask-image: linear-gradient(0deg, #000 45%, transparent);
 }
-/* 폰 전사 · 사람 방 — 글이 머리 · 입력창 뒤로 지나간다. 바탕으로 덮어 글자 대비를 지키고 가장자리만 흐린다 */
+/* 폰 전사 · 사람 · 옴니스 방 — 글이 머리(뒤로 · 동작 캡슐 줄) 뒤로 흐리게 비쳐 지나간다(2026-12-02, Claude 앱처럼).
+   예전에는 위 62% 를 바탕색으로 꽉 덮어 버튼 줄 높이에서 글이 보이지 않았다 — 반투명 바탕 + 블러로 바꿨다.
+   제목 대비는 남은 바탕(72% → 45%)과 블러가 지킨다. 「투명도 줄이기」 에서는 예전처럼 덮는다 */
 .room-edge-top {
-  -webkit-backdrop-filter: blur(6px);
-  backdrop-filter: blur(6px);
-  background: linear-gradient(180deg, var(--background) 62%, color-mix(in oklab, var(--background) 55%, transparent) 82%, transparent);
-  -webkit-mask-image: linear-gradient(180deg, #000 70%, transparent);
-  mask-image: linear-gradient(180deg, #000 70%, transparent);
+  -webkit-backdrop-filter: blur(12px) saturate(160%);
+  backdrop-filter: blur(12px) saturate(160%);
+  background: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--background) 72%, transparent),
+    color-mix(in oklab, var(--background) 45%, transparent) 70%,
+    transparent
+  );
+  -webkit-mask-image: linear-gradient(180deg, #000 72%, transparent);
+  mask-image: linear-gradient(180deg, #000 72%, transparent);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .room-edge-top {
+    background: linear-gradient(180deg, var(--background) 62%, color-mix(in oklab, var(--background) 55%, transparent) 82%, transparent);
+  }
 }
 /* 입력창 칸은 하단 nav 처럼 글이 캡슐 둘레(좌우 · 아래 안전 영역)로 비쳐 지나간다 — 바탕은 옅은 띠만, 캡슐은 유리.
    끝 글은 글 칸 끝 여백(--room-bottom-h, ChatPanel 이 잰다)으로 캡슐 위에 멈춘다 */
