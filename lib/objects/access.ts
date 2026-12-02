@@ -50,6 +50,18 @@ export function viewerFrom(f: ViewerFacts): Viewer {
  */
 export const EXTERNAL_VIEWER: Viewer = Object.freeze({ userId: null, active: true, tokens: new Set<string>() })
 
+/**
+ * 여러 사람이 함께 보는 자리(질문 경로의 답 — OmnisQuery 로 남고 여러 사람 앞에 붙는다)의 보는 사람 —
+ * 그 자리를 볼 수 있는 사람 모두의 교집합(작업지시자 결정 2026-12-02). 모두가 가진 토큰만 남는다.
+ * 재직 구성원이 한 명도 없으면 아무것도 못 본다.
+ */
+export function intersectViewers(viewers: readonly Viewer[]): Viewer {
+  const live = viewers.filter((v) => v.active)
+  if (!live.length) return { userId: null, active: false, tokens: new Set() }
+  const tokens = new Set([...live[0].tokens].filter((t) => live.every((v) => v.tokens.has(t))))
+  return { userId: null, active: true, tokens }
+}
+
 /** 볼 수 있나 — 재직 구성원(또는 외부 경로)이고, 대상 토큰 ⊆ 보는 사람 토큰 */
 export function canSee(viewer: Viewer, tokens: readonly string[]): boolean {
   return viewer.active && canSeeTokens(tokens, viewer.tokens)

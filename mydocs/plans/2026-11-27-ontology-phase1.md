@@ -249,7 +249,9 @@ model Evidence {
 | 유형의 고정 범위 | 업무 · 지식 카드는 전사 공개가 전제다(`visibilityPolicy: "fixed"`). 근거가 방 한정이면 `needsWiden` 으로 늘 사람이 본다 |
 | 칼럼이 있는 유형 | `record` 는 `visibility` 칼럼과 `internal` 토큰을 서로 바꾼다(`visibilityPolicy: "column"`) |
 | 색인 | `EmbeddingChunk.visibility` 칼럼에 같은 토큰을 둔다. 공개 범위가 다른 칸은 한 조각에 섞지 않는다 |
-| 집행 위치 | `lib/objects/access.ts` 의 `canSee(caller, tokens)` 한 곳. 1단계는 애플리케이션에서 집행하고 DB RLS 는 쓰지 않는다 |
+| 집행 위치 | `lib/objects/access.ts` 의 `canSee(viewer, tokens)` 한 곳(P5). 1단계는 애플리케이션에서 집행하고 DB RLS 는 쓰지 않는다 |
+| **이력 · 근거는 늘 `internal` 이상** | `get_object` 의 값 이력(`ObjectRevision`) · 근거(`Evidence`)는 행의 범위에 `internal` 을 더해 본다. 근거는 원천 범위(`room:*` 등)도 더한다. 지난 값 · 원문 조각은 그 행이 대외비였던 때의 것일 수 있어 외부 자료 경로로 내보내지 않는다(작업지시자 결정 2026-12-02, `historyTokens`) |
+| **여러 사람이 보는 자리 = 교집합** | 질문 경로(앱 「질문하기」 · 메신저 옴니스 방 · MCP `ask_omnis`)의 답은 `OmnisQuery` 로 남고 여러 사람 앞에 붙는다. 그래서 묻는 사람이 아니라 **재직 구성원 모두의 교집합**으로 `canSee` 한다 — 모두가 가진 토큰만 남는다(작업지시자 결정 2026-12-02, `audienceViewer` · `Caller.audience = "members"`). 앱 AI 대화방 · MCP 의 직접 도구 호출은 부른 사람으로 본다 |
 
 **음성 권한 시험 — 「이 사람에게는 안 보여야 한다」** (`omnis_test` DB, 모델 호출 없이 `lib/agent/fake-model.ts`)
 
@@ -594,10 +596,10 @@ model ObjectChange {
 
 | 도구 | 입력 | 하는 일 | MCP | 앱 AI | 질문 경로 |
 |---|---|---|---|---|---|
-| `describe_type` | `type?` | 볼 수 있는 유형 목록, 또는 한 유형의 칸 · 선택지 · 연결 · Action | R | R | 핵심 |
-| `list_objects` | `type`, `filters[]{field, op, value}`, `sort?`, `limit?`, `cursor?` | `filterable` 칸만 거른다. `op` 는 문자열 enum, `value` 는 늘 문자열(Gemini 정수 enum · 타입 섞임 회피) | R | R | 핵심 |
-| `get_object` | `type`, `id`, `include?[]` | 한 대상 전체. 이력 · 근거는 공개 범위로 거른다 | R | R | 핵심 |
-| `search_knowledge`(확장) | 기존 + `types?[]` | `OBJECT` 조각을 `typeKey` 로 거른다 | R | R | 핵심 |
+| `describe_type` | `type?` | 볼 수 있는 유형 목록, 또는 한 유형의 칸 · 선택지 · 연결 · Action | R | R | 없음(P6 회귀 시험) |
+| `list_objects` | `type`, `filters[]{field, op, value}`, `sort?`, `limit?`, `cursor?` | `filterable` 칸만 거른다. `op` 는 문자열 enum, `value` 는 늘 문자열(Gemini 정수 enum · 타입 섞임 회피) | R | R | 없음(P6 회귀 시험) |
+| `get_object` | `type`, `id`, `include?[]` | 한 대상 전체. 이력 · 근거는 공개 범위로 거른다 | R | R | 없음(P6 회귀 시험) |
+| `search_knowledge`(확장, P6) | 기존 + `types?[]` | `OBJECT` 조각을 `typeKey` 로 거른다. `types` 없이는 예전처럼 `OBJECT` 를 찾지 않는다. 세 경로 모두 `visibility <@ 보는 사람 토큰` 으로 거르고, `types` 가 있으면 검색 직전에 밀린 변경을 50건 · 2초 처리한다(`lib/objects/search.ts`) | R | R | 핵심 |
 | `propose_object` | `type`, `op`, `id?`, `fields{}`, `evidence[]` | 제안만 만든다. 근거 대조를 거친다 | W | W | 없음 |
 | `run_action` | `type`, `action`, `input{}`, `confirm?` | `ActionType` 을 거쳐 기존 도구를 부른다. `confirm` 없으면 미리보기 | W | W | 미리보기만 |
 | `list_proposals` · `decide_proposal` | | 통합 제안 목록 | R · W | R · W | `list_proposals` 만 검색 후보 |
@@ -608,19 +610,20 @@ model ObjectChange {
 
 | 묶음 | 도구 | 개수 |
 |---|---|---|
-| 핵심 | `search_knowledge` · `get_context` · `list_tasks` · `ip_overview` · `list_calendar` · `company_profile` + `describe_type` · `list_objects` · `get_object` | 9 |
+| 핵심(레지스트리 `askTier: "core"`) | `search_knowledge` · `get_context` · `list_tasks` · `ip_overview` · `list_calendar` · `company_profile` | 6 |
 | 검색 상위 N | 나머지 질문 경로 도구에서 코사인 상위 11 | 11 |
 
-- 도구 임베딩은 `"이름: 설명"` + 예시를 `gemini-embedding-001` 로 만들고, 설명 해시가 같으면 다시 만들지 않는다.
-- 임베딩이 실패하거나 500ms 를 넘으면 지금처럼 전부 싣는다.
-- 스위치 `ASK_TOOL_SELECTION = all | core_search`, 기본 `all`. env 는 새 배포에만 반영된다.
+- **일반 읽기 셋은 핵심에 넣지 않았다(P6, 작업지시자 결정 2026-12-02 — 회귀 시험으로 정한다).** 78문항 · 「핵심 + 검색」 에서 「전용 도구만」 과 「전용 + 일반」 의 첫 도구 정확도(88.5%) · 허용률(96.2%)이 같았고, 일반 읽기는 첫 도구로 한 번도 골리지 않았으며, 질문당 입력만 약 830토큰 늘었다. 질문 경로에는 아예 열지 않는다(MCP · 앱 AI 만).
+- 도구 임베딩은 `"이름: 설명"` 을 `gemini-embedding-001`(RETRIEVAL_DOCUMENT)로 만들어 `EmbeddingChunk(source OBJECT · typeKey "tool")` 에 두고, 설명 해시가 같으면 다시 만들지 않는다(`lib/ask-tools.ts`). 이 조각은 검색에 나오지 않는다(`types` 는 등록 유형 키만 받는다).
+- 임베딩이 실패하거나 500ms 를 넘으면 지금처럼 전부 싣는다. 첫 질문은 도구 110개 임베딩(로컬 약 3.2초) 동안 전부 싣고, 준비는 뒤에서 이어진다.
+- 스위치 `ASK_TOOL_SELECTION = all | core_search`, 기본 `all`. env 는 새 배포에만 반영된다. 운영에서 켜는 것은 회귀 시험이 기준을 넘은 뒤 작업지시자가 정한다.
 
 ### 7-3. 첫 정리
 
 | 정리 | 바꾼 뒤 | 조건 |
 |---|---|---|
 | CRM 목록 묶기 | `list_objects(type = quote \| sample \| shipment \| production \| stock_move \| payment)` | 해당 유형 등록 뒤. `list_receivables` 는 계산 결과라 남긴다 |
-| CRM 쓰기 미리보기 | `run_action` 미리보기 하나 | 질문 경로에서 실제 불린 건수를 센 뒤 정한다(Q5) |
+| CRM 쓰기 미리보기 | 핵심에 두지 않고 검색으로만 찾는다(P6). `run_action` 미리보기로 묶는 것은 P10 | 운영 질문 183건(2026-09-04 ~ 12-01)에서 CRM 미리보기 흔적 6건은 모두 개발 시험 질문, 실제 업무 요청 1건(미리보기 안 씀) — 사실상 0(작업지시자 결정 2026-12-02 Q5) |
 | 제안 목록 | `list_proposals` | P7 뒤 |
 
 ### 7-4. 회귀 시험
@@ -628,7 +631,7 @@ model ObjectChange {
 | 무엇 | 어디서 | 언제 |
 |---|---|---|
 | 정적 검사: 경로별 도구 수 상한, 유형 설명 · 예시, `geminiSchema()`, 음성 권한 시험 | CI `pnpm test:unit` | 모든 PR |
-| 질문 세트 회귀 | 로컬 수동 `pnpm run eval:tools -- --questions <경로>` | 도구 · 설명 · 질문 경로 프롬프트 · 스키마 변환을 바꾸는 PR. 결과 표를 PR 본문에 |
+| 질문 세트 회귀 | 로컬 수동 `pnpm run eval:tools -- --questions <경로> --out <폴더> --conditions …`(조건 `all` · `all_dedicated` · `core_search` · `core_search_dedicated`, `--budget` 달러 상한 · `--estimate` 는 과금 없이 토큰만) | 도구 · 설명 · 질문 경로 프롬프트 · 스키마 변환을 바꾸는 PR. 결과 표를 PR 본문에 |
 | 통과 기준 | 허용률 ≥ 98%, 정답 후보 포함률 ≥ 97%, 첫 호출 입력 토큰 ≤ 8,000(core_search) | |
 
 - **질문 세트는 저장소에 넣지 않는다**(Q9). 실제 질문은 가려도 회사 일이 드러난다. 측정 스크립트만 `scripts/eval-tools.mts` 에 넣고, 질문 파일 경로는 실행할 때 받는다.
@@ -647,8 +650,8 @@ model ObjectChange {
 | **P2** | 정의 표 5개 + `objects:sync` + 맞춤 화면 경로 CI 검사(`scripts/guard-custom-screens.txt`) | 새 표만(`20261127200000_object_definitions`, 다시 돌려도 되게) | `db:deploy` → `objects:sync -- --apply --prod` → 머지 | `prisma/rollbacks/20261127200000_object_definitions.down.sql`(표와 마이그레이션 기록 줄을 지운다 — `migrate resolve --rolled-back` 은 성공한 마이그레이션에 통하지 않는다) | sync 두 번째가 변화 0(멱등) |
 | **P3** | `Evidence` · `ObjectRevision` · `Proposal` + `lib/tenant.ts` 껍데기(`objects:sync` 를 감싼다) | 새 표만(`20261127230000_object_evidence`, 다시 돌려도 되게). 기존 표로 가는 외래키는 두지 않는다 — 사람 · 원천이 지워져도 판단 기록이 남게 | `db:deploy` → 머지 | `prisma/rollbacks/20261127230000_object_evidence.down.sql`. P2 되돌리기보다 먼저 돌린다(ObjectType 을 가리킨다) | verify · test:unit · 로컬 복제 DB 에서 CHECK · 외래키 · 되돌리기 왕복 |
 | **P4** | `ObjectChange` + 트리거 함수 + **등록 3유형 표(CompanyRecord · GrantDecision · CrmOrg)에만** 트리거(작업지시자 결정 2026-11-27 — `ChatMessage` 는 아래 「P4 다음」). 트리거가 바뀐 칼럼의 앞뒤 값(`oldValues` · `newValues`)도 남긴다 — 소비기가 값 이력을 만들려면 필요하다. `EmbeddingChunk.typeKey` · `visibility` · enum `OBJECT`(enum 은 마이그레이션을 따로). 소비기는 daily cron 끝에만(검색 직전 처리는 OBJECT 조각을 읽는 P5 와 함께), 매일 대조, 색인 칸 채우기 스크립트. 선행: 이식 스크립트 `actor_kind = source`(P11 의 한 줄, PR #288) | 있음(**기존 표에 트리거 · 칼럼**, `20261127235000_object_change` · `…235100_embedding_source_object` · `…235200_embedding_object_columns`, `lock_timeout 5s`) | #288 머지 → 운영 `db:deploy` → 색인 칸 채우기(건식 → `--apply --prod`) → 머지 → 첫 daily cron 결과 확인 | `prisma/rollbacks/20261127235000_object_change.down.sql`(트리거 · 함수 · outbox, 가장 먼저 돌린다) · `…235200_embedding_object_columns.down.sql`(칸까지 지울 때만). enum 값은 지울 수 없어 남는다 | 로컬 스냅숏 복제본에서 화면 쓰기 경로로 고쳐 outbox · 이력 · 조각 확인(`scripts/verify-object-change.ts`). 트리거 전후 쓰기 p50 · p95(`scripts/measure-object-writes.ts`, 기준 +5ms). 연혁 · 국가과제 · CRM e2e |
-| **P5** | `describe_type` · `list_objects` · `get_object` + `canSee` + 음성 권한 시험. MCP · 앱 AI 에만 | 없음 | 머지 · 배포 | registry 줄 삭제 | 음성 시험 · 도구 수 상한 |
-| **P6** | 질문 경로 「핵심 + 검색」, 도구 임베딩, `scripts/eval-tools.mts`, `askTier` | 없음 | 머지(기본 `all`) → 회귀 통과 → env `core_search` → 재배포 | env `all` | 회귀 표를 PR 에 |
+| **P5** ✅ | `describe_type` · `list_objects` · `get_object` + `canSee`(`lib/objects/access.ts` · `viewer.ts` · `read.ts` · `store.ts`) + 음성 권한 시험(`lib/objects/read.test.ts` — 메모리 저장소, 보는 사람 5종 × 모든 경로 × 심은 문자열). MCP · 앱 AI 에만(#306, 2026-12-02 운영 반영) | 없음 | 머지 · 배포 | registry 줄 삭제 | 음성 시험 · 도구 수 상한(`lib/tools/tool-caps.test.ts`) · 로컬 DB `scripts/verify-object-read.ts`(Prisma 가 거절하는 정렬 · `is_empty` 조합을 여기서 잡았다) |
+| **P6** | 질문 경로 「핵심 + 검색」(`lib/ask-tools.ts`, `ASK_TOOL_SELECTION`), 도구 임베딩, `askTier`, `scripts/eval-tools.mts`, `search_knowledge` 의 `types` · 공개 범위 거르기 · 검색 직전 처리(`lib/objects/search.ts`), 질문 경로 교집합 보는 사람(`audienceViewer`), 색인 칸 채우기를 「빈 칸만 · 묶음」 으로 | 없음 | 색인 칸 채우기 운영 실행(작업지시자 승인, 2026-12-02 — 6,326행 · 묶음 500 · 빈 행 0) → 머지(기본 `all`) → 회귀 통과 → env `core_search` → 재배포 | env `all` | 회귀 표를 PR 에 · `scripts/verify-ask-tools.ts`(로컬 DB) |
 | **P7** | 제안 통합: 옛 제안 표 → `Proposal` 이전(Q1 (b)), 연혁 · 카드 제안 판단 화면 교체, `auto-apply.ts` 일반화, 서버 쪽 인용 대조, `/proposals` 통합 목록, `list_proposals` · `decide_proposal` | 있음(이전) | `db:deploy` → 이전 → 머지 | 이전 전 백업 · 옛 표는 한동안 남긴다 | 이전 건수 대조. 제안 화면 e2e 를 새 화면에 맞게 고친다 — **맞춤 화면 diff 0 의 예외**(제안 화면 경로) |
 | **P8** | 새 분류(단계 A~G)를 `record` 추가 하나로(Q2), `OMNIS_CLASSIFY = off \| dry \| on`, AI 예산 항목 `classify` | 없음 | `dry` 1주 → 비용 · 건수 보고 → 승인 → `on` | env `off` | dry 결과 30건 표본을 사람이 본다 |
 | **P9** | 유형 2순위 등록(작은 PR 여러 개) + 트리거 + CRM 목록 묶기 | 유형마다 트리거 | P4 와 같은 순서 | 유형마다 revert | 음성 시험 한 줄 · 해당 화면 e2e · 회귀 |
@@ -709,7 +712,7 @@ model ObjectChange {
 | Q2 첫 새 분류 | **연혁 · 실적(`record`) 추가** |
 | Q3 색인 소비 시점 | (a) daily cron + 검색 직전 |
 | Q4 공개 범위 토큰 | 여섯 가지 승인 |
-| Q5 CRM 쓰기 미리보기 | 질문 경로 사용 건수를 센 뒤 정한다 |
+| Q5 CRM 쓰기 미리보기 | 질문 경로 사용 건수를 센 뒤 정한다 → **사실상 0 이라 핵심에서 빼고 검색으로만**(2026-12-02) |
 | Q6 옛 MCP 도구 이름 | **(c) 계속 유지** |
 | Q7 근거 인용 | (a) 300자까지 복사, 원천이 사라지면 비운다 |
 | Q8 분류 모델 · 예산 | (a) B lite + C flash, 월 상한 $3 |
@@ -717,6 +720,7 @@ model ObjectChange {
 | Q10 회사가 만든 유형 키 | (a) `c_` 접두어 |
 | 우선 정리할 정보 | 과제 신청서 · 사업계획서에 쓰이는 회사 정보 |
 | 첫 새 유형 | **계약 · 협약(`agreement`)** — MOU · NDA · 공동연구 · 투자계약. 사업계획서 「협력 실적」 에 쓰인다 |
+| 2026-12-02 P6 결정 여섯 | ① 운영 색인 칸 채우기 승인(백업 지점 · 건식 · 빈 칸만 · 묶음) ② 일반 읽기 셋을 질문 경로 핵심에 넣을지는 회귀 시험으로(→ 넣지 않음) ③ 질문 경로 권한은 답을 볼 수 있는 모든 사람의 교집합 ④ CRM 미리보기는 사용 건수가 거의 0 이면 검색으로만(→ 그렇게 함, `run_action` 은 P10) ⑤ 회귀 질문 세트는 저장소 밖 ⑥ 이력 · 근거는 늘 `internal` 이상(§2-4) |
 
 ## 11-1. P4 다음 — `ChatMessage` 트리거
 

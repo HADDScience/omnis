@@ -41,9 +41,19 @@ export interface ToolPolicy {
   agentDropProps?: string[]
   /** 한쪽에만 열거나 정의를 따로 두는 까닭 */
   why?: string
+  /**
+   * 질문 경로 「핵심 + 검색」(ASK_TOOL_SELECTION=core_search, lib/ask-tools.ts)에서의 자리.
+   * core — 질문마다 늘 싣는다. 적지 않으면 search — 질문과 도구 설명의 임베딩이 가까운 상위 N 개에 들 때만 싣는다.
+   * ask 가 false 인 도구에는 쓰지 않는다(시험이 막는다). 계획 §7-3
+   */
+  askTier?: "core"
 }
 
 const R = { mcp: true, agent: "read", ask: "read" } as const satisfies ToolPolicy
+/** 옴니스 코어 일반 읽기를 질문 경로에 넣지 않는 까닭(P6 회귀 시험) */
+const CORE_NOT_ASK = "옴니스 코어 일반 읽기 — 회귀 시험에서 질문 경로 첫 도구 선택을 낫게 하지 못해(전용 도구만과 같음) 질문 경로에는 넣지 않는다. MCP · 앱 AI 에서 쓴다"
+/** 읽기 + 질문 경로 핵심(늘 싣는다) */
+const CORE = { ...R, askTier: "core" } as const satisfies ToolPolicy
 /** 읽기지만 질문 경로에는 열지 않는다 — why 필수 */
 const R_NO_ASK = (why: string) => ({ mcp: true, agent: "read", ask: false, why }) as const satisfies ToolPolicy
 /** 쓰기 — MCP 는 바로, 앱 AI 는 확인 카드, 질문 경로에는 없다(확인 단계가 없어서) */
@@ -52,13 +62,11 @@ const W = { mcp: true, agent: "write", ask: false, confirm: "card" } as const sa
 const CRM_W = { mcp: true, agent: "write", ask: "preview", confirm: "param", agentDropProps: ["confirm"] } as const satisfies ToolPolicy
 /** 계획을 먼저 세우는 쓰기(#248, lib/tools/planned.ts) — CRM 쓰기와 같은 확인: MCP confirm=true · 앱 AI 확인 카드 · 질문 경로 미리보기 */
 const PW = CRM_W
-/** 옴니스 코어 일반 읽기 도구의 질문 경로 — P6 에서 「핵심 + 검색」 과 함께 싣는다(계획 §7-3) */
-const CORE_ASK_LATER = "옴니스 코어 일반 읽기 — 질문 경로에는 P6(핵심 도구 + 도구 검색)에서 핵심 도구로 싣는다. 지금 넣으면 질문마다 싣는 도구가 셋 더 는다"
 
 export const TOOL_POLICY = {
   // ─── MCP · 앱 AI · 질문 경로 공통 읽기 ───
-  search_knowledge: { ...R, why: "앱 AI · 질문 경로는 각주 번호를 실행에 이어 붙여야 해 같은 검색을 그 경로 안에서 따로 정의한다(lib/agent/tools.ts · lib/omnis-ask.ts)" },
-  list_tasks: R,
+  search_knowledge: { ...CORE, why: "앱 AI · 질문 경로는 각주 번호를 실행에 이어 붙여야 해 같은 검색을 그 경로 안에서 따로 정의한다(lib/agent/tools.ts · lib/omnis-ask.ts)" },
+  list_tasks: CORE,
   get_task: R,
   read_file: R,
   list_notifications: R,
@@ -82,7 +90,7 @@ export const TOOL_POLICY = {
   get_omnis_card: R,
   list_weekly_reports: R,
   list_chat: { ...R, why: "질문 경로에서는 방 보기(view=room)를 닫는다 — lib/omnis-ask.ts routeToolSchema" },
-  company_profile: R,
+  company_profile: CORE,
   list_company_records: R,
   list_certifications: R,
   // 인증 한 건(2026-11-28 아카이브 › 인증 탭)
@@ -100,8 +108,8 @@ export const TOOL_POLICY = {
   list_tax_invoices: R,
   list_staff: R,
   list_market_companies: R,
-  get_context: R,
-  list_calendar: R,
+  get_context: CORE,
+  list_calendar: CORE,
 
   list_rooms: R_NO_ASK("질문 경로의 답은 여러 사람이 볼 수 있는 자리에 붙어, 단톡 · 1:1 방은 다루지 않는다"),
 
@@ -229,16 +237,19 @@ export const TOOL_POLICY = {
   link_nas_file: PW,
 
   // ─── 옴니스 코어 일반 읽기(P5) — 등록한 유형이면 무엇이든 같은 세 도구로. lib/tools/defs-objects.ts · lib/objects/read.ts ───
-  describe_type: R_NO_ASK(CORE_ASK_LATER),
-  list_objects: R_NO_ASK(CORE_ASK_LATER),
-  get_object: R_NO_ASK(CORE_ASK_LATER),
+  // 질문 경로에는 넣지 않는다 — 회귀 시험(scripts/eval-tools.mts, 2026-12-02, 78문항)에서 「전용만」 과 「전용 + 일반」 의 첫 도구 정확도 ·
+  // 허용률이 같았고(88.5% · 96.2%), 일반 읽기는 첫 도구로 한 번도 골리지 않았으며 질문당 입력만 약 830토큰 늘었다.
+  // 질문 경로에 열게 되면 묻는 사람이 아니라 답을 볼 수 있는 구성원 모두의 교집합으로 본다(Caller.audience, lib/objects/viewer.ts)
+  describe_type: R_NO_ASK(CORE_NOT_ASK),
+  list_objects: R_NO_ASK(CORE_NOT_ASK),
+  get_object: R_NO_ASK(CORE_NOT_ASK),
 
   // ─── MCP 에만 ───
   ask_omnis: { mcp: true, agent: false, ask: false, why: "앱 AI · 질문 경로가 곧 옴니스 — 같은 AI 를 다시 부르지 않는다" },
   create_upload_link: { mcp: true, agent: false, ask: false, why: "셸(curl)로 올리는 링크. 앱에서는 입력창에 파일을 붙인다. 링크가 곧 사용자 권한이라 대화 기록에 남기지 않는다" },
 
   // ─── 앱 AI 에만(정의는 그 경로 안에) ───
-  ip_overview: { mcp: false, agent: "read", ask: "read", ip: true, why: "상표 · 특허 한 장 요약 — MCP 는 list_ip · get_ip 로 직접 본다. 정의는 lib/agent/tools.ts · lib/omnis-ask.ts" },
+  ip_overview: { mcp: false, agent: "read", ask: "read", askTier: "core", ip: true, why: "상표 · 특허 한 장 요약 — MCP 는 list_ip · get_ip 로 직접 본다. 정의는 lib/agent/tools.ts · lib/omnis-ask.ts" },
   draft_document: { mcp: false, agent: "write", ask: false, confirm: "card", why: "결과물(문서 초안) 카드 — 앱 화면에서만 보인다. lib/agent/outputs.ts" },
   create_file: { mcp: false, agent: "write", ask: false, confirm: "card", why: "결과물(파일) 카드 — 앱 화면에서만. MCP 는 upload_file. lib/agent/outputs.ts" },
   propose_records: { mcp: false, agent: "write", ask: false, confirm: "card", why: "기록 제안 카드 — 앱 화면에서만. MCP 는 save_company_record. lib/agent/outputs.ts" },
@@ -262,6 +273,8 @@ export const AGENT_WRITE_NAMES: readonly string[] = names((p) => p.agent === "wr
 /** 질문 경로 — 읽기 · 미리보기 */
 export const ASK_READ_NAMES: readonly string[] = names((p) => p.ask === "read")
 export const ASK_PREVIEW_NAMES: readonly string[] = names((p) => p.ask === "preview")
+/** 질문 경로 핵심 — 「핵심 + 검색」 에서 늘 싣는다 */
+export const ASK_CORE_NAMES: readonly string[] = names((p) => p.ask !== false && p.askTier === "core")
 /** 지식재산권 쓰기 — 앱 AI 에서 guide 확인 코드 칸을 남긴다 */
 export const IP_WRITE_NAMES: readonly string[] = names((p) => !!p.ip && p.agent === "write")
 

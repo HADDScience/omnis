@@ -8,7 +8,7 @@ import type { Prisma } from "@/generated/prisma/client"
 import { assigneeLabel } from "@/lib/task-assignees"
 import { retrieveContext, retrieveHybrid, type EmbeddingSource, type RetrievedChunk } from "@/lib/embeddings"
 import { stockBalance, quoteTotals, QUOTE_STATUS_LABEL } from "@/lib/crm"
-import { answerWithOmnis, runGeminiToolLoop, type GeminiFunctionDeclaration, type ToolLoopResult, type ToolLoopUsage } from "@/lib/ai"
+import { answerWithOmnis, embedTexts, runGeminiToolLoop, type GeminiFunctionDeclaration, type ToolLoopResult, type ToolLoopUsage } from "@/lib/ai"
 import { writeActivity } from "@/lib/api"
 import { listCases, listOpenTurns } from "@/lib/ip-data"
 import type { OmnisTurn } from "@/lib/omnis-history"
@@ -16,6 +16,10 @@ import { seoulDayLabel } from "@/lib/calendar/time"
 import { CALENDAR_WRITE_RULE, SOURCE_FILE_RULE } from "@/lib/agent/prompt"
 import { sourceFactSuffixes } from "@/lib/source-messages"
 import { ASK_PREVIEW_NAMES, ASK_READ_NAMES } from "@/lib/tools/registry"
+import { selectRouteTools, type ToolSelection } from "@/lib/ask-tools"
+import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
+import { audienceViewer } from "@/lib/objects/viewer"
+import { currentTenant } from "@/lib/tenant"
 
 export const SOURCE_LABEL: Record<EmbeddingSource, string> = {
   OMNIS_CARD: "옴니스 카드",
@@ -24,6 +28,7 @@ export const SOURCE_LABEL: Record<EmbeddingSource, string> = {
   CHAT_MESSAGE: "채팅",
   IP_CASE: "지식재산권",
   PHOTO: "사진",
+  OBJECT: "옴니스 코어",
 }
 
 const STATUS_LABEL: Record<string, string> = {
@@ -251,6 +256,8 @@ export async function buildIpOverview(): Promise<string> {
 export interface AskSource { id: string; source: EmbeddingSource; sourceId: string; title: string; sourceLabel: string; similarity: number }
 
 export interface AskMeta {
+  /** 질문 경로가 실은 도구(lib/ask-tools.ts) — all 이면 전부, core_search 면 핵심 + 상위 N */
+  tools?: { selection: ToolSelection; offered: number; fallback?: "embed_failed" | "timeout"; ms: number }
   mode: "route" | "baseline"
   model: string
   /** 모델 호출 횟수 (route 는 2 이상) */
@@ -395,6 +402,44 @@ ${SOURCE_FILE_RULE}
 - 굵은 글씨는 꼭 짚어야 할 한두 곳에만 쓰세요.`
 }
 
+/** 질문 경로의 search_knowledge — 이 경로 전용 정의(각주 번호를 실행에 이어 붙인다) */
+export const ROUTE_SEARCH_DECL: GeminiFunctionDeclaration = {
+  name: "search_knowledge",
+  description:
+    "의미 + 키워드 검색. 질문에 가까운 채팅·업무·지식 카드·주간보고·지식재산권·사진(설명) 조각을 돌려준다. 대화 내용·진행 상황·결정을 물으면 먼저 쓴다. types 를 주면 옴니스 코어 대상(연혁 · 국가과제 · 기관 …)도 찾는다.",
+  parameters: {
+    type: "object",
+    properties: {
+      query: { type: "string", description: "검색어. 고유명사(사람·기관·제품)를 포함한다" },
+      sources: { type: "array", items: { type: "string", enum: ["TASK", "CHAT_MESSAGE", "OMNIS_CARD", "WEEKLY_REPORT", "IP_CASE", "PHOTO"] }, description: "생략하면 전부" },
+      types: TYPES_PROP,
+      limit: { type: "integer", description: "기본 8, 최대 20" },
+    },
+    required: ["query"],
+  },
+}
+
+/**
+ * 질문 경로에 열 수 있는 도구 선언 전부(ASK_TOOL_SELECTION=all 이 싣는 것) — 회귀 시험(scripts/eval-tools.mts)도 이것을 쓴다.
+ * 순서: 검색 · 읽기(레지스트리 순) · 미리보기 · ip_overview
+ */
+export function routeToolDeclarations(omnisTools: readonly { name: string; description: string; inputSchema: unknown }[]): GeminiFunctionDeclaration[] {
+  return [
+    ROUTE_SEARCH_DECL,
+    ...omnisTools.filter((t) => ROUTE_READ_TOOLS.has(t.name)).map((t) => {
+      const schema = routeToolSchema(t.name, t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] })
+      const hasProps = schema.properties && Object.keys(schema.properties).length > 0
+      return { name: t.name, description: t.description, ...(hasProps ? { parameters: schema } : {}) }
+    }),
+    ...omnisTools.filter((t) => ROUTE_PREVIEW_TOOLS.has(t.name)).map((t) => ({
+      name: t.name,
+      description: `${t.description} — 이 경로에서는 미리보기만 한다(기록하지 않는다).`,
+      parameters: routePreviewSchema(t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] }),
+    })),
+    { name: "ip_overview", description: "상표·특허 전량 한 줄 요약과 우리 차례로 남은 지식재산권 업무. 상표·특허·출원·등록을 물으면 쓴다." },
+  ]
+}
+
 /**
  * 도구 라우팅 — 모델이 필요한 자료만 도구로 꺼내 답한다.
  * 검색(search_knowledge)은 여기서 직접 처리한다: 출처 목록에 청크 메타가 필요해서다.
@@ -405,36 +450,15 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
   const { OMNIS_TOOLS, runTool } = await import("@/lib/omnis-mcp")
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, role: true } })
   if (!user) throw new Error("사용자를 찾지 못했습니다")
-  const caller = { userId, name: user.name, role: user.role === "ADMIN" ? ("ADMIN" as const) : ("MEMBER" as const), ip: null }
+  const caller = { userId, name: user.name, role: user.role === "ADMIN" ? ("ADMIN" as const) : ("MEMBER" as const), ip: null, audience: "members" as const }
   const model = opts.model ?? process.env.OMNIS_ASK_MODEL ?? "gemini-3.8-flash"
   const thinking = opts.thinking ?? (model.startsWith("gemini-2.5") ? { budget: 0 } : { level: "low" as const })
 
-  const tools: GeminiFunctionDeclaration[] = [
-    {
-      name: "search_knowledge",
-      description: "의미 + 키워드 검색. 질문에 가까운 채팅·업무·지식 카드·주간보고·지식재산권·사진(설명) 조각을 돌려준다. 대화 내용·진행 상황·결정을 물으면 먼저 쓴다.",
-      parameters: {
-        type: "object",
-        properties: {
-          query: { type: "string", description: "검색어. 고유명사(사람·기관·제품)를 포함한다" },
-          sources: { type: "array", items: { type: "string", enum: ["TASK", "CHAT_MESSAGE", "OMNIS_CARD", "WEEKLY_REPORT", "IP_CASE", "PHOTO"] }, description: "생략하면 전부" },
-          limit: { type: "integer", description: "기본 8, 최대 20" },
-        },
-        required: ["query"],
-      },
-    },
-    ...OMNIS_TOOLS.filter((t) => ROUTE_READ_TOOLS.has(t.name)).map((t) => {
-      const schema = routeToolSchema(t.name, t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] })
-      const hasProps = schema.properties && Object.keys(schema.properties).length > 0
-      return { name: t.name, description: t.description, ...(hasProps ? { parameters: schema } : {}) }
-    }),
-    ...OMNIS_TOOLS.filter((t) => ROUTE_PREVIEW_TOOLS.has(t.name)).map((t) => ({
-      name: t.name,
-      description: `${t.description} — 이 경로에서는 미리보기만 한다(기록하지 않는다).`,
-      parameters: routePreviewSchema(t.inputSchema as { type: string; properties?: Record<string, unknown>; required?: string[] }),
-    })),
-    { name: "ip_overview", description: "상표·특허 전량 한 줄 요약과 우리 차례로 남은 지식재산권 업무. 상표·특허·출원·등록을 물으면 쓴다." },
-  ]
+  const all = routeToolDeclarations(OMNIS_TOOLS)
+  const selection = await selectRouteTools(question, all, { embed: embedTexts, tenant: currentTenant(), userId })
+  const tools: GeminiFunctionDeclaration[] = selection.tools
+  // 옴니스 코어 읽기 · 검색은 묻는 사람이 아니라 답을 볼 수 있는 구성원 모두의 교집합으로 본다(답이 여러 사람 앞에 붙는다)
+  const audience = await audienceViewer()
 
   const found = new Map<string, RetrievedChunk>()
   const runOne = async (call: { name: string; args: Record<string, unknown> }): Promise<string> => {
@@ -444,7 +468,11 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
         ? call.args.sources.filter((s): s is EmbeddingSource => typeof s === "string" && s in SOURCE_LABEL)
         : undefined
       const limit = Math.min(Math.max(Number(call.args.limit) || 8, 1), 20)
-      const { chunks } = await retrieveHybrid(q, { limit, sources, userId })
+      if (!audience.active) return "비슷한 조각이 없습니다."
+      const typed = checkSearchTypes(call.args.types, audience)
+      if (typed.error) return `오류: ${typed.error}`
+      if (typed.types) await processBeforeSearch()
+      const { chunks } = await retrieveHybrid(q, { limit, sources, userId, types: typed.types, visibleTo: [...audience.tokens] })
       if (chunks.length === 0) return "비슷한 조각이 없습니다."
       // 채팅 글에 원문 바로가기 · 첨부 ID · 이름이 같은 파일을 붙인다. 이 경로의 답은 OmnisQuery 로 남아 여러 사람 앞에
       // 붙을 수 있어(ROUTE_ROOM_PROPS 와 같은 까닭) 참여자 전용 첨부는 싣지 않는다
@@ -488,6 +516,7 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
   }))
   const meta: AskMeta = {
     mode: "route", model, calls: loop.calls, usage: loop.usage, ...(loop.wrappedUp ? { wrappedUp: loop.wrappedUp } : {}),
+    tools: { selection: selection.mode, offered: tools.length, ...(selection.fallback ? { fallback: selection.fallback } : {}), ms: selection.ms },
     ms: { total: Math.round(performance.now() - t0), llm: loop.llmMs, tools: loop.toolMs }, trace: loop.trace,
   }
 
