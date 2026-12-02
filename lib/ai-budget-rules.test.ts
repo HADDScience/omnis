@@ -2,12 +2,12 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   DEFAULT_RUN_COST, quantile, runCostBasis, runsFor, runsLabel,
-  budgetDefaults, budgetRefusal, dueAlertLevels, kstDayKey, kstMonthKey, kstMonthStart, mergeBudget, percentOf, suggestRaise, userDailyLimit,
+  budgetDefaults, budgetLeft, budgetRefusal, dueAlertLevels, kstDayKey, kstMonthKey, kstMonthStart, mergeBudget, percentOf, suggestRaise, userDailyLimit,
 } from "./ai-budget-rules"
 
 test("기본값 — env 없으면 1인 하루 1,000원 · 월 110,000원, env 로 바꾼다", () => {
-  assert.deepEqual(budgetDefaults({}), { userDailyKrw: 1000, monthlyKrw: 110000, users: {} })
-  assert.deepEqual(budgetDefaults({ OMNIS_AI_USER_DAILY_KRW: "1500", OMNIS_AI_MONTHLY_KRW: " 200000 " }), { userDailyKrw: 1500, monthlyKrw: 200000, users: {} })
+  assert.deepEqual(budgetDefaults({}), { userDailyKrw: 1000, monthlyKrw: 110000, users: {}, bigRunKrw: 500 })
+  assert.deepEqual(budgetDefaults({ OMNIS_AI_USER_DAILY_KRW: "1500", OMNIS_AI_MONTHLY_KRW: " 200000 " }), { userDailyKrw: 1500, monthlyKrw: 200000, users: {}, bigRunKrw: 500 })
   assert.equal(budgetDefaults({ OMNIS_AI_USER_DAILY_KRW: "-1" }).userDailyKrw, 1000)
   assert.equal(budgetDefaults({ OMNIS_AI_MONTHLY_KRW: "abc" }).monthlyKrw, 110000)
 })
@@ -16,7 +16,8 @@ test("관리자 화면 값이 기본값을 덮고, 틀린 칸은 버린다", () 
   const d = budgetDefaults({})
   assert.deepEqual(mergeBudget(d, null), d)
   const m = mergeBudget(d, { userDailyKrw: 2000, monthlyKrw: "x", users: { a: 3000, b: 0, c: "500" } })
-  assert.deepEqual(m, { userDailyKrw: 2000, monthlyKrw: 110000, users: { a: 3000, c: 500 } })
+  assert.deepEqual(m, { userDailyKrw: 2000, monthlyKrw: 110000, users: { a: 3000, c: 500 }, bigRunKrw: 500 })
+  assert.equal(mergeBudget(d, { bigRunKrw: 800 }).bigRunKrw, 800)
   assert.equal(userDailyLimit(m, "a"), 3000)
   assert.equal(userDailyLimit(m, "z"), 2000)
 })
@@ -105,4 +106,12 @@ test("한도 도달 안내에 대화 수가 붙고, 기준을 화면에 넘긴�
   assert.equal(r!.budget.basis?.typical, 16.9)
   // 기준 없이 부르면 예전 문장 그대로
   assert.doesNotMatch(budgetRefusal({ userTodayKrw: 1000, monthKrw: 0 }, budgetDefaults({}), { userId: "a", isAdmin: false })!.error, /보통 대화/)
+})
+
+test("실행 중 남은 예산 — 사람별 오늘 · 회사 이번 달 중 작은 것, 0 아래로 가지 않는다", () => {
+  const b = mergeBudget(budgetDefaults({}), { userDailyKrw: 1000, monthlyKrw: 110000, users: { a: 3000 } })
+  assert.deepEqual(budgetLeft({ userTodayKrw: 400, monthKrw: 50_000 }, b, "z"), { krw: 600, label: "오늘 AI 예산(1,000원)" })
+  assert.deepEqual(budgetLeft({ userTodayKrw: 400, monthKrw: 50_000 }, b, "a"), { krw: 2600, label: "오늘 AI 예산(3,000원)" })
+  assert.deepEqual(budgetLeft({ userTodayKrw: 0, monthKrw: 109_800 }, b, "z"), { krw: 200, label: "이번 달 회사 AI 예산(110,000원)" })
+  assert.equal(budgetLeft({ userTodayKrw: 1500, monthKrw: 0 }, b, "z").krw, 0)
 })

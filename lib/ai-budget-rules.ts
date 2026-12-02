@@ -13,10 +13,16 @@ export interface BudgetSettings {
   monthlyKrw: number
   /** 사람별 하루 상한 예외 — userId → 원 */
   users: Record<string, number>
+  /**
+   * 큰 실행 기준(원) — 실행 하나(앱 AI 실행 · 질문 하나)의 비용이 이 값 이상이면 그 당시 상황을 기록한다(lib/ai-budget.ts recordBigRun).
+   * 실행당 상한이 아니다 — 실행은 사람별 · 회사 예산으로만 멈춘다(작업지시자 결정 2026-12-02)
+   */
+  bigRunKrw: number
 }
 
 export const DEFAULT_USER_DAILY_KRW = 1_000
 export const DEFAULT_MONTHLY_KRW = 110_000
+export const DEFAULT_BIG_RUN_KRW = 500
 /** 알림 단계(월 상한 대비 %) */
 export const ALERT_LEVELS = [80, 100] as const
 export type AlertLevel = (typeof ALERT_LEVELS)[number]
@@ -32,6 +38,7 @@ export function budgetDefaults(env: Record<string, string | undefined> = process
     userDailyKrw: positive(env.OMNIS_AI_USER_DAILY_KRW) ?? DEFAULT_USER_DAILY_KRW,
     monthlyKrw: positive(env.OMNIS_AI_MONTHLY_KRW) ?? DEFAULT_MONTHLY_KRW,
     users: {},
+    bigRunKrw: positive(env.OMNIS_AI_BIG_RUN_KRW) ?? DEFAULT_BIG_RUN_KRW,
   }
 }
 
@@ -49,11 +56,24 @@ export function mergeBudget(defaults: BudgetSettings, stored: unknown): BudgetSe
     userDailyKrw: positive(s.userDailyKrw) ?? defaults.userDailyKrw,
     monthlyKrw: positive(s.monthlyKrw) ?? defaults.monthlyKrw,
     users,
+    bigRunKrw: positive(s.bigRunKrw) ?? defaults.bigRunKrw,
   }
 }
 
 /** 이 사람의 하루 상한 */
 export const userDailyLimit = (b: BudgetSettings, userId: string) => b.users[userId] ?? b.userDailyKrw
+
+/**
+ * 실행 중에 더 쓸 수 있는 돈(원) — 이 사람의 오늘 남은 예산과 회사의 이번 달 남은 예산 중 작은 것. 0 아래로는 내려가지 않는다.
+ * label 은 멈출 때 사람에게 보일 까닭(어느 예산에 닿았나)
+ */
+export function budgetLeft(used: { userTodayKrw: number; monthKrw: number }, b: BudgetSettings, userId: string): { krw: number; label: string } {
+  const user = userDailyLimit(b, userId) - used.userTodayKrw
+  const month = b.monthlyKrw - used.monthKrw
+  return month <= user
+    ? { krw: Math.max(month, 0), label: `이번 달 회사 AI 예산(${b.monthlyKrw.toLocaleString("ko-KR")}원)` }
+    : { krw: Math.max(user, 0), label: `오늘 AI 예산(${userDailyLimit(b, userId).toLocaleString("ko-KR")}원)` }
+}
 
 const KST = 9 * 3600_000
 

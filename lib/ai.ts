@@ -9,6 +9,7 @@ import {
   estimateGeminiTokens,
   GeminiQuotaError,
   recordGeminiUsage,
+  geminiAiUsageRow,
 } from "@/lib/gemini-usage"
 import {
   callTimeoutMs,
@@ -785,6 +786,8 @@ export interface ToolLoopResult {
    * 마무리 호출이 답을 만들었으면 "model", 그것도 못 해 찾은 결과를 그대로 묶었으면 "raw"
    */
   wrappedUp?: { cause: WrapUpCause; by: "model" | "raw" }
+  /** 이 실행의 비용(원, 요금표 환산 — AiUsage 와 같은 계산) */
+  costKrw: number
 }
 
 export interface ToolLoopOptions {
@@ -803,6 +806,11 @@ export interface ToolLoopOptions {
   deadlineAt?: number
   /** 모델의 컨텍스트 창(토큰). 보낼 프롬프트가 그 85% 에 닿으면 마무리한다. 기본은 Gemini 3 계열 1,048,576 */
   contextTokens?: number
+  /**
+   * 지금 더 쓸 수 있는 돈(원) — 사람별 · 회사 예산에서 남은 것(lib/ai-budget.ts budgetLeftFor). 두 번째 호출부터 매번 묻는다.
+   * 「다음 호출 + 마무리 호출」 몫(방금 호출 비용의 2배)이 남지 않으면 그때까지 찾은 결과로 마무리한다. 실행당 상한은 두지 않는다
+   */
+  budgetLeftKrw?: () => Promise<number>
 }
 
 const GEMINI_CONTEXT_TOKENS = 1_048_576
@@ -855,9 +863,11 @@ export async function runGeminiToolLoop(
   let toolMs = 0
   let maxLlmMs = 0
   let maxToolTurnMs = 0
+  let costKrw = 0
+  let lastCallKrw = 0
   const clock = (): LoopClock => ({ now: Date.now(), deadlineAt: opts.deadlineAt, maxLlmMs, maxToolTurnMs })
   const done = (text: string, extra: Partial<ToolLoopResult> = {}): ToolLoopResult =>
-    ({ text, usage, calls, trace, llmMs: Math.round(llmMs), toolMs: Math.round(toolMs), ...extra })
+    ({ text, usage, calls, trace, llmMs: Math.round(llmMs), toolMs: Math.round(toolMs), costKrw: Math.round(costKrw * 10_000) / 10_000, ...extra })
 
   const bodyOf = (mode: "AUTO" | "NONE") => JSON.stringify({
     systemInstruction: { parts: [{ text: system }] },
@@ -904,6 +914,8 @@ export async function runGeminiToolLoop(
       usage.candidateTokens += u.candidatesTokenCount ?? 0
       usage.thinkingTokens += u.thoughtsTokenCount ?? 0
       usage.cachedTokens += u.cachedContentTokenCount ?? 0
+      lastCallKrw = Number(geminiAiUsageRow({ endpoint, promptTokens: u.promptTokenCount ?? 0, candidateTokens: u.candidatesTokenCount ?? 0, totalTokens: u.totalTokenCount ?? 0, model, cachedTokens: u.cachedContentTokenCount ?? 0 }).costKrw)
+      costKrw += lastCallKrw
       try {
         await recordGeminiUsage({ endpoint, promptTokens: u.promptTokenCount ?? 0, candidateTokens: u.candidatesTokenCount ?? 0, totalTokens: u.totalTokenCount ?? 0, userId: opts.userId, model, cachedTokens: u.cachedContentTokenCount ?? 0 })
       } catch (err) {
@@ -941,6 +953,11 @@ export async function runGeminiToolLoop(
       if (cause) return wrapUp(cause, await quotaAllows(endpoint, opts.userId, estimated))
       // 이번 호출과 마무리 호출을 둘 다 할 예산이 없으면 지금 마무리한다
       if (!(await quotaAllows(endpoint, opts.userId, estimated * 2))) return wrapUp("budget", await quotaAllows(endpoint, opts.userId, estimated))
+      // 사람별 · 회사 예산 — 다음 호출과 마무리 호출 몫이 남지 않으면 지금 마무리한다. 마무리 한 번 몫도 없으면 찾은 결과를 묶는다
+      if (opts.budgetLeftKrw) {
+        const left = await opts.budgetLeftKrw()
+        if (left < lastCallKrw * 2) return wrapUp("budget", left >= lastCallKrw)
+      }
     } else {
       await assertGeminiUsageAllowed({ endpoint, userId: opts.userId, estimatedTokens: estimated })
     }

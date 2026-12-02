@@ -78,13 +78,18 @@ export const MODEL_CONTEXT_TOKENS: Record<string, number> = {
 export const contextWindowFor = (key: string): number | null => MODEL_CONTEXT_TOKENS[key] ?? null
 
 /**
- * 에이전트 실행당 상한. 확인 뒤 이어 간 것까지 한 실행으로 센다.
+ * 에이전트 실행의 상한. 확인 뒤 이어 간 것까지 한 실행으로 센다.
  * 모델 호출 수(턴)로는 자르지 않는다 — 실제 제약인 비용과 컨텍스트 창만 본다. 닿기 직전에 도구를 끄고
  * 그때까지 찾은 결과로 답하게 한다(lib/agent/limits.ts wrapUpReason)
+ *
+ * 비용은 실행당이 아니라 사람별 · 회사 예산으로 건다(작업지시자 결정 2026-12-02 — lib/agent/budget-limits.ts agentLimitsFor).
+ * OMNIS_AGENT_MAX_KRW 는 설정했을 때만 걸리는 실행당 상한이다(데모 비용 방어). 운영 기본은 없음
  */
 export interface AgentLimits {
-  /** 원(요금표 환산) */
+  /** 이 실행이 쓸 수 있는 누적 원(요금표 환산) — 지금까지 쓴 것 + 남은 예산 */
   maxKrw: number
+  /** 닿았을 때 사람에게 보일 까닭 — 「오늘 AI 예산(1,000원)」 */
+  label: string
   /** 한 번에 보내는 입력의 상한(토큰) — 모델 컨텍스트 창. 넘기 전에 마무리한다 */
   contextTokens: number
 }
@@ -95,5 +100,19 @@ export function agentLimits(env: Record<string, string | undefined> = process.en
     return Number.isFinite(n) && n > 0 ? n : fallback
   }
   // 컨텍스트 기본 200k — 지금 쓰는 모델(gpt-6.1-sol · claude-sonnet-5-5 · gemini)의 창 가운데 작은 쪽에 맞춘다
-  return { maxKrw: num("OMNIS_AGENT_MAX_KRW", 200), contextTokens: Math.floor(num("OMNIS_AGENT_CONTEXT_TOKENS", 200_000)) }
+  const perRun = num("OMNIS_AGENT_MAX_KRW", 0)
+  return {
+    // 상한 없음은 큰 수로 — Workflow 단계 사이를 JSON 으로 건너므로 Infinity 를 쓰지 않는다
+    maxKrw: perRun > 0 ? perRun : NO_LIMIT_KRW,
+    label: perRun > 0 ? `실행당 상한(${perRun.toLocaleString("ko-KR")}원)` : "",
+    contextTokens: Math.floor(num("OMNIS_AGENT_CONTEXT_TOKENS", 200_000)),
+  }
+}
+
+/** 실행당 상한 없음 */
+export const NO_LIMIT_KRW = Number.MAX_SAFE_INTEGER
+
+/** 두 상한 중 먼저 닿는 쪽 */
+export function tighterLimit(a: AgentLimits, b: Pick<AgentLimits, "maxKrw" | "label">): AgentLimits {
+  return b.maxKrw < a.maxKrw ? { ...a, maxKrw: b.maxKrw, label: b.label } : a
 }

@@ -17,6 +17,9 @@ import { CALENDAR_WRITE_RULE, SOURCE_FILE_RULE } from "@/lib/agent/prompt"
 import { factLookupRule, FACT_LOOKUP_TOOLS, isFactQuestion } from "@/lib/org-fact-fill"
 import { sourceFactSuffixes } from "@/lib/source-messages"
 import { ASK_PREVIEW_NAMES, ASK_READ_NAMES } from "@/lib/tools/registry"
+import { budgetGate, budgetLeftFor, recordBigRun } from "@/lib/ai-budget"
+import { GeminiQuotaError } from "@/lib/gemini-usage"
+import { WRAP_UP_LABEL } from "@/lib/tool-loop-guard"
 import { coreSet, selectRouteTools, startQueryEmbed, toolSelectionMode, type SelectionMs, type ToolSelection } from "@/lib/ask-tools"
 import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
 import { audienceViewer } from "@/lib/objects/viewer"
@@ -470,6 +473,7 @@ export function routeCore(question: string): ReadonlySet<string> {
  */
 export async function askOmnisRoute(question: string, userId: string, opts: RouteOptions = {}): Promise<AskResult> {
   const t0 = performance.now()
+  await askBudgetGate(userId)
   const mode = toolSelectionMode()
   // 질문 임베딩은 요청 처음에 시작한다 — 도구 고르기와 search_knowledge(같은 글을 찾을 때)가 나눠 쓴다.
   // 사용량 기록은 기다리지 않는다(한도 확인은 먼저 한다). all 이면 고르기에 쓰지 않으므로 시작하지 않는다
@@ -542,6 +546,8 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
   const loop = await runGeminiToolLoop(routeSystemPrompt(today, user.name, history.length > 0), question, tools, runOne, {
     model, thinking, endpoint: opts.endpoint ?? "omnisAsk.route", userId, history,
     deadlineAt: Date.now() - (performance.now() - t0) + (opts.timeBudgetMs ?? ASK_TIME_BUDGET_MS),
+    // 실행당 상한은 두지 않는다 — 사람별 · 회사 예산에서 남은 몫만 본다(작업지시자 결정 2026-12-02)
+    budgetLeftKrw: async () => (await budgetLeftFor(userId)).krw,
   })
   // 한도에 가까워 멈췄어도 루프가 찾은 결과로 답을 채워 온다(못 찾은 항목은 「못 찾음」). 빈 답은 도구가 아무것도 못 찾은 경우뿐이다
   const answer = loop.text || "관련 내용을 찾지 못했습니다."
@@ -559,12 +565,27 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
 
   const saved = await prisma.omnisQuery.create({ data: { userId, question, answer, sources: sources as unknown as Prisma.InputJsonValue } })
   await writeActivity({ userId, action: "omnis.asked", entity: "OMNIS_QUERY", entityId: saved.id, title: `질문: ${question}` })
+  // 비용이 큰 질문이면 그 당시 상황을 남긴다(기준 ai_budget.bigRunKrw)
+  const toolCounts: Record<string, number> = {}
+  for (const t of loop.trace) toolCounts[t.tool] = (toolCounts[t.tool] ?? 0) + 1
+  await recordBigRun({
+    kind: "ask", refId: saved.id, userId, question, model, turns: loop.calls, tools: toolCounts,
+    inputTokens: loop.usage.promptTokens, outputTokens: loop.usage.candidateTokens + loop.usage.thinkingTokens, cachedTokens: loop.usage.cachedTokens,
+    costKrw: loop.costKrw, ms: meta.ms.total, endReason: loop.wrappedUp ? WRAP_UP_LABEL[loop.wrappedUp.cause] : "답함",
+  })
   return { id: saved.id, question: saved.question, answer: saved.answer, sources, createdAt: saved.createdAt, meta }
+}
+
+/** 새 질문을 받기 전에 — 사람별 오늘 예산 · 회사 이번 달 예산(lib/ai-budget.ts budgetGate). 닿았으면 한도 오류로 */
+async function askBudgetGate(userId: string): Promise<void> {
+  const gate = await budgetGate(userId)
+  if (gate) throw new GeminiQuotaError(`AI 예산 한도: ${gate.budget.kind}`, gate.error)
 }
 
 /** 이전 방식 — 벡터 top-8 + 업무·지식재산권·CRM 전량 요약. OMNIS_ASK_MODE=baseline 일 때만 */
 export async function askOmnisBaseline(question: string, userId: string): Promise<AskResult> {
   const t0 = performance.now()
+  await askBudgetGate(userId)
   // 1. Retrieval — 질문과 유사한 사내 지식 청크 검색
   const chunks = await retrieveContext(question, {
     limit: 8,

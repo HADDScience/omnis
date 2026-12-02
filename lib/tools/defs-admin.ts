@@ -110,12 +110,12 @@ export const ADMIN_TOOLS = [
     name: "set_ai_budget",
     description: [
       "AI 비용 상한을 바꾼다 — 관리자만, 화면 마이 › AI 비용 상한과 같다(바로 적용).",
-      "user_daily_krw(사람마다 하루) · monthly_krw(회사 월) · users(사람별 하루 예외 — { 정식 이름: 원 }, 0 이면 예외를 지운다) · recipients(알림 받는 사람 정식 이름들). 준 것만 바뀐다.",
+      "user_daily_krw(사람마다 하루) · monthly_krw(회사 월) · big_run_krw(큰 실행 기록 기준 — 실행 하나가 이 이상이면 기록) · users(사람별 하루 예외 — { 정식 이름: 원 }, 0 이면 예외를 지운다) · recipients(알림 받는 사람 정식 이름들). 준 것만 바뀐다.",
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
-        user_daily_krw: { type: "integer" }, monthly_krw: { type: "integer" },
+        user_daily_krw: { type: "integer" }, monthly_krw: { type: "integer" }, big_run_krw: { type: "integer" },
         users: { type: "object", additionalProperties: { type: "integer" } },
         recipients: { type: "array", items: { type: "string" } },
         confirm: CONFIRM_PROP,

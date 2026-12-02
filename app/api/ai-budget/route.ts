@@ -28,7 +28,8 @@ export async function PUT(req: NextRequest) {
   if ("fail" in a) return a.fail
   const parsed = SaveBudgetSchema.safeParse(await parseJson(req))
   if (!parsed.success) return apiError(400, parsed.error.issues[0]?.message ?? "잘못된 요청입니다")
-  const { recipients, ...budget } = parsed.data
+  const { recipients, bigRunKrw, ...rest } = parsed.data
+  const budget = { ...rest, bigRunKrw: bigRunKrw ?? (await loadBudget()).bigRunKrw }
   await saveBudget(budget, a.userId)
   await saveRecipientIds(recipients, a.userId)
   await writeActivity({ userId: a.userId, action: "ai_budget.saved", entity: "AppSetting", entityId: "ai_budget", title: "AI 비용 상한 저장" }).catch(() => {})

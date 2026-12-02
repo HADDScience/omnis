@@ -2,7 +2,7 @@
 //
 // 이미지는 이미지 그대로(모델 입력의 file part), 글 파일(텍스트 · 엑셀 · PDF · 한글)은 본문을 뽑아 질문 글 뒤에 붙인다.
 // 본문은 비밀 차단 규칙(lib/agent/secrets.ts)으로 값을 가린 뒤 길이를 자른다 — 모델에 비밀 값이 가지 않고,
-// 한 질문이 실행당 상한(OMNIS_AGENT_MAX_KRW)을 첨부만으로 다 먹지 않게.
+// 한 질문이 첨부만으로 예산을 크게 먹지 않게.
 import { redactSecrets, findSecretsInText } from "./secrets"
 
 export type AttachmentKind = "image" | "text" | "sheet" | "pdf" | "hwp" | "other"
