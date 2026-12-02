@@ -83,7 +83,7 @@ test("빈 표에 처음 넣고, 두 번째 계획은 0 이다", () => {
 
 test("처음 넣은 유형은 v1 이고, Action 확인 방법은 레지스트리에서 옮긴다", () => {
   const db = synced()
-  assert.deepEqual(db.types.map((t) => [t.key, t.version]).sort(), [["card", 1], ["grant_decision", 1], ["org", 1], ["quote", 1], ["record", 1]])
+  assert.deepEqual(db.types.map((t) => [t.key, t.version]).sort(), [["card", 1], ["grant_decision", 1], ["org", 1], ["quote", 1], ["record", 1], ["shipment", 1]])
   assert.equal(db.actions.find((a) => a.typeKey === "record" && a.key === "save")!.confirm, "card")
   assert.equal(db.actions.find((a) => a.typeKey === "org" && a.key === "create")!.confirm, "param")
   assert.ok(db.fields.every((f) => f.sinceVersion === 1))

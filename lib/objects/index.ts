@@ -9,8 +9,9 @@ import { grantDecisionType } from "./types/grant-decision"
 import { orgType } from "./types/org"
 import { quoteType } from "./types/quote"
 import { recordType } from "./types/record"
+import { shipmentType } from "./types/shipment"
 
-export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, orgType, cardType, quoteType]
+export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, orgType, cardType, quoteType, shipmentType]
 
 /**
  * 등록 예정 유형(계획 §4 의 2순위 · 장부) — ref · 연결이 미리 가리킬 수 있게 키와 기대는 테이블만 둔다.
@@ -23,7 +24,6 @@ export const PLANNED_TYPES: Readonly<Record<string, string>> = {
   contact: "public.CrmContact",
   product: "public.CrmProduct",
   sample: "public.CrmSampleRequest",
-  shipment: "public.CrmShipment",
   certification: "public.CompanyCertification",
   grant_notice: "public.GrantNotice",
   member: "public.User",
