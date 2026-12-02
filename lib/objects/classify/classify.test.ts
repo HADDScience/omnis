@@ -30,6 +30,7 @@ test("단계 A — 시스템 · 짧은 글 · 인사만 · 근거로 쓴 글 · 
   assert.equal(dropReason(msg("2", "넵 확인했습니다!! 👍"), opt), "short")
   assert.equal(dropReason(msg("3", "감사합니다 수고하셨습니다 좋은 하루 되세요 안녕하세요 ㅎㅎㅎ"), opt), "greeting")
   assert.equal(dropReason(msg("4", "경기도경제과학진흥원 바이오 기술사업화 지원사업에 최종 선정되었습니다"), opt), null)
+  assert.equal(dropReason(msg("7", "https://www.example.org/bric/biomarket/sales-event.do?mode=view&articleNo=10063109"), opt), "short")
   assert.equal(dropReason(msg("5", "경기도경제과학진흥원 바이오 기술사업화 지원사업에 최종 선정되었습니다"), { ...opt, used: new Set(["5"]) }), "used")
   assert.equal(dropReason(msg("6", "경기도경제과학진흥원 바이오 기술사업화 지원사업에 최종 선정되었습니다"), { ...opt, seen: new Set(["6"]) }), "seen")
   const a = stageA([msg("1", "__x"), msg("4", "경기도경제과학진흥원 바이오 기술사업화 지원사업에 최종 선정되었습니다")], opt)

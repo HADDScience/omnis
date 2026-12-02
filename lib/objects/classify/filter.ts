@@ -25,7 +25,8 @@ export function dropReason(m: ClassifyMsg, opts: { minChars: number; used: Reado
   if (c.startsWith("__")) return "system"
   if (opts.seen.has(m.id)) return "seen"
   if (opts.used.has(m.id)) return "used"
-  if (textLength(c) < opts.minChars) return "short"
+  // 링크만 있는 글도 짧은 글로 본다 — 주소 글자는 사실이 아니다(링크 내용은 읽지 않는다)
+  if (textLength(c.replace(/https?:\/\/\S+/g, "")) < opts.minChars) return "short"
   if (textLength(c.replace(GREETING, "")) < 8) return "greeting"
   return null
 }
