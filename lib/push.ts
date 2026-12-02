@@ -15,6 +15,7 @@ import webpush from "web-push"
 import { prisma } from "@/lib/db"
 import { PREF_FIELD, presenceTargets, pushAllowed, type NotifyCategory } from "@/lib/notify-rules"
 import { recordServerUiEvents, uiMetricsServerEnabled } from "@/lib/ui-metrics/server"
+import { pushSendAllowed } from "@/lib/push-env"
 
 export function pushConfigured(): boolean {
   return Boolean(
@@ -59,7 +60,7 @@ export async function pushOffUserIds(userIds: string[], category: NotifyCategory
   return new Set(rows.filter((r) => !pushAllowed(r, category)).map((r) => r.userId))
 }
 
-export type PushResult = { sent: number; removed: number; skipped?: "unconfigured" | "dry_run" | "pref_off" }
+export type PushResult = { sent: number; removed: number; skipped?: "unconfigured" | "dry_run" | "pref_off" | "not_production" }
 
 /**
  * 한 사람의 모든 기기로 보낸다. category 를 주면 그 사람의 종류 설정을 먼저 본다 — 끈 종류면 보내지 않는다
@@ -101,6 +102,11 @@ export async function deliverPush(
   if (!pushConfigured()) {
     await recordPush(ids, payload, category, "unconfigured")
     return { sent: 0, removed: 0, skipped: "unconfigured" }
+  }
+  // 운영이 아니면(로컬 · 미리보기 · 복제 DB) 키와 구독이 있어도 보내지 않는다 — lib/push-env.ts
+  if (!pushSendAllowed()) {
+    await recordPush(ids, payload, category, "not_production")
+    return { sent: 0, removed: 0, skipped: "not_production" }
   }
 
   // 다른 기기에서 쓰는 중인 사람은 그 기기로만 보낸다 — PC 에서 쓰는 중에 폰이 울리지 않게
@@ -161,11 +167,11 @@ async function recordPush(
   userIds: string[],
   payload: PushPayload,
   category: NotifyCategory | null,
-  outcome: "sent" | "dry_run" | "unconfigured" | "pref_off",
+  outcome: "sent" | "dry_run" | "unconfigured" | "pref_off" | "not_production",
   devices?: number
 ) {
   const file = process.env.PUSH_LOG_FILE
-  if (!file && outcome !== "dry_run") return
+  if (!file && outcome !== "dry_run" && outcome !== "not_production") return
   const at = new Date().toISOString()
   const lines = userIds.map((userId) =>
     JSON.stringify({ at, userId, category, outcome, title: payload.title, body: payload.body, tag: payload.tag, url: payload.url, roomPath: payload.roomPath, devices })
