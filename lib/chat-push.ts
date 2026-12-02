@@ -34,7 +34,8 @@ export interface ChatPushInput {
 
 async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
   if (room.kind === "COMPANY") {
-    const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true } })
+    // 시험 계정(lib/test-accounts.ts)은 받는 사람에 넣지 않는다 — deliverPush 도 거르지만 받는 사람 계산부터 뺀다
+    const users = await prisma.user.findMany({ where: { isActive: true, isTestAccount: false }, select: { id: true } })
     return { kind: "COMPANY", activeUserIds: users.map((u) => u.id) }
   }
   if (room.kind === "TASK") {
@@ -63,7 +64,7 @@ async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
 async function filtersFor(roomKey: string, candidates: string[]) {
   const ids = [...new Set(candidates)]
   const [active, muted, chatOff] = await Promise.all([
-    prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } }),
+    prisma.user.findMany({ where: { id: { in: ids }, isActive: true, isTestAccount: false }, select: { id: true } }),
     prisma.chatRoomPref.findMany({ where: { roomKey, muted: true, userId: { in: ids } }, select: { userId: true } }),
     pushOffUserIds(ids, "chat"),
   ])

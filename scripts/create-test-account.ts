@@ -38,10 +38,15 @@ async function main() {
   if (issue && process.platform !== "darwin") throw new Error("토큰은 macOS 키체인에만 넣는다 — macOS 에서 돌린다")
 
   console.log(`DB ${host}${prod ? " (운영)" : ""} · ${apply ? "실행" : "건식"}${issue ? " · 토큰 발급" : ""}`)
-  const found = await prisma.user.findUnique({
-    where: { name: TEST_ACCOUNT_NAME },
-    select: { id: true, isTestAccount: true, isActive: true, role: true },
-  })
+  // 마이그레이션(20261202180000_user_test_account) 전이면 칼럼이 없다 — 건식은 그래도 무엇을 할지 보여 주고, 실행은 막는다
+  const [{ exists: hasColumn }] = await prisma.$queryRaw<{ exists: boolean }[]>`
+    SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'User' AND column_name = 'isTestAccount') AS exists`
+  if (!hasColumn) console.log("User.isTestAccount 칼럼이 아직 없다 — 마이그레이션(migrate deploy) 전이다")
+  if (!hasColumn && apply) throw new Error("마이그레이션 20261202180000_user_test_account 를 먼저 적용한다")
+  const row = await prisma.user.findUnique({ where: { name: TEST_ACCOUNT_NAME }, select: { id: true, isActive: true, role: true } })
+  const found = row
+    ? { ...row, isTestAccount: hasColumn ? (await prisma.user.findUniqueOrThrow({ where: { id: row.id }, select: { isTestAccount: true } })).isTestAccount : false }
+    : null
   const plan = found
     ? found.isTestAccount && found.isActive && found.role === "MEMBER"
       ? "이미 있음 — 바꿀 것 없음"
@@ -50,14 +55,18 @@ async function main() {
   console.log(`계정 「${TEST_ACCOUNT_NAME}」: ${plan}`)
   if (found) {
     const tok = await currentMcpToken(found.id)
-    console.log(`MCP 토큰: ${tok ? `있음(앞자리 ${tok.prefix} · 발급 ${tok.createdAt.slice(0, 10)} · 마지막 사용 ${tok.lastUsedAt?.slice(0, 16) ?? "없음"})` : "없음"}`)
+    // 토큰은 앞자리도 찍지 않는다 — 있는지 · 언제 만들었는지만
+    console.log(`MCP 토큰: ${tok ? `있음(발급 ${tok.createdAt.slice(0, 10)} · 마지막 사용 ${tok.lastUsedAt?.slice(0, 16) ?? "없음"})` : "없음"}`)
   }
   if (!apply) {
     console.log("건식 — 쓰지 않았다. --apply 로 실행한다")
     return
   }
 
-  const user = found
+  const ok = !!found && found.isTestAccount && found.isActive && found.role === "MEMBER"
+  const user = ok
+    ? { id: found!.id }
+    : found
     ? await prisma.user.update({ where: { id: found.id }, data: { isTestAccount: true, isActive: true, role: "MEMBER" }, select: { id: true } })
     : await prisma.user.create({
         data: {
@@ -74,14 +83,13 @@ async function main() {
         },
         select: { id: true },
       })
-  console.log(`계정 ${found ? "표시를 맞췄다" : "만들었다"} — id ${user.id}`)
+  console.log(`계정 ${ok ? "그대로 둔다" : found ? "표시를 맞췄다" : "만들었다"} — id ${user.id}`)
 
   if (issue) {
     const raw = await reissueMcpToken(user.id)
     // 키체인에만 — 같은 이름이 있으면 바꾼다(-U). 원문은 찍지 않는다
     execFileSync("security", ["add-generic-password", "-U", "-s", KEYCHAIN_SERVICE, "-a", host, "-l", `옴니스 시험 MCP (${host})`, "-w", raw], { stdio: "ignore" })
-    const tok = await currentMcpToken(user.id)
-    console.log(`토큰 발급 — 키체인 서비스 ${KEYCHAIN_SERVICE} · 계정 ${host} 에 넣었다(앞자리 ${tok?.prefix ?? "?"}). 전에 쓰던 토큰은 폐기됐다`)
+    console.log(`토큰 발급 — 키체인 서비스 ${KEYCHAIN_SERVICE} · 계정 ${host} 에 넣었다. 전에 쓰던 토큰은 폐기됐다`)
   }
 }
 
