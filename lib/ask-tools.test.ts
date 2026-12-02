@@ -1,7 +1,7 @@
 // 질문 경로 도구 고르기(옴니스 코어 P6) — 「핵심 + 검색 상위 N」 · 전부 싣기로 물러서기 · 도구 수 상한. 실행: pnpm test:unit
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { coreSet, pickRouteTools, rankTools, SEARCH_TOP_N, selectRouteTools, startQueryEmbed, toolSelectionMode, toolVectorKey } from "./ask-tools"
+import { coreSet, DEFAULT_SELECT_BUDGET_MS, pickRouteTools, rankTools, SEARCH_TOP_N, selectBudgetMs, selectRouteTools, startQueryEmbed, toolSelectionMode, toolVectorKey } from "./ask-tools"
 import { routeToolDeclarations, ROUTE_PREVIEW_TOOLS } from "./omnis-ask"
 import { OMNIS_TOOLS } from "./omnis-mcp"
 import { ASK_CORE_NAMES, ASK_PREVIEW_NAMES, ASK_READ_NAMES, TOOL_POLICY, type ToolPolicy } from "./tools/registry"
@@ -120,4 +120,12 @@ test("도구 벡터 캐시 키 — 회사 · 도구 글이 같으면 같고, 설
   assert.equal(toolVectorKey(decls, "t"), toolVectorKey(decls.map((d) => ({ ...d })), "t"))
   assert.notEqual(toolVectorKey(decls, "t"), toolVectorKey(decls, "u"))
   assert.notEqual(toolVectorKey(decls, "t"), toolVectorKey([{ ...decls[0], description: "바뀜" }, ...decls.slice(1)], "t"))
+})
+
+test("고르기 기준 — 기본 1200ms, env ASK_SELECT_BUDGET_MS 로 덮는다(이상한 값은 기본)", () => {
+  assert.equal(DEFAULT_SELECT_BUDGET_MS, 1200)
+  assert.equal(selectBudgetMs({}), 1200)
+  assert.equal(selectBudgetMs({ ASK_SELECT_BUDGET_MS: " 800 " }), 800)
+  assert.equal(selectBudgetMs({ ASK_SELECT_BUDGET_MS: "0" }), 1200)
+  assert.equal(selectBudgetMs({ ASK_SELECT_BUDGET_MS: "abc" }), 1200)
 })
