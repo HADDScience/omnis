@@ -512,6 +512,11 @@ export interface RetrieveOptions {
    * 안 주면 거르지 않는다(예전과 같다)
    */
   visibleTo?: readonly string[]
+  /**
+   * 이미 만든(또는 만드는 중인) 질문 벡터(RETRIEVAL_QUERY) — 주면 다시 임베딩하지 않는다.
+   * 질문 경로가 도구 고르기에 쓴 질문 벡터를 search_knowledge 가 같은 글을 찾을 때 나눠 쓴다(lib/omnis-ask.ts)
+   */
+  queryVector?: Promise<number[]> | number[]
 }
 
 /** 원천 · 유형 · 공개 범위 조건 — 벡터 · 키워드 검색이 같이 쓴다 */
@@ -538,7 +543,7 @@ export async function retrieveContext(
   const limit = opts.limit ?? 8
   const minSimilarity = opts.minSimilarity ?? 0
 
-  const [queryVec] = await embedTexts([q], "RETRIEVAL_QUERY", opts.userId)
+  const queryVec = opts.queryVector ? await opts.queryVector : (await embedTexts([q], "RETRIEVAL_QUERY", opts.userId))[0]
   const vec = toVectorLiteral(queryVec)
 
   const rows = await prisma.$queryRaw<RetrievedChunk[]>`

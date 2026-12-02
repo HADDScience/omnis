@@ -17,7 +17,7 @@ import { CALENDAR_WRITE_RULE, SOURCE_FILE_RULE } from "@/lib/agent/prompt"
 import { factLookupRule, FACT_LOOKUP_TOOLS, isFactQuestion } from "@/lib/org-fact-fill"
 import { sourceFactSuffixes } from "@/lib/source-messages"
 import { ASK_PREVIEW_NAMES, ASK_READ_NAMES } from "@/lib/tools/registry"
-import { coreSet, selectRouteTools, type ToolSelection } from "@/lib/ask-tools"
+import { coreSet, selectRouteTools, startQueryEmbed, toolSelectionMode, type SelectionMs, type ToolSelection } from "@/lib/ask-tools"
 import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
 import { audienceViewer } from "@/lib/objects/viewer"
 import { currentTenant } from "@/lib/tenant"
@@ -258,7 +258,8 @@ export interface AskSource { id: string; source: EmbeddingSource; sourceId: stri
 
 export interface AskMeta {
   /** 질문 경로가 실은 도구(lib/ask-tools.ts) — all 이면 전부, core_search 면 핵심 + 상위 N */
-  tools?: { selection: ToolSelection; offered: number; fallback?: "embed_failed" | "timeout"; ms: number }
+  /** ms: 고르기를 기다린 시간(total)과 단계별 — embed 질문 임베딩 · load 도구 벡터(loadFrom memory | db) · rank 순위 */
+  tools?: { selection: ToolSelection; offered: number; fallback?: "embed_failed" | "timeout"; ms: SelectionMs }
   mode: "route" | "baseline"
   model: string
   /** 모델 호출 횟수 (route 는 2 이상) */
@@ -469,18 +470,25 @@ export function routeCore(question: string): ReadonlySet<string> {
  */
 export async function askOmnisRoute(question: string, userId: string, opts: RouteOptions = {}): Promise<AskResult> {
   const t0 = performance.now()
+  const mode = toolSelectionMode()
+  // 질문 임베딩은 요청 처음에 시작한다 — 도구 고르기와 search_knowledge(같은 글을 찾을 때)가 나눠 쓴다.
+  // 사용량 기록은 기다리지 않는다(한도 확인은 먼저 한다). all 이면 고르기에 쓰지 않으므로 시작하지 않는다
+  const queryEmbed = mode === "core_search" ? startQueryEmbed(() => embedTexts([question], "RETRIEVAL_QUERY", userId, { recordInBackground: true }).then((v) => v[0])) : undefined
   const { OMNIS_TOOLS, runTool } = await import("@/lib/omnis-mcp")
-  const user = await prisma.user.findUnique({ where: { id: userId }, select: { name: true, role: true } })
+  const all = routeToolDeclarations(OMNIS_TOOLS)
+  // 고르기(도구 벡터 · 질문 임베딩)와 사용자 · 권한 읽기를 함께 돌린다
+  const [user, selection, audience] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { name: true, role: true } }),
+    selectRouteTools(question, all, { mode, embed: embedTexts, tenant: currentTenant(), userId, queryEmbed, core: routeCore(question) }),
+    // 옴니스 코어 읽기 · 검색은 묻는 사람이 아니라 답을 볼 수 있는 구성원 모두의 교집합으로 본다(답이 여러 사람 앞에 붙는다)
+    audienceViewer(),
+  ])
   if (!user) throw new Error("사용자를 찾지 못했습니다")
   const caller = { userId, name: user.name, role: user.role === "ADMIN" ? ("ADMIN" as const) : ("MEMBER" as const), ip: null, audience: "members" as const }
   const model = opts.model ?? process.env.OMNIS_ASK_MODEL ?? "gemini-3.8-flash"
   const thinking = opts.thinking ?? (model.startsWith("gemini-2.5") ? { budget: 0 } : { level: "low" as const })
 
-  const all = routeToolDeclarations(OMNIS_TOOLS)
-  const selection = await selectRouteTools(question, all, { embed: embedTexts, tenant: currentTenant(), userId, core: routeCore(question) })
   const tools: GeminiFunctionDeclaration[] = selection.tools
-  // 옴니스 코어 읽기 · 검색은 묻는 사람이 아니라 답을 볼 수 있는 구성원 모두의 교집합으로 본다(답이 여러 사람 앞에 붙는다)
-  const audience = await audienceViewer()
 
   const found = new Map<string, RetrievedChunk>()
   const runOne = async (call: { name: string; args: Record<string, unknown> }): Promise<string> => {
@@ -494,7 +502,12 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
       const typed = checkSearchTypes(call.args.types, audience)
       if (typed.error) return `오류: ${typed.error}`
       if (typed.types) await processBeforeSearch()
-      const { chunks } = await retrieveHybrid(q, { limit, sources, userId, types: typed.types, visibleTo: [...audience.tokens] })
+      // 질문 그대로를 찾으면 고르기에 쓴 질문 벡터를 다시 쓴다(실패했으면 새로 만든다)
+      const queryVector =
+        queryEmbed && q.trim() === question.trim()
+          ? queryEmbed.vector.catch(() => embedTexts([q.trim()], "RETRIEVAL_QUERY", userId).then((v) => v[0]))
+          : undefined
+      const { chunks } = await retrieveHybrid(q, { limit, sources, userId, types: typed.types, visibleTo: [...audience.tokens], queryVector })
       if (chunks.length === 0) return "비슷한 조각이 없습니다."
       // 채팅 글에 원문 바로가기 · 첨부 ID · 이름이 같은 파일을 붙인다. 이 경로의 답은 OmnisQuery 로 남아 여러 사람 앞에
       // 붙을 수 있어(ROUTE_ROOM_PROPS 와 같은 까닭) 참여자 전용 첨부는 싣지 않는다
