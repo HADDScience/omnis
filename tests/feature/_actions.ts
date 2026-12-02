@@ -14,14 +14,19 @@ type Tab = "업무" | "캘린더" | "아카이브"
 
 const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768
 
-/** 주 메뉴(떠 있는 nav)의 탭으로 옮긴다 */
+/**
+ * 주 메뉴(떠 있는 nav)의 탭으로 옮긴다.
+ * 폰에서 아카이브에 들어가 있으면 막대가 아카이브 하위 탭 막대로 바뀌어 있다(floating-nav.tsx) — ← 로 원래 막대에 돌아온 뒤 고른다
+ */
 export async function gotoTab(page: Page, tab: Tab) {
   const path = { 업무: "/tasks", 캘린더: "/calendar", 아카이브: "/omnis" }[tab]
-  await page
-    .getByRole("navigation", { name: "주 메뉴" })
-    .filter({ visible: true })
-    .getByRole("link", { name: tab, exact: true })
-    .click()
+  const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
+  const back = nav.locator("[data-archive-back]")
+  if (tab !== "아카이브" && isPhone(page) && (await nav.locator("[data-archive-tabs]").count()) > 0) {
+    await back.click()
+    await expect(nav.locator("[data-archive-tabs]")).toHaveCount(0)
+  }
+  await nav.getByRole("link", { name: tab, exact: true }).click()
   await page.waitForURL(new RegExp(`${path}(\\?|$)`))
 }
 
