@@ -27,7 +27,7 @@ import { PENDING_HIGHLIGHT_MS, STUCK_RESCUE_MS, rescueAction, rscFailureMessage 
 import { flushQueuedReports, reportNavFailure } from "@/lib/report-client-error"
 import { markStalled, noteRscFailure, resetStall, routerStalled, setNavStatus } from "@/lib/nav-status"
 import { activeArchiveKey } from "@/lib/archive-tabs"
-import { useArchiveSlots } from "@/hooks/use-archive-slots"
+import { useArchiveEntry, useArchiveSlots } from "@/hooks/use-archive-slots"
 import { ArchiveTabs, NavPill } from "./archive-tab-bar"
 
 /**
@@ -200,6 +200,8 @@ export function FloatingNav() {
   // 누른 순간(pending)부터 바꾼다 — 화면 도착을 기다리지 않는다. ← 는 들어오기 전의 탭으로 돌아간다
   const archiveMode = activeKey === "archive"
   const { slots: archiveSlots, save: saveArchiveSlots } = useArchiveSlots(!isMdUp)
+  // 아카이브 탭이 갈 곳 — 마지막으로 본 하위 탭(고정에 없으면 고정한 탭의 첫 칸). 지식 카드(/omnis)로 고정하지 않는다(2026-12-02 운영 버그)
+  const archiveHref = useArchiveEntry(activeArchiveKey(pathname))
   const [backTab, setBackTab] = useState<{ key: string; href: string }>({ key: "chat", href: "/chat" })
   useEffect(() => {
     if (routeKey && routeKey !== "archive") {
@@ -223,7 +225,7 @@ export function FloatingNav() {
         aria-label="주 메뉴"
         className="fixed left-1/2 top-[calc(var(--demo-banner-height,0px)+0.25rem)] z-[var(--z-nav)] hidden w-[var(--nav-w)] -translate-x-1/2 items-center gap-1.5 md:flex"
       >
-        <TabCapsule variant="top" activeKey={activeKey} onSelect={select} />
+        <TabCapsule variant="top" activeKey={activeKey} onSelect={select} archiveHref={archiveHref} />
         <div className={cn(CIRCLE, "[&_button]:size-10 [&_button]:rounded-full")}>
           {isMdUp && <NotificationBell />}
         </div>
@@ -290,6 +292,7 @@ export function FloatingNav() {
           variant="bottom"
           activeKey={activeKey}
           onSelect={select}
+          archiveHref={archiveHref}
           archive={
             archiveMode ? (
               <ArchiveTabs slots={archiveSlots} active={activeArchiveKey(pathname)} onSave={(next) => void saveArchiveSlots(next)} />
@@ -381,6 +384,7 @@ function TabCapsule({
   activeKey,
   onSelect,
   archive = null,
+  archiveHref,
 }: {
   variant: "top" | "bottom"
   activeKey: string | null
@@ -391,6 +395,8 @@ function TabCapsule({
    * 안의 칸만 바뀌어, 새 막대를 덮어씌우지 않고 같은 막대가 모양을 바꾼다
    */
   archive?: React.ReactNode
+  /** 아카이브 탭이 갈 곳(useArchiveEntry) — TABS 의 /omnis 대신 */
+  archiveHref?: string
 }) {
   const rightPanel = useRightPanel()
   const capsule = useRef<HTMLDivElement>(null)
@@ -480,7 +486,7 @@ function TabCapsule({
             whileTap={bottom ? { scale: PRESS_SCALE } : undefined}
             // PC 에서 오른쪽 패널을 연 채 「채팅」 을 누르면 패널에서 보던 방을 본문에 연다 — 패널은 채팅 화면에 들어가며 닫힌다(right-panel.tsx).
             // 아래 nav(폰)에는 패널이 없다
-            href={tab.key === "chat" && variant === "top" ? chatTabHref(rightPanel.open, rightPanel.lastRoom) : tab.href}
+            href={tab.key === "chat" && variant === "top" ? chatTabHref(rightPanel.open, rightPanel.lastRoom) : tab.key === "archive" && archiveHref ? archiveHref : tab.href}
             data-onboarding={tab.onboarding}
             aria-current={active ? "page" : undefined}
             onClick={(e) => {
@@ -488,7 +494,7 @@ function TabCapsule({
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
               // 탭을 옮길 때만 — 켜진 탭을 다시 누르는 것은 전환이 아니다
               if (variant === "bottom" && !active) tapHaptic()
-              onSelect(tab.key, tab.href)
+              onSelect(tab.key, tab.key === "archive" && archiveHref ? archiveHref : tab.href)
             }}
             title={variant === "top" ? tab.label : undefined}
             className={className}

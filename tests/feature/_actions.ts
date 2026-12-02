@@ -16,10 +16,12 @@ const isPhone = (page: Page) => (page.viewportSize()?.width ?? 1440) < 768
 
 /**
  * 주 메뉴(떠 있는 nav)의 탭으로 옮긴다.
- * 폰에서 아카이브에 들어가 있으면 막대가 아카이브 하위 탭 막대로 바뀌어 있다(floating-nav.tsx) — ← 로 원래 막대에 돌아온 뒤 고른다
+ * 폰에서 아카이브에 들어가 있으면 막대가 아카이브 하위 탭 막대로 바뀌어 있다(floating-nav.tsx) — ← 로 원래 막대에 돌아온 뒤 고른다.
+ * 아카이브는 마지막으로 본 하위 탭으로 간다(hooks/use-archive-slots.ts useArchiveEntry) — 어느 하위 탭이든 아카이브다.
+ * 지식 카드로 들어가야 하는 시험은 resetArchiveTabs 를 먼저 부른다
  */
 export async function gotoTab(page: Page, tab: Tab) {
-  const path = { 업무: "/tasks", 캘린더: "/calendar", 아카이브: "/omnis" }[tab]
+  const path = { 업무: "/tasks", 캘린더: "/calendar", 아카이브: "/(omnis|ip|crm)(/[^?]*)?" }[tab]
   const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
   const back = nav.locator("[data-archive-back]")
   if (tab !== "아카이브" && isPhone(page) && (await nav.locator("[data-archive-tabs]").count()) > 0) {
@@ -104,4 +106,19 @@ export async function chooseAssignees(scope: Locator, names: string[], opts: { t
   const save = scope.locator("[data-quick-assign-save]")
   if (opts.tap) await save.tap()
   else await save.click()
+}
+
+/**
+ * 아카이브 「고정한 탭」 · 마지막으로 본 탭을 처음으로 — 서버 설정과 기기 사본을 비운다. 그 뒤 아카이브는 고정한 탭의 첫 칸(지식 카드)으로 간다.
+ * 이미 연 화면은 사본을 메모리에 들고 있어 새로 연다(reload)
+ */
+export async function resetArchiveTabs(page: Page) {
+  await page.request.put("/api/workspace-layout", { data: { layout: {} } })
+  // 아카이브 막대로 지식재산권에 들르는 시험이 많다 — 첫 방문 튜토리얼(components/ip/tutorial.tsx)이 막대를 가리지 않게 본 것으로 둔다
+  await page.request.post("/api/ip/prefs", { headers: { "sec-fetch-site": "same-origin" }, data: { tutorialSeen: true } })
+  await page.evaluate(() => {
+    localStorage.removeItem("omnis.archiveTabs")
+    localStorage.removeItem("omnis.archiveLast")
+  })
+  await page.reload()
 }

@@ -1,6 +1,10 @@
 // 아카이브 하위 탭 — 한 곳. PC 는 제목줄 아래 띠(components/layout/archive-nav.tsx)에 여섯 개를 다 두고,
 // 폰은 아래 떠 있는 막대가 아카이브로 들어가면 하위 탭 막대로 모양을 바꾼다(components/layout/archive-tab-bar.tsx).
 // 폰 막대에는 칸이 모자라 사람마다 둘 탭을 고른다 — 그 규칙은 여기 순수 함수로. 시험: lib/archive-tabs.test.ts
+//
+// 「고정한 탭」(작업지시자 결정 2026-12-02): 폰 막대에서 고른 탭과 그 순서는 하나의 설정이다. 폰 · PC 가 같이 쓴다.
+//   저장값(User.workspaceLayout.archiveTabs)은 고정한 탭 전체 · 순서 — 폰 칸 수보다 많을 수 있다.
+//   폰 막대는 앞에서부터 칸 수만큼(normalizeSlots), PC 띠는 여섯 개 모두 — 고정한 탭을 같은 순서로 앞에, 나머지는 옅게 뒤에(pcTabs).
 
 export type ArchiveKey = "cards" | "grants" | "certs" | "nas" | "ip" | "crm"
 
@@ -69,12 +73,68 @@ export function displaySlots(slots: readonly ArchiveKey[], active: ArchiveKey | 
 export const sheetChoices = (shown: readonly ArchiveKey[]): ArchiveKey[] => KEYS.filter((k) => !shown.includes(k))
 
 /**
- * 시트에서 고른 탭으로 칸 바꾸기 — 지금 탭이 있던 칸이 고른 탭으로 바뀐다(다른 칸은 그대로).
- * 지금 탭이 칸에 없으면(displaySlots 가 잠시 보인 마지막 칸) 마지막 칸을 바꾼다. 이미 있는 탭을 고르면 그대로
+ * 시트에서 고른 탭으로 칸 바꾸기 — 지금 탭이 있던 칸이 고른 탭으로 바뀐다(다른 칸은 그대로). 이미 있는 탭을 고르면 그대로.
+ * 지금 탭이 칸에 없으면(주소로 바로 들어와 displaySlots 가 마지막 칸에 잠시 보인 탭) 칸 구성을 바꾸지 않는다 —
+ * 그 화면은 임시로 보일 뿐이고, 사람이 고른 구성을 덮어쓰지 않는다(2026-12-02 운영 버그). 고른 탭으로 옮겨 가기만 한다
  */
 export function replaceSlot(slots: readonly ArchiveKey[], active: ArchiveKey | null, pick: ArchiveKey): ArchiveKey[] {
   if (slots.includes(pick)) return [...slots]
   const i = active ? slots.indexOf(active) : -1
-  const at = i >= 0 ? i : slots.length - 1
-  return slots.map((k, j) => (j === at ? pick : k))
+  if (i < 0) return [...slots]
+  return slots.map((k, j) => (j === i ? pick : k))
+}
+
+// ─── 고정한 탭(폰 · PC 공유) ────────────────────────────────────────
+
+/** 저장한 적이 없을 때 고정한 탭 — 폰 막대 기본 칸과 같다(390px 폰 넷) */
+export const DEFAULT_PINNED_COUNT = 4
+
+/** 저장값 → 고정한 탭(모르는 키 · 겹친 키를 버린다, 채우지 않는다). 저장한 적이 없으면(배열이 아님) 기본 넷 */
+export function pinnedFrom(saved: unknown): ArchiveKey[] {
+  if (!Array.isArray(saved)) return defaultSlots(DEFAULT_PINNED_COUNT)
+  const out: ArchiveKey[] = []
+  for (const k of saved) if ((KEYS as unknown[]).includes(k) && !out.includes(k as ArchiveKey)) out.push(k as ArchiveKey)
+  return out
+}
+
+/**
+ * 폰 막대에서 칸을 바꿨다 — 보이는 칸(앞 n 개)만 바뀌고, 칸 수 뒤에 고정해 둔 탭(PC 에서 더 고정한 것)은 지우지 않는다.
+ * 새로 보이게 된 탭이 뒤에 고정돼 있었으면 뒤에서는 뺀다
+ */
+export function mergeVisible(pinned: readonly ArchiveKey[], visible: readonly ArchiveKey[]): ArchiveKey[] {
+  const tail = pinned.slice(visible.length).filter((k) => !visible.includes(k))
+  return [...visible, ...tail]
+}
+
+/** PC 띠 — 여섯 개 모두. 고정한 탭을 같은 순서로 앞에, 나머지는 목록 순서로 뒤에(옅게) */
+export function pcTabs(pinned: readonly ArchiveKey[]): { key: ArchiveKey; pinned: boolean }[] {
+  return [...pinned.map((key) => ({ key, pinned: true })), ...KEYS.filter((k) => !pinned.includes(k)).map((key) => ({ key, pinned: false }))]
+}
+
+/** 고정 · 고정 해제 — 고정하면 고정한 탭 맨 뒤에 붙는다 */
+export function togglePin(pinned: readonly ArchiveKey[], key: ArchiveKey): ArchiveKey[] {
+  return pinned.includes(key) ? pinned.filter((k) => k !== key) : [...pinned, key]
+}
+
+/** 고정한 탭의 순서 바꾸기 — key 를 to 자리로(끌어 놓기) */
+export function movePinned(pinned: readonly ArchiveKey[], key: ArchiveKey, to: number): ArchiveKey[] {
+  if (!pinned.includes(key)) return [...pinned]
+  const rest = pinned.filter((k) => k !== key)
+  const at = Math.max(0, Math.min(to, rest.length))
+  return [...rest.slice(0, at), key, ...rest.slice(at)]
+}
+
+// ─── 아카이브에 들어갈 때(폰 · PC 같은 규칙) ─────────────────────────
+
+/** 저장값 → 마지막으로 본 하위 탭(모르면 null) */
+export const lastFrom = (saved: unknown): ArchiveKey | null => ((KEYS as unknown[]).includes(saved) ? (saved as ArchiveKey) : null)
+
+/**
+ * 아카이브 탭을 누르면 갈 하위 탭 — 마지막으로 본 탭. 그것이 고정한 탭에 없거나 기록이 없으면 고정한 탭의 첫 칸.
+ * 지식 카드를 기본값으로 쓰지 않는다(예전에는 /omnis 로 고정돼 있어 들어갈 때마다 지식 카드가 열렸다).
+ * 고정한 탭이 하나도 없으면 폰 막대가 채우는 첫 칸(목록 첫째)
+ */
+export function archiveEntryKey(last: ArchiveKey | null, pinned: readonly ArchiveKey[]): ArchiveKey {
+  if (last && pinned.includes(last)) return last
+  return normalizeSlots(pinned, 1)[0]
 }
