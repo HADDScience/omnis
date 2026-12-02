@@ -1,7 +1,9 @@
 "use client"
 
-import { HeaderSkeleton, ListHeadSkeleton, CardListSkeleton, TableSkeleton } from "@/components/ui/page-skeleton"
+import { ListHeadSkeleton, CardListSkeleton, TableSkeleton } from "@/components/ui/page-skeleton"
+import { Header } from "@/components/layout/header"
 import { CrmNav } from "./crm-nav"
+import { NewRecordButton } from "./new-record-button"
 import { cn } from "@/lib/utils"
 
 export type CrmTab = "inquiries" | "quotes" | "samples" | "inventory" | "invoices" | "orgs"
@@ -9,6 +11,15 @@ export type CrmTab = "inquiries" | "quotes" | "samples" | "inventory" | "invoice
 export function tabOf(href: string): CrmTab {
   const seg = href.split("?")[0].split("/")[2] ?? ""
   return (["inquiries", "quotes", "samples", "inventory", "invoices", "orgs"] as const).find((t) => t === seg) ?? "quotes"
+}
+
+const CRUMB: Record<CrmTab, string> = {
+  inquiries: "문의",
+  quotes: "견적",
+  samples: "샘플요청",
+  inventory: "재고·생산",
+  invoices: "세금계산서",
+  orgs: "기관",
 }
 
 /**
@@ -19,7 +30,8 @@ export function CrmTabSkeleton({ tab }: { tab: CrmTab }) {
   const wide = tab === "quotes" || tab === "orgs" || tab === "invoices"
   return (
     <div data-crm-tab-skeleton={tab} aria-busy="true" className="contents">
-      <HeaderSkeleton />
+      {/* 머리줄은 진짜를 바로(각 탭 page.tsx 와 같은 조각 · 단추) — 목록만 스켈레톤 */}
+      <Header crumbs={["CRM", CRUMB[tab]]} actions={tab === "inquiries" ? undefined : <NewRecordButton />} />
       <div
         className={cn(
           "mx-auto w-full py-6",
