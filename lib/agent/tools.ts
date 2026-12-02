@@ -14,6 +14,8 @@
 import { prisma } from "@/lib/db"
 import { getIpAccess } from "@/lib/ip-data"
 import { retrieveHybrid, type EmbeddingSource } from "@/lib/embeddings"
+import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
+import { viewerForCaller } from "@/lib/objects/viewer"
 import { buildIpOverview, SOURCE_LABEL, type AskSource } from "@/lib/omnis-ask"
 import { sourceFactSuffixes } from "@/lib/source-messages"
 import { TASK_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants"
@@ -83,6 +85,7 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
         properties: {
           query: { type: "string", description: "검색어. 고유명사(사람·기관·제품)를 포함한다" },
           sources: { type: "array", items: { type: "string", enum: ["TASK", "CHAT_MESSAGE", "OMNIS_CARD", "WEEKLY_REPORT", "IP_CASE", "PHOTO"] }, description: "생략하면 전부" },
+          types: TYPES_PROP,
           limit: { type: "integer", description: "기본 8, 최대 20" },
         },
         required: ["query"],
@@ -145,7 +148,13 @@ export async function runReadTool(
       ? args.sources.filter((s): s is EmbeddingSource => typeof s === "string" && s in SOURCE_LABEL)
       : undefined
     const limit = Math.min(Math.max(Number(args.limit) || 8, 1), 20)
-    const { chunks } = await retrieveHybrid(q, { limit, sources: kinds, userId: caller.userId })
+    // 옴니스 코어 조각(types)과 공개 범위 — 이 경로의 답은 요청한 사람만 보므로 그 사람의 토큰으로 거른다
+    const viewer = await viewerForCaller(caller)
+    if (!viewer.active) return { text: "비슷한 조각이 없습니다.", sources }
+    const typed = checkSearchTypes(args.types, viewer)
+    if (typed.error) return { text: `오류: ${typed.error}`, sources }
+    if (typed.types) await processBeforeSearch()
+    const { chunks } = await retrieveHybrid(q, { limit, sources: kinds, userId: caller.userId, types: typed.types, visibleTo: [...viewer.tokens] })
     if (chunks.length === 0) return { text: "비슷한 조각이 없습니다.", sources }
     // 채팅 글에는 원문 바로가기 · 첨부 ID · 이름이 같은 파일을 붙인다 — 파일 이름만 보고는 실물을 찾아가지 못한다.
     // 이 경로의 답은 요청한 사람만 보므로 그 사람이 볼 수 있는 첨부를 다 싣는다

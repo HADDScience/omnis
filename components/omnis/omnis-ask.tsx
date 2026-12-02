@@ -96,6 +96,9 @@ function sourceHref(s: Source): string | null {
     case "PHOTO":
       // 사진 자체를 새 탭으로 연다 — 찾던 것이 사진이다
       return apiUrl(`/api/files/${s.sourceId}/raw`)
+    case "OBJECT":
+      // 옴니스 코어 대상(연혁 · 국가과제 · 기관 …) — 유형마다 열 화면이 달라 아직 잇지 않는다. 제목 · 근거 번호만 보인다
+      return null
     default:
       // 위 case 가 하나라도 빠지면 여기서 컴파일이 깨진다 — 흰 화면 대신
       // 빌드가 먼저 막힌다. 런타임에 모르는 값이 와도 null 이라 안전하다.

@@ -84,6 +84,8 @@ import {
   recordSampleDelivery,
 } from "@/lib/crm-sample-server"
 import { CRM_WRITE_TOOLS, isCrmWriteTool } from "@/lib/crm-write-rules"
+import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
+import { viewerForCaller } from "@/lib/objects/viewer"
 import { EXTRA_TOOLS } from "@/lib/tools/defs"
 import { plannerFor, readerFor } from "@/lib/tools/planned-index"
 import { runPlanned } from "@/lib/tools/planned"
@@ -152,6 +154,11 @@ export interface Caller {
    * 쓰기 · 발송 · NAS 저장은 사람이 옴니스 승인 카드로 한다(계획 v3 2-1).
    */
   scope?: "workbench"
+  /**
+   * 질문 경로(lib/omnis-ask.ts)가 붙인다 — 답이 여러 사람 앞에 붙는 자리라, 옴니스 코어 읽기는 부른 사람이 아니라
+   * 재직 구성원 모두의 교집합으로 본다(lib/objects/viewer.ts audienceViewer, 작업지시자 결정 2026-12-02)
+   */
+  audience?: "members"
 }
 
 /**
@@ -268,6 +275,7 @@ export const OMNIS_TOOLS = [
           description:
             "생략하면 전부. ROOM_MESSAGE 는 내가 든 단톡방 · 1:1 · 옴니스 1:1 글(낱말 검색) — 빼면 방 글을 찾지 않는다",
         },
+        types: TYPES_PROP,
         limit: { type: "integer", description: "기본 8, 최대 30" },
       },
       required: ["query"],
@@ -1849,10 +1857,16 @@ export async function runTool(
         ? args.sources.filter((s): s is string => typeof s === "string")
         : undefined
       const embedSources = asked?.filter(
-        (s): s is EmbeddingSource => s in SOURCE_LABEL
+        (s): s is EmbeddingSource => s in SOURCE_LABEL && s !== "OBJECT"
       )
+      // 옴니스 코어 조각(types)과 공개 범위 — 부른 사람의 토큰으로 거른다(lib/objects/search.ts)
+      const viewer = await viewerForCaller(caller)
+      if (!viewer.active) return { text: "비슷한 조각이 없습니다." }
+      const typed = checkSearchTypes(args.types, viewer)
+      if (typed.error) return { error: typed.error }
+      if (typed.types) await processBeforeSearch()
       // sources 를 주면 그 안에 든 것만 — 방 글만 달라면 색인 검색(Gemini 호출)을 하지 않는다
-      const wantEmbedded = !asked || (embedSources?.length ?? 0) > 0
+      const wantEmbedded = !asked || (embedSources?.length ?? 0) > 0 || !!typed.types
       const wantRooms = !asked || asked.includes("ROOM_MESSAGE")
       const [embedded, roomHits] = await Promise.all([
         wantEmbedded
@@ -1861,6 +1875,8 @@ export async function runTool(
               sources: embedSources,
               minSimilarity: 0.25,
               userId: caller.userId,
+              types: typed.types,
+              visibleTo: [...viewer.tokens],
             })
               .then(withFollowUps)
               .then(

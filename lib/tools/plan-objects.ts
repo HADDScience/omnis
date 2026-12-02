@@ -3,12 +3,12 @@
 import type { Caller } from "@/lib/omnis-mcp"
 import { describeType, getObject, listObjects, type ReadCtx } from "@/lib/objects/read"
 import { prismaObjectStore } from "@/lib/objects/store"
-import { viewerFor } from "@/lib/objects/viewer"
+import { viewerForCaller } from "@/lib/objects/viewer"
 import type { ObjectReadName } from "./defs-objects"
 
 const RUN = { describe_type: describeType, list_objects: listObjects, get_object: getObject } as const
 
 export async function runObjectRead(name: ObjectReadName, args: Record<string, unknown>, caller: Caller) {
-  const ctx: ReadCtx = { viewer: await viewerFor(caller), store: prismaObjectStore }
+  const ctx: ReadCtx = { viewer: await viewerForCaller(caller), store: prismaObjectStore }
   return RUN[name](args, ctx)
 }

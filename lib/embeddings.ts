@@ -1,5 +1,6 @@
 import { createHash } from "crypto"
 import { prisma } from "@/lib/db"
+import { Prisma } from "@/generated/prisma/client"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { embedTexts } from "@/lib/ai"
 import { migrateContent, type Section } from "@/lib/omnis-types"
@@ -19,7 +20,10 @@ export type EmbeddingSource =
   | "CHAT_MESSAGE"
   | "IP_CASE"
   | "PHOTO"
+  /** 옴니스 코어 등록 유형의 대상(lib/objects/consumer.ts 가 만든다). 기본 검색에는 넣지 않고 types 로만 찾는다 */
+  | "OBJECT"
 
+/** 기본 검색 원천 — OBJECT 는 빠진다(types 를 줄 때만 찾는다) */
 const ALL_SOURCES: EmbeddingSource[] = [
   "OMNIS_CARD",
   "TASK",
@@ -290,6 +294,9 @@ async function buildChunks(
       return buildIpCaseChunks(sourceId)
     case "PHOTO":
       return buildPhotoChunks(sourceId)
+    case "OBJECT":
+      // 옴니스 코어 조각은 소비기(lib/objects/consumer.ts)가 만든다 — 이 길로 만들지 않는다
+      return null
   }
 }
 
@@ -495,6 +502,26 @@ export interface RetrieveOptions {
   minSimilarity?: number
   /** Gemini 사용량 기록에 연결할 사용자 */
   userId?: string
+  /**
+   * 옴니스 코어 유형 키 — 주면 그 유형의 OBJECT 조각도 찾는다(typeKey 로 거른다).
+   * sources 없이 types 만 주면 OBJECT 조각만, 둘 다 주면 합친다. 유형 키 검사(등록 · 볼 수 있음)는 부르는 쪽이 한다
+   */
+  types?: string[]
+  /**
+   * 보는 사람의 공개 범위 토큰(lib/objects/access.ts) — 주면 조각의 visibility 가 이 안에 드는 것만(visibility <@ 토큰).
+   * 안 주면 거르지 않는다(예전과 같다)
+   */
+  visibleTo?: readonly string[]
+}
+
+/** 원천 · 유형 · 공개 범위 조건 — 벡터 · 키워드 검색이 같이 쓴다 */
+export function chunkScope(opts: RetrieveOptions): Prisma.Sql {
+  const types = opts.types?.length ? opts.types : null
+  const sources: EmbeddingSource[] = opts.sources?.length ? opts.sources.filter((s) => s !== "OBJECT") : types ? [] : ALL_SOURCES
+  const bySource = sources.length ? Prisma.sql`"source" = ANY(${sources}::"EmbeddingSource"[])` : Prisma.sql`FALSE`
+  const byType = types ? Prisma.sql`("source" = 'OBJECT'::"EmbeddingSource" AND "typeKey" = ANY(${types}::text[]))` : Prisma.sql`FALSE`
+  const vis = opts.visibleTo ? Prisma.sql`AND "visibility" <@ ${[...opts.visibleTo]}::text[]` : Prisma.empty
+  return Prisma.sql`(${bySource} OR ${byType}) ${vis}`
 }
 
 /**
@@ -509,7 +536,6 @@ export async function retrieveContext(
   if (!q) return []
 
   const limit = opts.limit ?? 8
-  const sources = opts.sources?.length ? opts.sources : ALL_SOURCES
   const minSimilarity = opts.minSimilarity ?? 0
 
   const [queryVec] = await embedTexts([q], "RETRIEVAL_QUERY", opts.userId)
@@ -521,7 +547,7 @@ export async function retrieveContext(
       1 - ("embedding" <=> ${vec}::vector) AS "similarity"
     FROM "EmbeddingChunk"
     WHERE "embedding" IS NOT NULL
-      AND "source" = ANY(${sources}::"EmbeddingSource"[])
+      AND ${chunkScope(opts)}
     ORDER BY "embedding" <=> ${vec}::vector
     LIMIT ${limit}
   `
@@ -575,24 +601,21 @@ export async function retrieveHybrid(
   const q = query.trim()
   if (!q) return { chunks: [], keywords: [] }
   const limit = opts.limit ?? 8
-  const sources = opts.sources?.length ? opts.sources : ALL_SOURCES
   const keywords = extractKeywords(q)
+  const likes = keywords.map((k) => `%${k}%`)
 
   const [vec, kw] = await Promise.all([
-    retrieveContext(q, { limit: 20, minSimilarity: 0, sources, userId: opts.userId }),
+    retrieveContext(q, { ...opts, limit: 20, minSimilarity: 0 }),
     keywords.length === 0
       ? Promise.resolve([] as KeywordRow[])
-      : prisma.$queryRawUnsafe<KeywordRow[]>(
-          `SELECT "id","source","sourceId","chunkIndex","title","content",
-                  (${keywords.map((_, i) => `(CASE WHEN "content" ILIKE $${i + 1} OR "title" ILIKE $${i + 1} THEN 1 ELSE 0 END)`).join(" + ")}) AS hits
-           FROM "EmbeddingChunk"
-           WHERE "source" = ANY($${keywords.length + 1}::"EmbeddingSource"[])
-             AND (${keywords.map((_, i) => `"content" ILIKE $${i + 1} OR "title" ILIKE $${i + 1}`).join(" OR ")})
-           ORDER BY hits DESC, "updatedAt" DESC
-           LIMIT 20`,
-          ...keywords.map((k) => `%${k}%`),
-          sources
-        ),
+      : prisma.$queryRaw<KeywordRow[]>`
+          SELECT "id","source","sourceId","chunkIndex","title","content",
+                 (${Prisma.join(likes.map((l) => Prisma.sql`(CASE WHEN "content" ILIKE ${l} OR "title" ILIKE ${l} THEN 1 ELSE 0 END)`), " + ")}) AS hits
+          FROM "EmbeddingChunk"
+          WHERE ${chunkScope(opts)}
+            AND (${Prisma.join(likes.map((l) => Prisma.sql`"content" ILIKE ${l} OR "title" ILIKE ${l}`), " OR ")})
+          ORDER BY hits DESC, "updatedAt" DESC
+          LIMIT 20`,
   ])
 
   const score = new Map<string, { s: number; row: RetrievedChunk }>()

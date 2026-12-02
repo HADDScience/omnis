@@ -17,7 +17,7 @@ import { AGENT_READ_NAMES, ASK_PREVIEW_NAMES, ASK_READ_NAMES, MCP_TOOL_NAMES, to
 export const ASK_ALL_MAX = 120
 const CORE = ["describe_type", "list_objects", "get_object"]
 
-test("일반 읽기 도구는 셋 — MCP · 앱 AI 읽기에 있고 질문 경로에는 아직 없다(P6)", () => {
+test("일반 읽기 도구는 셋 — MCP · 앱 AI 읽기에 있고 질문 경로에는 없다(P6 회귀 시험으로 정함)", () => {
   assert.deepEqual(OBJECT_TOOLS.map((t) => t.name), CORE)
   for (const n of CORE) {
     assert.ok(MCP_TOOL_NAMES.includes(n), `${n} MCP`)
