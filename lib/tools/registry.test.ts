@@ -298,6 +298,8 @@ const B7_WRITE = ["link_nas_file"]
 const CERT_READ = ["list_certifications", "get_certification"] // 2026-11-28 인증 탭 — 한 건 읽기
 // 2026-11-25 국가과제 — 읽기는 세 경로, 쓰기는 앱 AI 확인 카드 · 질문 경로 미리보기 · MCP confirm
 const GRANT_READ = ["list_grant_decisions", "search_grant_notices", "grant_bonus_match"]
+// 옴니스 코어 P5 — 일반 읽기 셋(MCP · 앱 AI 만, 질문 경로는 P6)
+const CORE_READ_NO_ASK = ["describe_type", "list_objects", "get_object"]
 // 2026-11-27 첫 화면 「지금 할 일」 제안 — 화면 카드와 같은 것(lib/home-suggestions)
 const HOME_READ = ["home_suggestions"]
 const GRANT_WRITE = [
@@ -339,6 +341,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...CERT_READ,
       ...GRANT_READ,
       ...HOME_READ,
+      ...CORE_READ_NO_ASK,
     ])
   )
   assert.deepEqual(

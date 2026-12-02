@@ -52,6 +52,8 @@ const W = { mcp: true, agent: "write", ask: false, confirm: "card" } as const sa
 const CRM_W = { mcp: true, agent: "write", ask: "preview", confirm: "param", agentDropProps: ["confirm"] } as const satisfies ToolPolicy
 /** 계획을 먼저 세우는 쓰기(#248, lib/tools/planned.ts) — CRM 쓰기와 같은 확인: MCP confirm=true · 앱 AI 확인 카드 · 질문 경로 미리보기 */
 const PW = CRM_W
+/** 옴니스 코어 일반 읽기 도구의 질문 경로 — P6 에서 「핵심 + 검색」 과 함께 싣는다(계획 §7-3) */
+const CORE_ASK_LATER = "옴니스 코어 일반 읽기 — 질문 경로에는 P6(핵심 도구 + 도구 검색)에서 핵심 도구로 싣는다. 지금 넣으면 질문마다 싣는 도구가 셋 더 는다"
 
 export const TOOL_POLICY = {
   // ─── MCP · 앱 AI · 질문 경로 공통 읽기 ───
@@ -225,6 +227,11 @@ export const TOOL_POLICY = {
   search_nas: R,
   read_nas_file: R,
   link_nas_file: PW,
+
+  // ─── 옴니스 코어 일반 읽기(P5) — 등록한 유형이면 무엇이든 같은 세 도구로. lib/tools/defs-objects.ts · lib/objects/read.ts ───
+  describe_type: R_NO_ASK(CORE_ASK_LATER),
+  list_objects: R_NO_ASK(CORE_ASK_LATER),
+  get_object: R_NO_ASK(CORE_ASK_LATER),
 
   // ─── MCP 에만 ───
   ask_omnis: { mcp: true, agent: false, ask: false, why: "앱 AI · 질문 경로가 곧 옴니스 — 같은 AI 를 다시 부르지 않는다" },

@@ -1,0 +1,302 @@
+// 옴니스 코어 일반 읽기(describe_type · list_objects · get_object) + 음성 권한 시험 — 「이 사람에게는 안 보여야 한다」.
+// 계획: mydocs/plans/2026-11-27-ontology-phase1.md §2-4. 실행: pnpm test:unit(DB 없이 메모리 저장소로)
+// 실제 DB · runTool 경로는 scripts/verify-object-read.ts(로컬 스냅숏)가 같은 것을 본다.
+//
+// 시험은 건수만 보지 않는다 — 응답 본문에 심어 둔 고유 문자열(ZQ-…)이 없는지 본다. 요약 · 이웃 · 이력 · 근거로 새는 것을 잡는다.
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { defineType, type TypeDef } from "./define"
+import { OBJECT_TYPES, OPTION_SET_MAP } from "./index"
+import { EXTERNAL_VIEWER, viewerFrom, type Viewer } from "./access"
+import { describeType, getObject, listObjects, toColumnFilters, type EvidenceRow, type ObjectQuery, type ObjectStore, type RevisionRow, type Row } from "./read"
+import { nullableColumn, prismaArgs } from "./store"
+import { recordType } from "./types/record"
+import { grantDecisionType } from "./types/grant-decision"
+import { orgType } from "./types/org"
+
+// ─── 시험 전용 유형 — 범위가 있는 유형(2순위 · 장부 유형이 등록되면 생길 꼴) ───
+const secretType = (key: string, label: string, tokens: string[]): TypeDef =>
+  defineType({
+    key,
+    label,
+    storage: "table",
+    backing: `public.T_${key}`,
+    llmDescription: `${label} 시험 유형`,
+    examples: [{ text: "시험" }],
+    visibilityPolicy: "fixed",
+    visibilityFixed: tokens,
+    fields: [{ key: "name", label: "이름", dataType: "text", frame: "title", column: "name", filterable: true }],
+    actions: [],
+  })
+const ipSecret = secretType("t_ip_secret", "지식재산권 시험", ["group:ip"])
+const hrSecret = secretType("t_hr_secret", "지원자 시험", ["group:hr"])
+const adminSecret = secretType("t_admin_secret", "관리 설정 시험", ["group:admin"])
+const roomNote = secretType("t_room_note", "방 지식 시험", ["room:X"])
+const linker = defineType({
+  key: "t_linker",
+  label: "연결 시험",
+  storage: "table",
+  backing: "public.T_linker",
+  llmDescription: "방 지식을 가리키는 전사 공개 유형",
+  examples: [{ text: "시험" }],
+  visibilityPolicy: "inherit",
+  fields: [
+    { key: "name", label: "이름", dataType: "text", frame: "title", column: "name" },
+    { key: "note_ref", label: "방 지식", dataType: "ref", refTypeKey: "t_room_note", column: "noteId" },
+  ],
+  actions: [],
+})
+const TYPES: readonly TypeDef[] = [...OBJECT_TYPES, ipSecret, hrSecret, adminSecret, roomNote, linker]
+
+// ─── 심어 둔 데이터 ───
+const d = (s: string) => new Date(`${s}T00:00:00Z`)
+const ROWS: Record<string, Row[]> = {
+  record: [
+    { id: "r-pub", title: "공개연혁 ZQ-REC-PUB", kind: "AWARD", startsOn: d("2025-05-01"), visibility: "PUBLIC", note: null },
+    { id: "r-int", title: "대외비연혁 ZQ-REC-INT", kind: "GRANT", startsOn: d("2025-03-01"), visibility: "INTERNAL", note: "비밀 메모 ZQ-REC-NOTE", fundingKrw: BigInt(120000000) },
+  ],
+  grant_decision: [{ id: "g-1", title: "국가과제 ZQ-GRANT", stage: "PREPARING", deadline: d("2026-12-20"), projectId: "p-1" }],
+  org: [
+    { id: "o-1", name: "기관 ZQ-ORG", type: "UNIVERSITY", billingOrgId: null },
+    { id: "o-2", name: "기관둘 ZQ-ORG2", type: "COMPANY", billingOrgId: "o-1" },
+  ],
+  t_ip_secret: [{ id: "s-ip", name: "IP비밀 ZQ-IP" }],
+  t_hr_secret: [{ id: "s-hr", name: "지원자 ZQ-HR" }],
+  t_admin_secret: [{ id: "s-ad", name: "관리설정 ZQ-ADMIN" }],
+  t_room_note: [{ id: "s-room", name: "방X지식 ZQ-ROOM" }],
+  t_linker: [{ id: "l-1", name: "연결대상 ZQ-LINK", noteId: "s-room" }],
+}
+const REVS: Record<string, RevisionRow[]> = {
+  "record:r-pub": [{ fieldKey: "title", op: "update", value: "공개연혁 ZQ-REC-PUB", prevValue: "지난제목 ZQ-HIST", authorKind: "screen", createdAt: d("2026-11-28") }],
+}
+const EVID: Record<string, EvidenceRow[]> = {
+  "record:r-pub": [
+    { fieldKey: "title", sourceKind: "chat_message", sourceId: "m-x", quote: "방X원문 ZQ-EV-ROOM", visibility: ["room:X"], capturedAt: d("2026-11-28"), goneAt: null },
+    { fieldKey: null, sourceKind: "chat_message", sourceId: "m-c", quote: "전사원문 ZQ-EV-PUB", visibility: [], capturedAt: d("2026-11-28"), goneAt: null },
+  ],
+}
+const LINKS: Record<string, { id: string; label: string }[]> = { "g-1": [{ id: "u-1", label: "담당자 ZQ-OWNER" }] }
+
+/** 메모리 저장소 — read.ts 의 ObjectQuery 를 Prisma 와 같은 뜻으로 푼다. ignoreAllow 는 미리 거르기가 틀린 저장소 */
+function memoryStore(opts: { ignoreAllow?: boolean } = {}): ObjectStore {
+  const cmp = (a: unknown, b: unknown) => (a instanceof Date ? a.getTime() : (a as number)) - (b instanceof Date ? b.getTime() : (b as number))
+  const ok = (row: Row, f: ObjectQuery["filters"][number]) => {
+    const v = row[f.column]
+    const empty = v === null || v === undefined || (f.stringy && v === "")
+    switch (f.op) {
+      case "eq": return !empty && (v instanceof Date ? cmp(v, f.value) === 0 : v === f.value)
+      case "ne": return !empty && (v instanceof Date ? cmp(v, f.value) !== 0 : v !== f.value)
+      case "in": return !empty && (f.value as unknown[]).some((x) => (v instanceof Date ? cmp(v, x) === 0 : v === x))
+      case "contains": return !empty && String(v).toLowerCase().includes(String(f.value).toLowerCase())
+      case "gte": return !empty && cmp(v, f.value) >= 0
+      case "lte": return !empty && cmp(v, f.value) <= 0
+      case "is_empty": return f.value ? empty : !empty
+    }
+  }
+  return {
+    async list(def, q) {
+      let rows = (ROWS[def.key] ?? []).filter((r) => q.filters.every((f) => ok(r, f)))
+      if (q.allow && !opts.ignoreAllow) rows = rows.filter((r) => q.allow!.values.includes(String(r[q.allow!.column])))
+      rows = [...rows].sort((a, b) => {
+        for (const o of q.orderBy) {
+          const x = a[o.column], y = b[o.column]
+          if (x === y) continue
+          if (x === null || x === undefined) return 1
+          if (y === null || y === undefined) return -1
+          const c = typeof x === "string" ? x.localeCompare(String(y)) : cmp(x, y)
+          if (c) return o.dir === "asc" ? c : -c
+        }
+        return 0
+      })
+      return rows.slice(q.skip, q.skip + q.take)
+    },
+    get: async (def, id) => (ROWS[def.key] ?? []).find((r) => r.id === id) ?? null,
+    revisions: async (def, id) => REVS[`${def.key}:${id}`] ?? [],
+    evidence: async (def, id) => EVID[`${def.key}:${id}`] ?? [],
+    linked: async (_def, _via, id) => LINKS[id] ?? [],
+  }
+}
+
+/** 이 사람이 모든 경로로 받을 수 있는 글 전부 — describe(목록 · 유형마다) · list(유형마다) · get(행마다, include 전부) */
+async function everything(viewer: Viewer, store = memoryStore()): Promise<string> {
+  const ctx = { viewer, store, types: TYPES }
+  const txt = (r: { text: string } | { error: string }) => ("text" in r ? r.text : r.error)
+  const out = [txt(await describeType({}, ctx))]
+  for (const t of TYPES) {
+    out.push(txt(await describeType({ type: t.key }, ctx)))
+    out.push(txt(await listObjects({ type: t.key, fields: t.fields.map((f) => f.key), limit: 50 }, ctx)))
+    for (const r of ROWS[t.key] ?? []) out.push(txt(await getObject({ type: t.key, id: r.id, include: ["links", "history", "evidence"] }, ctx)))
+  }
+  return out.join("\n")
+}
+
+const ALL = ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-IP", "ZQ-HR", "ZQ-ADMIN", "ZQ-ROOM", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-ROOM", "ZQ-EV-PUB", "ZQ-OWNER"]
+const has = (text: string, mark: string) => new RegExp(`${mark}(?![-A-Z0-9])`).test(text)
+
+const member = viewerFrom({ userId: "m", active: true, admin: false, ip: false, hr: false, roomIds: [] })
+const everyone = viewerFrom({ userId: "a", active: true, admin: true, ip: true, hr: true, roomIds: ["X"] })
+
+/**
+ * 음성 권한 시험 표(계획 §2-4) — 보는 사람마다 볼 수 있는 것. 나머지는 하나도 보이면 안 된다.
+ * 등록 유형(OBJECT_TYPES)마다 아래 TYPE_CASES 에 한 줄이 있어야 한다.
+ */
+const CASES: { who: string; viewer: Viewer; sees: string[] }[] = [
+  { who: "모든 권한(관리자 · IP · 채용 · 방 X)", viewer: everyone, sees: ALL },
+  {
+    who: "일반 구성원(방 X 비참여 · IP 비구성원 · 채용 담당 아님 · MEMBER)",
+    viewer: member,
+    sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER"],
+  },
+  { who: "방 X 참여자만", viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }), sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-ROOM", "ZQ-EV-ROOM"] },
+  { who: "퇴사자(관리자 · IP 였어도)", viewer: viewerFrom({ userId: "r", active: false, admin: true, ip: true, hr: true, roomIds: ["X"] }), sees: [] },
+  { who: "외부 자료 생성 경로", viewer: EXTERNAL_VIEWER, sees: ["ZQ-REC-PUB", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-OWNER"] },
+]
+
+/** 등록 유형마다 이 시험이 심어 둔 것 — 유형을 등록하면 여기 한 줄(심을 행 · 범위)을 더해야 지나간다 */
+const TYPE_CASES: Record<string, string> = {
+  record: "column — 공개(PUBLIC) · 대외비(INTERNAL) 행, 값 이력, 방 X · 전사 근거",
+  grant_decision: "inherit — 전사 행, 담당 연결",
+  org: "inherit — 전사 행 둘, 청구처 이웃",
+}
+
+test("등록 유형마다 음성 권한 시험 줄이 있다", () => {
+  assert.deepEqual(Object.keys(TYPE_CASES).sort(), OBJECT_TYPES.map((t) => t.key).sort())
+  for (const t of OBJECT_TYPES) assert.ok(ROWS[t.key]?.length, `${t.key} 에 심은 행이 없다`)
+})
+
+for (const c of CASES)
+  test(`음성 권한 — ${c.who}`, async () => {
+    const text = await everything(c.viewer)
+    for (const m of ALL) {
+      if (c.sees.includes(m)) assert.ok(has(text, m), `${c.who}: 보여야 하는 ${m} 가 없다`)
+      else assert.ok(!has(text, m), `${c.who}: ${m} 가 샜다`)
+    }
+  })
+
+test("미리 거르기가 틀린 저장소여도 행마다 다시 봐서 새지 않는다", async () => {
+  const text = await everything(EXTERNAL_VIEWER, memoryStore({ ignoreAllow: true }))
+  for (const m of ["ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-HIST", "ZQ-EV-PUB"]) assert.ok(!has(text, m), m)
+})
+
+test("못 보는 유형 · 행은 없는 것과 같은 말로 답한다", async () => {
+  const ctx = { viewer: member, store: memoryStore(), types: TYPES }
+  const hidden = await describeType({ type: "t_ip_secret" }, ctx)
+  const none = await describeType({ type: "no_such_type" }, ctx)
+  assert.equal("error" in hidden && hidden.error.replace("t_ip_secret", "?"), "error" in none && none.error.replace("no_such_type", "?"))
+  const ext = { ...ctx, viewer: EXTERNAL_VIEWER }
+  assert.deepEqual(await getObject({ type: "record", id: "r-int" }, ext), await getObject({ type: "record", id: "no-such-id" }, ext))
+  // 목록 개수도 가린 것을 셈하지 않는다
+  const list = await listObjects({ type: "record" }, ext)
+  assert.ok("text" in list && /1–1번째/.test(list.text), JSON.stringify(list))
+})
+
+test("질문 경로에 가면 안 되는 유형은 describe_type 목록에도 없다", async () => {
+  const r = await describeType({}, { viewer: member, store: memoryStore(), types: TYPES })
+  assert.ok("text" in r)
+  for (const k of ["t_ip_secret", "t_hr_secret", "t_admin_secret", "t_room_note"]) assert.ok(!r.text.includes(k), k)
+  for (const k of ["record", "grant_decision", "org"]) assert.ok(r.text.includes(`- ${k} ·`), k)
+})
+
+// ─── 읽기 동작 ───
+
+const ctx = () => ({ viewer: member, store: memoryStore(), types: TYPES })
+
+test("describe_type — 칸 · 선택지 키 · 거르기 · 정렬 · 동작", async () => {
+  const r = await describeType({ type: "record" }, ctx())
+  assert.ok("text" in r)
+  assert.match(r.text, /kind · 종류 · 고르기 · 선택지 grant\(지원사업\) · award\(수상\)/)
+  assert.match(r.text, /거를 수 있는 칸: title, kind, organizer, starts_on, ends_on, status, visibility/)
+  assert.match(r.text, /save · 남기기 · 고치기 → save_company_record/)
+  assert.match(r.text, /delete · 지우기 → delete_company_record \(되돌리기 어려움\)/)
+})
+
+test("list_objects — 선택지 키로 거르고, 값은 선택지 키(이름표)로 보인다", async () => {
+  const r = await listObjects({ type: "record", filters: [{ field: "kind", op: "eq", value: "award" }], fields: ["kind"] }, ctx())
+  assert.ok("text" in r)
+  assert.match(r.text, /\[r-pub\] 공개연혁 ZQ-REC-PUB · starts_on: 2025-05-01 · visibility: public\(외부 공개 가능\) · kind: award\(수상\)/)
+  assert.ok(!r.text.includes("r-int"))
+})
+
+test("list_objects — 날짜 범위 · 기본 정렬(시작일 내림차순) · 쪽 넘기기", async () => {
+  const c = ctx()
+  const a = await listObjects({ type: "record", filters: [{ field: "starts_on", op: "gte", value: "2025-01-01" }], limit: 1 }, c)
+  assert.ok("text" in a)
+  assert.match(a.text, /\[r-pub\]/)
+  assert.match(a.text, /다음 쪽: cursor "1"/)
+  const b = await listObjects({ type: "record", filters: [{ field: "starts_on", op: "gte", value: "2025-01-01" }], limit: 1, cursor: "1" }, c)
+  assert.ok("text" in b && /\[r-int\]/.test(b.text) && !/다음 쪽/.test(b.text))
+  const asc = await listObjects({ type: "record", sort: "starts_on" }, c)
+  assert.ok("text" in asc && asc.text.indexOf("r-int") < asc.text.indexOf("r-pub"))
+})
+
+test("list_objects — 거를 수 없는 칸 · 모르는 선택지 · 맞지 않는 연산 · 정렬 못 하는 칸은 오류", async () => {
+  const c = ctx()
+  const err = async (args: Record<string, unknown>) => {
+    const r = await listObjects({ type: "record", ...args }, c)
+    assert.ok("error" in r, JSON.stringify(args))
+    return r.error
+  }
+  assert.match(await err({ filters: [{ field: "note", op: "contains", value: "x" }] }), /거를 수 없는 칸: 「note」/)
+  assert.match(await err({ filters: [{ field: "kind", op: "eq", value: "AWARDX" }] }), /kind 의 선택지가 아닙니다/)
+  assert.match(await err({ filters: [{ field: "starts_on", op: "contains", value: "2025" }] }), /contains 를 쓸 수 없습니다/)
+  assert.match(await err({ filters: [{ field: "starts_on", op: "gte", value: "어제" }] }), /YYYY-MM-DD/)
+  assert.match(await err({ sort: "note" }), /정렬할 수 없는 칸/)
+  assert.match(await err({ fields: ["nope"] }), /없는 칸/)
+})
+
+test("get_object — 모든 칸 · 이웃(등록 유형은 제목, 등록 예정은 키:id) · 담당 · 이력 · 근거", async () => {
+  const c = ctx()
+  const o = await getObject({ type: "org", id: "o-2" }, c)
+  assert.ok("text" in o)
+  assert.match(o.text, /billing_org · 청구처: \[org:o-1\] 기관 ZQ-ORG/)
+  assert.match(o.text, /type · 종류: company\(기업\)/)
+  const g = await getObject({ type: "grant_decision", id: "g-1", include: ["links"] }, c)
+  assert.ok("text" in g)
+  assert.match(g.text, /project · 과제 프로젝트: project:p-1/)
+  assert.match(g.text, /owners · 담당: 담당자 ZQ-OWNER/)
+  assert.match(g.text, /stage · 상태: preparing\(준비\)/)
+  const r = await getObject({ type: "record", id: "r-pub", include: ["history", "evidence"] }, c)
+  assert.ok("text" in r)
+  assert.match(r.text, /2026-11-28 09:00 · screen · title: 지난제목 ZQ-HIST → 공개연혁 ZQ-REC-PUB/)
+  assert.match(r.text, /근거\(1건\):/)
+  const i = await getObject({ type: "record", id: "r-int" }, c)
+  assert.ok("text" in i && /funding · 지원금: 120,000,000원/.test(i.text))
+  assert.match(JSON.stringify(await getObject({ type: "record", id: "r-pub", include: ["bogus"] }, c)), /include 에 쓸 수 없는 값/)
+})
+
+test("거르기 → Prisma where — 선택지는 기존 값, 날짜는 Date, is_empty 는 빈 문자열까지", () => {
+  const fs = toColumnFilters(
+    grantDecisionType,
+    [
+      { field: "stage", op: "in", value: "preparing, submitted" },
+      { field: "deadline", op: "lte", value: "2026-12-31" },
+      { field: "title", op: "is_empty", value: "false" },
+    ],
+    OPTION_SET_MAP
+  )
+  const q = prismaArgs({ filters: fs, allow: null, orderBy: [{ column: "deadline", dir: "asc" }, { column: "id", dir: "asc" }], skip: 0, take: 21 }, (c) => nullableColumn(grantDecisionType, c))
+  assert.deepEqual(q.where, {
+    AND: [
+      { stage: { in: ["PREPARING", "SUBMITTED"] } },
+      { deadline: { lte: new Date("2026-12-31T00:00:00Z") } },
+      { NOT: { title: "" } }, // title 은 비울 수 없는 칼럼 — 빈 문자열만 본다
+    ],
+  })
+  assert.deepEqual(q.orderBy, [{ deadline: { sort: "asc", nulls: "last" } }, { id: "asc" }])
+  // 비울 수 없는 칼럼에는 nulls 를 주지 않는다(Prisma 가 거절한다 — 로컬 DB 확인에서 잡힌 것)
+  assert.equal(nullableColumn(orgType, "name"), false)
+  assert.equal(nullableColumn(recordType, "startsOn"), true)
+  assert.equal(nullableColumn(recordType, "title"), false)
+  // 비울 수 없는 칼럼의 is_empty — 글은 빈 문자열만, 글이 아니면 아무것도 고르지 않는다(null 비교를 Prisma 가 거절한다)
+  const empty = (field: string, value: string, def = recordType) =>
+    prismaArgs({ filters: toColumnFilters(def, [{ field, op: "is_empty", value }], OPTION_SET_MAP), allow: null, orderBy: [], skip: 0, take: 1 }, (c) => nullableColumn(def, c)).where
+  assert.deepEqual(empty("title", "true"), { AND: [{ title: "" }] })
+  assert.deepEqual(empty("title", "false"), { AND: [{ NOT: { title: "" } }] })
+  assert.deepEqual(empty("kind", "true"), { AND: [{ id: { in: [] } }] })
+  assert.deepEqual(empty("kind", "false"), { AND: [{}] })
+  assert.deepEqual(empty("organizer", "true"), { AND: [{ OR: [{ organizer: null }, { organizer: "" }] }] })
+  const allow = prismaArgs({ filters: [], allow: { column: "visibility", values: ["PUBLIC"] }, orderBy: [], skip: 0, take: 1 })
+  assert.deepEqual(allow.where, { AND: [{ visibility: { in: ["PUBLIC"] } }] })
+  assert.deepEqual(toColumnFilters(orgType, [{ field: "type", op: "eq", value: "병원" }], OPTION_SET_MAP)[0].value, "HOSPITAL")
+  assert.equal(toColumnFilters(recordType, undefined, OPTION_SET_MAP).length, 0)
+})
