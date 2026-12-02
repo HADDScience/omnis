@@ -7,6 +7,8 @@ import { writeActivity } from "@/lib/api"
 import { getApplicationFile } from "./storage"
 import { loadJobs } from "./jobs"
 import { SLOT_LABEL } from "./rules"
+import { loadJobTracks, type JobTrack } from "./job-tracks"
+import { trackLabel } from "./summary"
 import { BUNDLE_STAGES, canPack, type PackFonts, type PackInput } from "./interview-pack"
 
 let fontCache: Promise<PackFonts> | null = null
@@ -28,6 +30,7 @@ const SELECT = {
   id: true, code: true, jobSlug: true, jobTitle: true, stage: true, name: true, department: true, studentId: true, grade: true,
   graduation: true, phone: true, email: true, portfolioUrl: true, interests: true, motivation: true, receivedAt: true, purgedAt: true,
   files: { select: { slot: true, objectKey: true, fileName: true, size: true, receivedBytes: true, deletedAt: true } },
+  aiSummary: { select: { summary: true, keywords: true, track: true, trackReason: true, questions: true } },
 } as const
 
 type Row = NonNullable<Awaited<ReturnType<typeof findOne>>>
@@ -40,7 +43,7 @@ async function readAll(stream: NodeJS.ReadableStream): Promise<Uint8Array> {
 }
 
 /** 지원서 한 장 → 묶음 재료. 원본은 이력서 → 포트폴리오 순서, 못 읽은 것은 이유를 단다 */
-async function toInput(a: Row): Promise<PackInput> {
+async function toInput(a: Row, tracks: JobTrack[]): Promise<PackInput> {
   const files = [...a.files].filter((f) => !f.deletedAt).sort((x, y) => (x.slot === "RESUME" ? 0 : 1) - (y.slot === "RESUME" ? 0 : 1))
   const out: PackInput["files"] = []
   for (const f of files) {
@@ -62,6 +65,7 @@ async function toInput(a: Row): Promise<PackInput> {
       id: a.id, code: a.code ?? a.id, name: a.name ?? "", department: a.department, studentId: a.studentId, grade: a.grade,
       graduation: a.graduation, phone: a.phone, email: a.email, portfolioUrl: a.portfolioUrl, interests: a.interests,
       motivation: a.motivation, receivedAt: a.receivedAt ?? new Date(0),
+      summary: a.aiSummary ? { ...a.aiSummary, track: trackLabel(a.aiSummary.track, tracks) } : null,
     },
     files: out,
   }
@@ -78,7 +82,7 @@ export async function loadApplicantPack(id: string): Promise<Loaded<{ input: Pac
   const a = await findOne(id)
   if (!a || a.stage === "RECEIVING" || a.purgedAt || !a.code) return { ok: false, status: 404, error: "없는 지원서입니다" }
   if (!canPack(a.stage)) return { ok: false, status: 403, error: "서류 합격한 지원자만 면접자료를 받을 수 있습니다" }
-  return { ok: true, value: { input: await toInput(a), jobTitle: await jobTitleOf(a.jobSlug, a.jobTitle) } }
+  return { ok: true, value: { input: await toInput(a, await loadJobTracks(a.jobSlug)), jobTitle: await jobTitleOf(a.jobSlug, a.jobTitle) } }
 }
 
 /** 공고의 「서류 합격」 열 전체 — 접수 순서 */
@@ -89,8 +93,9 @@ export async function loadBundle(slug: string): Promise<Loaded<{ inputs: PackInp
     select: SELECT,
   })
   if (rows.length === 0) return { ok: false, status: 404, error: "서류 합격한 지원자가 없습니다" }
+  const tracks = await loadJobTracks(slug)
   const inputs: PackInput[] = []
-  for (const r of rows) inputs.push(await toInput(r))
+  for (const r of rows) inputs.push(await toInput(r, tracks))
   return { ok: true, value: { inputs, jobTitle: await jobTitleOf(slug, rows[0].jobTitle) } }
 }
 

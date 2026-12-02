@@ -1,6 +1,8 @@
 // 면접자료 PDF — 지원자마다 「지원서 요약」 1쪽(A4) + 이력서 원본 + 포트폴리오 원본, 묶음은 표지 + 지원자별 자료. 책갈피(지원자 · 문서)를 단다.
 // 기준 모양: ~/work/omnis-reports/intern-interview-pack/build.py(2026-11-26, 로컬 스크립트). 옴니스는 서버에서 즉석으로 만들고 저장하지 않는다.
 // 접수 창구가 PDF 만 받으므로(lib/hr/rules.ts fileMeta) 변환은 없다. 열리지 않는 PDF · 못 읽은 파일 · 포트폴리오 링크는 요약 장 첨부 표에 이유와 함께 적는다.
+// 원본의 모든 쪽은 A4 세로 한 쪽에 원래 비율대로 줄여 가운데 놓는다(잘라 내지 않고, 키우지 않는다. 원본의 /Rotate 도 반영). 원본 쪽의 링크 · 주석은 따라오지 않는다.
+// 지원자 AI 요약(lib/hr/summary.ts)이 있으면 지원서 요약 쪽에 「AI 요약」 칸으로 싣는다.
 // prisma · 저장소를 들이지 않는다 — 단위 시험이 가짜 지원서로 돈다. 읽기는 lib/hr/interview-pack-server.ts.
 import fontkit from "@pdf-lib/fontkit"
 import {
@@ -10,7 +12,9 @@ import {
   PDFName,
   PDFNull,
   PDFNumber,
+  degrees,
   rgb,
+  type PDFEmbeddedPage,
   type PDFFont,
   type PDFPage,
   type PDFRef,
@@ -33,6 +37,17 @@ export interface PackApplicant {
   interests: string[]
   motivation: string | null
   receivedAt: Date
+  /** 지원자 AI 요약 — 없으면 칸을 그리지 않는다 */
+  summary?: PackSummary | null
+}
+
+export interface PackSummary {
+  summary: string
+  keywords: string[]
+  /** 추천 프로젝트 라벨(공고 tracks) — 없으면 null */
+  track: string | null
+  trackReason: string
+  questions: string[]
 }
 
 export interface PackFile {
@@ -288,6 +303,26 @@ function profile(p: Pen, a: PackApplicant, jobTitle: string, attach: AttachRow[]
     p.line(MARGIN, A4[0] - MARGIN, p.y)
   }
 
+  if (a.summary) {
+    heading(p, "AI 요약 — 지원서 · 첨부 기준", sc)
+    const th2 = 27 * MM
+    const tdW2 = CONTENT_W - th2 - 6 * MM
+    const items: [string, string][] = [
+      ["한 줄 요약", a.summary.summary],
+      ["키워드", a.summary.keywords.join(" · ")],
+      ["추천 프로젝트", a.summary.track ?? "-"],
+      ...(a.summary.trackReason ? ([["추천 이유", a.summary.trackReason]] as [string, string][]) : []),
+      ...(a.summary.questions.length ? ([["물어볼 것", a.summary.questions.map((q) => `· ${q}`).join("\n")]] as [string, string][]) : []),
+    ]
+    for (const [k, v] of items) {
+      if (!v) continue
+      row(p, sc, [
+        { x: MARGIN, w: th2, lines: [k], font: b, color: SUB, bg: TH_BG },
+        { x: MARGIN + th2, w: CONTENT_W - th2, lines: wrap(r, sc.fs, v, tdW2), font: k === "추천 프로젝트" ? b : r, color: k === "추천 프로젝트" ? BLUE : INK },
+      ])
+    }
+  }
+
   heading(p, "지원 동기", sc)
   {
     const lh = sc.fs * 1.6
@@ -410,6 +445,41 @@ export function readOutline(doc: PDFDocument): Bookmark[] {
   return root ? walk(root.lookupMaybe(PDFName.of("First"), PDFDict)) : []
 }
 
+// ─── 원본 쪽 → A4 세로 ───
+
+/** 보이는 영역(CropBox, 없으면 MediaBox) — 여기만 옮긴다 */
+function cropBox(pg: PDFPage) {
+  const b = pg.getCropBox()
+  return { left: b.x, bottom: b.y, right: b.x + b.width, top: b.y + b.height }
+}
+
+/** /Rotate 를 0 · 90 · 180 · 270 으로 — 시계 방향 */
+export function normRotation(angle: number): number {
+  const r = ((Math.round(angle / 90) * 90) % 360 + 360) % 360
+  return r
+}
+
+/**
+ * 원본 한 쪽(돌림 r, 시계 방향)을 A4 세로 쪽 가운데에 원래 비율로 놓는다 — A4 보다 크면 줄이고, 작으면 그대로 둔다.
+ * pdf-lib 의 rotate 는 (x, y) 를 축으로 반시계 방향이라 -r 로 돌리고, 돌린 뒤 상자가 제자리에 오도록 (x, y) 를 옮긴다.
+ */
+export function fitOnA4(w: number, h: number, r: number): { x: number; y: number; scale: number; rotate: number } {
+  const side = r === 90 || r === 270
+  const dw = side ? h : w
+  const dh = side ? w : h
+  const scale = Math.min(1, A4[0] / dw, A4[1] / dh)
+  const left = (A4[0] - dw * scale) / 2
+  const bottom = (A4[1] - dh * scale) / 2
+  const x = r === 180 ? left + w * scale : r === 270 ? left + h * scale : left
+  const y = r === 90 ? bottom + w * scale : r === 180 ? bottom + h * scale : bottom
+  return { x, y, scale, rotate: -r }
+}
+
+function drawOnA4(page: PDFPage, e: PDFEmbeddedPage, r: number) {
+  const f = fitOnA4(e.width, e.height, r)
+  page.drawPage(e, { x: f.x, y: f.y, xScale: f.scale, yScale: f.scale, rotate: degrees(f.rotate) })
+}
+
 // ─── 지원자 한 명 · 묶음 ───
 
 interface Placed {
@@ -422,22 +492,25 @@ interface Placed {
 }
 
 async function place(doc: PDFDocument, f: Fonts, a: PackApplicant, files: PackFile[], jobTitle: string): Promise<Placed> {
-  const loaded: { label: string; src: PDFDocument | null; row: AttachRow }[] = []
+  const loaded: { label: string; pages: { embedded: PDFEmbeddedPage; rotation: number }[] | null; row: AttachRow }[] = []
   for (const file of files) {
     const fmt = (file.fileName?.split(".").pop() ?? "?").toUpperCase()
     const base = { label: file.label, name: file.fileName ?? "", format: fmt, size: humanSize(file.size) }
     if (!file.bytes) {
-      loaded.push({ label: file.label, src: null, row: { ...base, status: `못 넣음 — ${file.reason ?? "파일을 읽지 못함"}`, missing: true } })
+      loaded.push({ label: file.label, pages: null, row: { ...base, status: `못 넣음 — ${file.reason ?? "파일을 읽지 못함"}`, missing: true } })
       continue
     }
     try {
       const src = await PDFDocument.load(file.bytes, { ignoreEncryption: true, updateMetadata: false })
       if (src.isEncrypted) throw new Error("암호가 걸린 PDF")
       if (src.getPageCount() === 0) throw new Error("쪽이 없는 PDF")
-      loaded.push({ label: file.label, src, row: { ...base, status: `${src.getPageCount()}쪽 수록`, missing: false } })
+      const srcPages = src.getPages()
+      const embedded = await doc.embedPages(srcPages, srcPages.map((pg) => cropBox(pg)))
+      const placedPages = embedded.map((e, i) => ({ embedded: e, rotation: normRotation(srcPages[i].getRotation().angle) }))
+      loaded.push({ label: file.label, pages: placedPages, row: { ...base, status: `${src.getPageCount()}쪽 수록`, missing: false } })
     } catch (e) {
       const why = e instanceof Error && /암호|쪽이 없는/.test(e.message) ? e.message : "PDF를 열 수 없음"
-      loaded.push({ label: file.label, src: null, row: { ...base, status: `못 넣음 — ${why}`, missing: true } })
+      loaded.push({ label: file.label, pages: null, row: { ...base, status: `못 넣음 — ${why}`, missing: true } })
     }
   }
   const attach = loaded.map((l) => l.row)
@@ -448,10 +521,9 @@ async function place(doc: PDFDocument, f: Fonts, a: PackApplicant, files: PackFi
   drawProfile(doc, f, a, jobTitle, attach)
   const sections: Bookmark[] = [{ title: "지원서 요약", page: start }]
   for (const l of loaded) {
-    if (!l.src) continue
+    if (!l.pages) continue
     const at = doc.getPageCount()
-    const copied = await doc.copyPages(l.src, l.src.getPageIndices())
-    copied.forEach((pg) => doc.addPage(pg))
+    for (const pg of l.pages) drawOnA4(doc.addPage(A4), pg.embedded, pg.rotation)
     sections.push({ title: l.label, page: at })
   }
   return { applicant: a, start, pages: doc.getPageCount() - start, sections, attach }

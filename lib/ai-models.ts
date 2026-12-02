@@ -16,7 +16,7 @@ export interface ModelChoice {
   reasoning?: ReasoningEffort
 }
 
-export type AiFeature = "agent" | "photo" | "grant_bonus"
+export type AiFeature = "agent" | "photo" | "grant_bonus" | "hr_summary"
 
 const DEFAULTS: Record<AiFeature, ModelChoice> = {
   // 0단계 실측 1위(완수율 100% · 건당 15.2원) — mydocs/working/2026-10-28-agent-bench.md
@@ -25,6 +25,8 @@ const DEFAULTS: Record<AiFeature, ModelChoice> = {
   photo: { vendor: "openai", model: "gpt-6.1-terra", reasoning: "low" },
   // 공고 가점 뽑기(scripts/extract-grant-bonus.ts) — 옴니스 기본(agent)과 같은 모델, 표를 읽어 옮기는 일이라 추론은 낮게
   grant_bonus: { vendor: "openai", model: "gpt-6.1-sol", reasoning: "low" },
+  // 지원자 AI 요약(lib/hr/summary-server.ts) — 서류 두세 개를 읽고 근거 있는 것만 고르는 일이라 추론은 중간
+  hr_summary: { vendor: "openai", model: "gpt-6.1-sol", reasoning: "medium" },
 }
 
 /** 덮어쓰는 환경변수. 값은 "vendor:model" (예: anthropic:claude-sonnet-5-5) */
@@ -32,6 +34,7 @@ const ENV: Record<AiFeature, { model: string; reasoning: string }> = {
   agent: { model: "OMNIS_AGENT_MODEL", reasoning: "OMNIS_AGENT_REASONING" },
   photo: { model: "OMNIS_PHOTO_MODEL", reasoning: "OMNIS_PHOTO_REASONING" },
   grant_bonus: { model: "OMNIS_GRANT_BONUS_MODEL", reasoning: "OMNIS_GRANT_BONUS_REASONING" },
+  hr_summary: { model: "OMNIS_HR_SUMMARY_MODEL", reasoning: "OMNIS_HR_SUMMARY_REASONING" },
 }
 
 const VENDORS: readonly AiVendor[] = ["openai", "anthropic", "google"]
