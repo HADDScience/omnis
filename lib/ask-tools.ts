@@ -9,7 +9,7 @@
 // - 도구 임베딩: "이름: 설명" 을 gemini-embedding-001(768, RETRIEVAL_DOCUMENT)로. EmbeddingChunk(source OBJECT · typeKey "tool" ·
 //   sourceId "tool:<이름>")에 둔다(새 표를 만들지 않는다). 설명 해시가 같으면 다시 만들지 않는다.
 //   이 조각은 검색(search_knowledge)에 나오지 않는다 — OBJECT 조각은 등록 유형 키(types)로만 찾고 "tool" 은 유형이 아니다.
-// - 실패하면 전부 싣는다: 임베딩 호출이 실패하거나 500ms 를 넘으면 all 과 같다. 첫 질문이 도구 임베딩을 만드는 동안에도 그렇다.
+// - 실패하면 전부 싣는다: 임베딩 호출이 실패하거나 고르기 기준(SELECT_BUDGET_MS, 기본 1200ms)을 넘으면 all 과 같다. 첫 질문이 도구 임베딩을 만드는 동안에도 그렇다.
 // - 캐시: 회사(currentTenant) + 도구 글 해시를 키로 모듈(함수 인스턴스) 메모리에 둔다. 질문 경로는 요청 처음에 벡터 준비 ·
 //   질문 임베딩을 시작하고(사용자 · 권한 읽기와 병렬), 질문 임베딩은 search_knowledge 와 나눠 쓴다(lib/omnis-ask.ts).
 import { createHash } from "node:crypto"
@@ -23,8 +23,19 @@ export function toolSelectionMode(env: Record<string, string | undefined> = proc
 
 /** 검색으로 더 싣는 수 — 핵심 9 + 11 = 20(계획 §7-3) */
 export const SEARCH_TOP_N = 11
-/** 질문 임베딩 · 도구 벡터 준비에 쓸 시간 — 넘기면 전부 싣는다 */
-export const SELECT_BUDGET_MS = 500
+/**
+ * 질문 임베딩 · 도구 벡터 준비에 쓸 시간 — 넘기면 전부 싣는다. env ASK_SELECT_BUDGET_MS 로 덮는다(새 배포에만 반영).
+ * 1200ms(작업지시자 승인 2026-12-02): 운영 측정에서 메모리 벡터 읽기 1~2ms · 순위 1~4ms 인데 질문 임베딩(Gemini)이 443~501ms 라
+ * 500ms 에 걸렸다. 고른 질문(도구 17개)은 응답 13~16초, 시간 초과로 110개를 실은 질문은 18~30초였다
+ */
+export const DEFAULT_SELECT_BUDGET_MS = 1200
+
+export function selectBudgetMs(env: Record<string, string | undefined> = process.env): number {
+  const n = Number(env.ASK_SELECT_BUDGET_MS?.trim())
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_SELECT_BUDGET_MS
+}
+
+export const SELECT_BUDGET_MS = selectBudgetMs()
 
 export interface Decl {
   name: string

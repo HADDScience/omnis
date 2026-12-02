@@ -99,7 +99,7 @@ async function main() {
     warm = await selectRouteTools(question, all, { mode: "core_search", embed: embedTextsForVerify, tenant: "verify-cold" })
     warmMs.push(warm.fallback ? -1 : warm.ms.total)
   }
-  // 준비 뒤 고르기는 질문 임베딩 한 번 — 500ms 를 넘기면 전부 싣기로 물러선다(해는 없다). 다섯 번 중 셋 이상 고르면 통과로 보고 값은 그대로 남긴다
+  // 준비 뒤 고르기는 질문 임베딩 한 번 — 기준(SELECT_BUDGET_MS, 기본 1200ms)을 넘기면 전부 싣기로 물러선다(해는 없다). 다섯 번 중 셋 이상 고르면 통과로 보고 값은 그대로 남긴다
   check(tools === all.length && warmMs.filter((m) => m >= 0).length >= 3, `도구 임베딩 ${tools}/${all.length} — 첫 고르기 ${cold.fallback ?? "바로"}(${cold.ms.total}ms), 준비 끝까지 약 ${prepMs}ms · 준비 뒤 고르기 5번 ${warmMs.join(" · ")}ms(-1 = 물러섬) · ${warm.tools.length}개`)
   if (!warm.fallback) console.log(`  마지막 질문에 실은 도구: ${warm.tools.map((t) => t.name).join(", ")}`)
   const reload = await selectRouteTools("이번 달 마감 과제", all, { mode: "core_search", embed: embedTextsForVerify, tenant: "verify-reload" })
