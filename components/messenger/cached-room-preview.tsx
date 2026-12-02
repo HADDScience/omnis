@@ -328,8 +328,8 @@ function EntryComposer({
           </span>
         )
       }
-      // 옴니스 방은 두 줄 입력창(둘째 줄에 모델 칩) — 방 화면과 같은 높이라 갈아 끼울 때 칸이 밀리지 않는다. 칩은 방 화면이 그린다
-      toolbar={omnis ? <span aria-hidden className="h-9 max-md:h-[38px]" /> : undefined}
+      // 옴니스 방은 보내기 앞에 모델 · 컨텍스트 원(32px) 자리 — 방 화면과 같은 입력칸 폭이라 갈아 끼울 때 글자가 밀리지 않는다
+      beforeSend={omnis ? <span aria-hidden className="mr-1 size-8 shrink-0 self-center" /> : undefined}
       hint={omnis ? "Enter 보내기 · Shift+Enter 줄바꿈 · 쓰기는 확인 카드를 거칩니다" : "Enter 보내기 · Shift+Enter 줄바꿈"}
       textareaProps={{
         onSelect: (e) => writeHandoff(roomKey, { caret: e.currentTarget.selectionStart }),

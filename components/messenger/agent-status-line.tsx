@@ -2,8 +2,6 @@
 
 import { Fragment, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowDown01Icon } from "@hugeicons/core-free-icons"
 import { useTouring } from "@/components/onboarding/onboarding-provider"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { apiUrl } from "@/lib/base-path"
@@ -14,8 +12,9 @@ import { cn } from "@/lib/utils"
 /**
  * 옴니스 입력창의 모델 · 컨텍스트 · 사용량 · 권한 모드(lib/agent/status-line.ts, GET /api/agent/status).
  *
- * - 폰: Claude 앱처럼 입력창 아래에 정보를 두지 않는다 — 입력창 안 모델 칩(AgentModelChip)이 정보 시트(AgentStatusSheet)를 연다
- * - PC: 칩과 함께 입력창 아래 한 줄(AgentStatusLine)도 둔다. 칩 · 시트와 같은 글자 크기 · 같은 조각이다
+ * - 폰: 입력창 아래에 정보를 두지 않는다 — 입력창 알약 안 작은 원(AgentContextButton)이 정보 시트(AgentStatusSheet)를 연다.
+ *   입력창은 다른 방과 같은 한 줄 알약이다(카톡을 바탕으로 AI 에 필요한 것만 얹는다, 2026-12-02)
+ * - PC: 원과 함께 입력창 아래 한 줄(AgentStatusLine)도 둔다. 시트와 같은 조각이다
  * - 모델은 바꾸지 않는다 — 옴니스 AI 의 모델은 회사 전체가 같은 서버 설정(OMNIS_AGENT_MODEL)이다. 시트는 보이기만 하고
  *   권한 모드만 바꾼다(PATCH /api/agent/permission-mode, 마이 › 일반과 같은 값)
  * - 안내(시연) 중에는 읽지 않는다 — 시연은 API 를 부르지 않는다
@@ -66,11 +65,19 @@ export function AgentStatusLine({ status }: { status: AgentStatus | null }) {
   )
 }
 
-/** 입력창 안 모델 칩 — 누르면 정보 시트. 권한 모드가 기본(매번 묻기)이 아니면 그 이름을 함께 보인다 */
-export function AgentModelChip({ status, onOpen }: { status: AgentStatus | null; onOpen: () => void }) {
+/**
+ * 입력창 알약 안, 보내기 단추 바로 앞의 작은 원(32px) — 컨텍스트를 얼마나 썼는지 고리로 보이고, 누르면 정보 시트.
+ * 다른 방과 같은 한 줄 입력창을 지키려고 칩 대신 원으로 둔다(폰 폭에서 안내 문구를 자르지 않게).
+ * 권한 모드가 기본(매번 묻기)이 아니면 작은 점을 단다 — 자동 승인 · 읽기만은 늘 눈에 보여야 한다
+ */
+export function AgentContextButton({ status, onOpen }: { status: AgentStatus | null; onOpen: () => void }) {
   if (!status) return null
   const { model, effort } = chipText(status)
   const mode = status.permissionMode ?? DEFAULT_AGENT_PERMISSION_MODE
+  const pct = contextPercent(status.context.tokens, status.context.limit)
+  const shown = pct === null ? 0 : Math.min(Math.max(pct, 0), 100)
+  const R = 12
+  const C = 2 * Math.PI * R
   return (
     <button
       type="button"
@@ -79,15 +86,18 @@ export function AgentModelChip({ status, onOpen }: { status: AgentStatus | null;
       // 누르는 순간 입력칸이 포커스를 잃지 않게 — 폰 키보드가 내려갔다 올라오지 않는다
       onMouseDown={(e) => e.preventDefault()}
       aria-haspopup="dialog"
-      aria-label={`모델 ${model}${effort ? ` · 노력 ${effort}` : ""} · ${AGENT_PERMISSION_MODE_LABELS[mode]} — 모델 정보`}
-      className="touch-target flex h-9 min-w-0 shrink items-center gap-1.5 rounded-full px-3 text-[14px] leading-none transition-colors glass-pill hover:bg-muted/60 max-md:h-[38px] max-md:text-[15px]"
+      aria-label={`모델 ${model}${effort ? ` · 노력 ${effort}` : ""} · 컨텍스트 ${pct === null ? "기록 없음" : percentLabel(pct)} · ${AGENT_PERMISSION_MODE_LABELS[mode]} — 모델 정보`}
+      title={`${model}${effort ? ` ${effort}` : ""} · 컨텍스트 ${pct === null ? "–" : percentLabel(pct)}`}
+      className="touch-target relative mr-1 flex size-8 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-colors hover:bg-muted/60"
     >
-      <span className="min-w-0 truncate font-medium">{model}</span>
-      {effort && <span className="shrink-0 text-muted-foreground">{effort}</span>}
+      <svg aria-hidden viewBox="0 0 28 28" className="size-7 -rotate-90">
+        <circle cx="14" cy="14" r={R} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.5" />
+        <circle cx="14" cy="14" r={R} fill="none" stroke="var(--primary)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${(shown / 100) * C} ${C}`} />
+      </svg>
+      <span aria-hidden className="absolute text-[10px] font-semibold tabular-nums text-foreground">{pct === null ? "–" : Math.round(pct)}</span>
       {mode !== DEFAULT_AGENT_PERMISSION_MODE && (
-        <span data-agent-chip-mode className="shrink-0 rounded-full bg-primary/12 px-1.5 py-0.5 text-[12px] text-primary">{AGENT_PERMISSION_MODE_LABELS[mode]}</span>
+        <span data-agent-chip-mode={AGENT_PERMISSION_MODE_LABELS[mode]} aria-hidden className="absolute top-0 right-0 size-2 rounded-full bg-primary ring-2 ring-card" />
       )}
-      <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden className="shrink-0 text-muted-foreground" />
     </button>
   )
 }

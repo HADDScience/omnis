@@ -30,7 +30,7 @@ import { useComposerHandoff } from "@/hooks/use-composer-handoff"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { EMPTY_LIVE, foldChunk, liveText, readAgentStream, TOOL_LABEL, type LiveAnswer, type LiveTool } from "@/lib/agent/client-stream"
 import { AgentCard } from "./agent-card"
-import { AgentModelChip, AgentStatusLine, AgentStatusSheet, useAgentStatus, type StatusSection } from "./agent-status-line"
+import { AgentContextButton, AgentStatusLine, AgentStatusSheet, useAgentStatus, type StatusSection } from "./agent-status-line"
 import { OmnisCommandList } from "./omnis-command-list"
 import { matchCommands, moveActive, OMNIS_COMMANDS, type OmnisCommand, type OmnisCommandKey } from "@/lib/omnis-commands"
 import { FeedbackDialog } from "@/components/settings/feedback-dialog"
@@ -764,6 +764,8 @@ export function OmnisRoom({
       {!embedded && (
         <RoomHeader
           capsule
+          // 남과 함께 보는 대화는 폰 캡슐 머리에서도 그 사실(「공유됨 · ○○님의 대화」 · 「N명과 공유 중」)을 남긴다
+          phoneSubtitle={!!origin || (!shareInfo.isOwner && !!shareInfo.owner) || shareInfo.memberCount > 1}
           title={shownTitle}
           subtitle={
             isNew
@@ -980,13 +982,15 @@ export function OmnisRoom({
           autoFocus={isNew}
           waitingCard={waitingCard}
           attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
-          toolbar={<AgentModelChip status={agentStatus} onOpen={() => setSheet({ open: true })} />}
+          beforeSend={<AgentContextButton status={agentStatus} onOpen={() => setSheet({ open: true })} />}
           overlay={commands && <OmnisCommandList items={commands} active={commandIndex} onPick={runCommand} onHover={setCommandActive} />}
           onKeyIntercept={commandKeys}
         />
-        {/* PC 만 — 폰은 입력창 안 모델 칩과 시트로 본다 */}
-        <AgentStatusLine status={agentStatus} />
+
       </div>
+      {/* PC 만 — 폰은 입력창 안 원과 시트로 본다. 입력창 칸(data-room-composer-chrome) 밖에 둔다: 그 칸은 입력창만이어야
+          임시 비밀번호 안내 같은 떠 있는 것이 입력창 바로 위에 선다(password-reset-notice.tsx) */}
+      <AgentStatusLine status={agentStatus} />
       <AgentStatusSheet open={sheet.open} focus={sheet.focus} onOpenChange={(open) => setSheet((v) => ({ ...v, open }))} status={agentStatus} onStatus={setAgentStatus} />
       <FeedbackDialog open={feedback.open} onOpenChange={(open) => setFeedback((v) => ({ ...v, open }))} initialKind={feedback.kind} />
       <AlertDialog open={confirmDelete} onOpenChange={(v) => !deleting && setConfirmDelete(v)}>
@@ -1233,7 +1237,7 @@ export function Composer({
   autoFocus,
   waitingCard,
   attach,
-  toolbar,
+  beforeSend,
   overlay,
   onKeyIntercept,
 }: {
@@ -1255,8 +1259,8 @@ export function Composer({
     onNas: (entry: { path: string; name: string; size?: number }) => void
     onRemove: (key: string) => void
   }
-  /** 입력칸 아래 둘째 줄(모델 칩) — 주면 두 줄 입력창. 없으면(시연 · 랜딩) 예전 한 줄 */
-  toolbar?: React.ReactNode
+  /** 알약 안 보내기 단추 앞(모델 · 컨텍스트 원). 없으면(시연 · 랜딩) 예전 그대로 */
+  beforeSend?: React.ReactNode
   /** 입력창 위로 뜨는 / 명령 목록 */
   overlay?: React.ReactNode
   onKeyIntercept?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean
@@ -1286,7 +1290,7 @@ export function Composer({
       onFiles={attach?.onFiles}
       above={attach && <AttachChips items={items} onRemove={attach.onRemove} />}
       plus={attach && <ComposerPlus files={{ onFiles: attach.onFiles, onNas: attach.onNas }} />}
-      toolbar={toolbar}
+      beforeSend={beforeSend}
       overlay={overlay}
       onKeyIntercept={onKeyIntercept}
     />

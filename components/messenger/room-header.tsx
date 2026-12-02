@@ -17,6 +17,7 @@ export function RoomHeader({
   actions,
   link,
   capsule = false,
+  phoneSubtitle = false,
   roomKey,
 }: {
   title: ReactNode
@@ -25,6 +26,8 @@ export function RoomHeader({
   link?: { href: string; label: string }
   /** 폰에서 뒤로 · 동작을 유리 캡슐로 두고 제목을 가운데에 둔다(전사 · 사람 방). PC 모양은 그대로다 */
   capsule?: boolean
+  /** 캡슐 머리에서도 폰에 부제를 남긴다 — 한 줄 작게(옴니스 공유 대화의 「공유됨 · ○○님의 대화」 처럼 놓치면 안 되는 것만) */
+  phoneSubtitle?: boolean
   /** 주소가 아직 이 방이 아닐 때(목록에서 방을 막 누른 입장 화면) — 뒤로 캡슐의 수에서 뺄 방 */
   roomKey?: string
 }) {
@@ -35,7 +38,9 @@ export function RoomHeader({
       <RoomBackLink capsule={capsule} roomKey={roomKey} />
       <div className={cn("min-w-0 flex-1", capsule && "max-md:text-center")}>
         <h1 className={cn("truncate text-[18px] leading-tight font-semibold", capsule && "max-md:text-[16px]")}>{title}</h1>
-        {subtitle && <p className={cn("mt-0.5 truncate text-[13.5px] text-muted-foreground", capsule && "max-md:hidden")}>{subtitle}</p>}
+        {subtitle && (
+          <p className={cn("mt-0.5 truncate text-[13.5px] text-muted-foreground", capsule && (phoneSubtitle ? "max-md:mt-0 max-md:text-[12px] max-md:leading-[16px]" : "max-md:hidden"))}>{subtitle}</p>
+        )}
       </div>
       {(actions || link) && (
         <div

@@ -1,5 +1,5 @@
 /**
- * 옴니스 방 입력창(2026-12-02) — 입력창 안 모델 칩 · 정보 시트(모델 · 컨텍스트 · 사용량 · 권한 모드) · / 명령 목록.
+ * 옴니스 방 입력창(2026-12-02) — 다른 방과 같은 한 줄 입력창 안, 보내기 앞의 작은 원 · 정보 시트(모델 · 컨텍스트 · 사용량 · 권한 모드) · / 명령 목록.
  * 폰에서는 입력창 아래 상태 줄이 없다. 모델은 바꾸지 않는다(시트에 고르는 칸이 없다). 권한 모드는 시트에서 바뀐다.
  */
 import { expect, test, type Page } from "@playwright/test"
@@ -17,7 +17,7 @@ async function openNew(page: Page) {
 test.describe("폰", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
-  test("모델 칩은 입력창 안에 있고, 누르면 정보 시트 — 모델은 보이기만, 권한 모드는 바뀐다", async ({ page }) => {
+  test("모델 · 컨텍스트 원은 입력창 안에 있고, 누르면 정보 시트 — 모델은 보이기만, 권한 모드는 바뀐다", async ({ page }) => {
     await quickLogin(page, "사원1")
     await page.request.patch("/api/agent/permission-mode", { data: { mode: "ASK" } })
     await openNew(page)
@@ -37,7 +37,8 @@ test.describe("폰", () => {
     await expect(sheet.locator('[data-mode="AUTO"]')).toHaveAttribute("aria-checked", "true")
     await expect.poll(async () => ((await (await page.request.get("/api/agent/permission-mode")).json()) as { mode: string }).mode).toBe("AUTO")
     await page.keyboard.press("Escape")
-    await expect(chip.locator("[data-agent-chip-mode]")).toHaveText("자동 승인")
+    await expect(chip.locator('[data-agent-chip-mode="자동 승인"]')).toHaveCount(1)
+    await expect(chip).toHaveAttribute("aria-label", /자동 승인/)
     await page.request.patch("/api/agent/permission-mode", { data: { mode: "ASK" } })
   })
 
