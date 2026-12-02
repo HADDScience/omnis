@@ -1,10 +1,19 @@
 // 옴니스 채팅 입력창 아래 상태 한 줄 — 모델 · 컨텍스트 · 사용량. 순수 모듈(prisma 없음). 시험: lib/agent/status-line.test.ts
 // 값은 GET /api/agent/status(lib/agent/status-line-server.ts)가 주고, 그리기는 components/messenger/agent-status-line.tsx.
 
+import type { AgentPermissionMode } from "./permission-mode"
+
+/** 추론 노력(lib/ai-models.ts ReasoningEffort)의 화면 이름 */
+export const REASONING_LABEL: Record<"low" | "medium" | "high", string> = { low: "낮음", medium: "중간", high: "높음" }
+
 /** GET /api/agent/status 응답 */
 export interface AgentStatus {
-  /** 다음 실행이 쓸 모델 — "openai:gpt-6.1-sol"(lib/ai-models.ts modelFor("agent")) */
+  /** 다음 실행이 쓸 모델 — "openai:gpt-6.1-sol"(lib/ai-models.ts modelFor("agent")). 회사 전체가 같은 서버 설정이라 화면에서 바꾸지 않는다 */
   model: string
+  /** 그 모델의 추론 노력(서버 환경변수 OMNIS_AGENT_REASONING) */
+  reasoning?: "low" | "medium" | "high"
+  /** 내 권한 모드(User.agentPermissionMode) — 모델 시트에서 바꾼다(PATCH /api/agent/permission-mode) */
+  permissionMode?: AgentPermissionMode
   context: {
     /** 다음 실행 첫 호출에 실릴 입력 토큰 추정. 이 방에 기록된 실행이 없으면 null */
     tokens: number | null
@@ -98,4 +107,9 @@ export function statusLine(s: AgentStatus): { parts: StatusPart[]; label: string
     `이번 달 회사 사용 ${num(b.monthKrw)}/${num(b.monthlyLimitKrw)}원${monthPct === null ? "" : `(${percentLabel(monthPct)})`}`,
   ].join(" · ")
   return { parts, label }
+}
+
+/** 입력창 안 모델 칩의 글 — 「gpt-6.1-sol」 + 「중간」(노력은 있을 때만) */
+export function chipText(s: Pick<AgentStatus, "model" | "reasoning">): { model: string; effort: string | null } {
+  return { model: modelName(s.model), effort: s.reasoning ? REASONING_LABEL[s.reasoning] : null }
 }

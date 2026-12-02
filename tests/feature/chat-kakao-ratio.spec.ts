@@ -102,13 +102,20 @@ test.describe("폰 402px", () => {
     expect(await actions.evaluate((el) => [getComputedStyle(el).position, getComputedStyle(el).pointerEvents])).toEqual(["absolute", "none"])
   })
 
-  test("업무 · 옴니스 방 머리줄은 그대로다", async ({ page }) => {
+  test("업무 방 머리줄은 그대로고, 옴니스 방 머리줄은 전사 · 사람 방과 같다", async ({ page }) => {
     await login(page, "팀장")
-    await page.goto("/chat/new")
-    const header = page.locator("section [data-room-header]").first()
-    await header.waitFor({ timeout: 30_000 })
-    expect((await header.boundingBox())!.height).toBeGreaterThanOrEqual(64)
-    expect(await header.locator("h1").evaluate((el) => getComputedStyle(el).fontSize)).toBe("18px")
+    const head = async (url: string) => {
+      await page.goto(url)
+      const header = page.locator("section [data-room-header]").first()
+      await header.waitFor({ timeout: 30_000 })
+      return { height: Math.round((await header.boundingBox())!.height), font: await header.locator("h1").evaluate((el) => getComputedStyle(el).fontSize) }
+    }
+    const data = (await (await page.request.get("/api/tasks")).json()) as { id: string }[] | { tasks: { id: string }[] }
+    const task = await head(`/chat/task/${(Array.isArray(data) ? data : data.tasks)[0].id}`)
+    expect(task.height).toBeGreaterThanOrEqual(64)
+    expect(task.font).toBe("18px")
+    // 옴니스 방도 폰에서 전사 · 사람 방과 같은 유리 캡슐 머리다(2026-12-02 — 두 채팅 화면이 다르게 생기지 않게)
+    expect(await head("/chat/new")).toEqual(await head("/chat/default-room"))
   })
 })
 

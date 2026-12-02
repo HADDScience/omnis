@@ -13,9 +13,27 @@ import { cn } from "@/lib/utils"
  * 앱 정보의 「문의·의견 보내기」 — 옴니스가 받는 기능 요청과 같은 곳(관리 화면 /settings/feature-requests,
  * 받는 사람은 관리자 화면에서 지정한 사람 · 없으면 운영 알림 메일 주소의 계정)으로 바로 간다(app/api/feedback).
  */
-export function FeedbackDialog() {
-  const [open, setOpen] = useState(false)
-  const [kind, setKind] = useState<FeedbackKind>("idea")
+export function FeedbackDialog({
+  open: openProp,
+  onOpenChange,
+  initialKind = "idea",
+}: {
+  /** 밖에서 여닫는다(옴니스 방의 /feedback · /bug) — 주면 여는 단추를 그리지 않는다 */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  initialKind?: FeedbackKind
+} = {}) {
+  const [openState, setOpenState] = useState(false)
+  const controlled = openProp !== undefined
+  const open = controlled ? openProp : openState
+  const setOpen = (v: boolean) => (controlled ? onOpenChange?.(v) : setOpenState(v))
+  const [kind, setKind] = useState<FeedbackKind>(initialKind)
+  // 밖에서 열 때마다 고른 종류로 시작한다(/feedback · /bug)
+  const [openedWith, setOpenedWith] = useState<{ open: boolean; kind: FeedbackKind }>({ open, kind: initialKind })
+  if (openedWith.open !== open || openedWith.kind !== initialKind) {
+    setOpenedWith({ open, kind: initialKind })
+    if (open) setKind(initialKind)
+  }
   const [text, setText] = useState("")
   const [sending, setSending] = useState(false)
 
@@ -45,12 +63,12 @@ export function FeedbackDialog() {
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
+      {!controlled && <DialogTrigger
         data-feedback-open
         className="touch-target flex w-full items-center justify-center rounded-xl border bg-card px-4 py-3 text-sm font-medium transition-colors hover:bg-muted/60"
       >
         문의·의견 보내기
-      </DialogTrigger>
+      </DialogTrigger>}
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>문의·의견 보내기</DialogTitle>

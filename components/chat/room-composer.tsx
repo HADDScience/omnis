@@ -45,6 +45,7 @@ export function RoomComposer({
   plus,
   above,
   overlay,
+  beforeSend,
   onFiles,
   onKeyIntercept,
   textareaProps,
@@ -81,6 +82,8 @@ export function RoomComposer({
   above?: ReactNode
   /** 입력창 위로 뜨는 것(자동완성 목록) */
   overlay?: ReactNode
+  /** 알약 안 보내기 단추 바로 앞의 작은 요소(옴니스 방의 모델 · 컨텍스트 표시, 32px 안) — 알약 높이 · 모양은 그대로다 */
+  beforeSend?: ReactNode
   /** 붙여넣은 · 끌어 놓은 파일. 없으면 받지 않는다 */
   onFiles?: (files: File[]) => void
   /** 보내기보다 먼저 키를 본다(자동완성 목록). true 면 처리한 것이다 */
@@ -193,6 +196,7 @@ export function RoomComposer({
               longPlaceholder && "in-data-[messenger]:placeholder:text-[15px]",
             )}
           />
+          {beforeSend}
           {/* 답하는 동안은 같은 자리 · 같은 크기의 중지 단추(■) — ChatGPT · Gemini 처럼. 입력칸은 그대로 써 둘 수 있다 */}
           {busy && onStop ? (
             <Button

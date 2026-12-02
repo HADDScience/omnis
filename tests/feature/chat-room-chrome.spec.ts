@@ -236,14 +236,18 @@ for (const width of [390, 402]) {
       await expect.poll(async () => Math.round((await rect(page, PILL)).left)).toBe(20)
     })
 
-    test("업무 · 옴니스 방은 머리와 입력창이 뜨지 않는다", async ({ page }) => {
+    test("업무 방은 머리와 입력창이 뜨지 않고, 옴니스 방은 전사 · 사람 방처럼 뜬다", async ({ page }) => {
       await login(page, "팀장")
       const data = (await (await page.request.get("/api/tasks")).json()) as { id: string }[] | { tasks: { id: string }[] }
       const task = (Array.isArray(data) ? data : data.tasks)[0].id
-      for (const url of [`/chat/task/${task}`, "/chat/new"]) {
+      for (const [url, floating] of [[`/chat/task/${task}`, false], ["/chat/new", true]] as const) {
         await page.goto(url)
         await page.locator(PILL).first().waitFor({ timeout: 30_000 })
-        await expect(page.locator(HEADER).first(), url).not.toHaveCSS("position", "absolute")
+        // 옴니스 방도 전사 · 사람 방과 같은 유리 — 머리 · 입력창 칸이 글 위에 뜬다(2026-12-02)
+        if (floating) {
+          await expect(page.locator(HEADER).first(), url).toHaveCSS("position", "absolute")
+          await expect(page.locator("section [data-room-composer-chrome]").first(), url).toHaveCSS("position", "absolute")
+        } else await expect(page.locator(HEADER).first(), url).not.toHaveCSS("position", "absolute")
         // 대화방에는 nav 가 없어 안전 영역 몫만 비운다(시험 브라우저는 0)
         expect(await page.locator("[data-main-scroll]").evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom)), url).toBe(0)
       }

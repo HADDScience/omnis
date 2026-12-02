@@ -7,7 +7,9 @@ import { PlusSignIcon } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 import { RoomComposer } from "@/components/chat/room-composer"
 import { Skeleton } from "@/components/ui/skeleton"
-import { BrandLoader } from "@/components/brand/brand-loader"
+import { RoomLoadingBar } from "./room-loading-bar"
+import { MyMessage, OmnisMessage, PeerMessage } from "./omnis-room"
+import type { OmnisRoomMessage } from "@/lib/omnis-room"
 import { roomKeyFromPath } from "@/lib/chat-list"
 import { LIST_CACHE_KEY, readCache } from "@/lib/chat-cache"
 import { readSnapshot, type SnapshotLine } from "@/lib/room-snapshot"
@@ -103,10 +105,14 @@ function RoomEntry({ roomKey, overlay }: { roomKey: string; overlay: boolean }) 
 
   const kind = composerKind(room, roomKey)
 
+  // 전사 · 사람 · 옴니스 방은 폰에서 머리 · 입력창이 글 위에 뜨는 유리다 — 방 화면과 같은 모양으로 연다(업무방은 예전 그대로)
+  const chrome = kind === "omnis" || kind === "company" || kind === "people"
+  const loading = cached ? "새 글을 받는 중" : "대화를 불러오는 중"
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-room-entry>
+    <div className={cn("flex min-h-0 flex-1 flex-col", chrome && "relative")} data-room-entry data-chat-room-chrome={chrome ? "" : undefined}>
       <RoomHeader
         roomKey={roomKey}
+        capsule={chrome}
         title={
           room ? (
             <>
@@ -118,12 +124,14 @@ function RoomEntry({ roomKey, overlay }: { roomKey: string; overlay: boolean }) 
           )
         }
       />
-      <div className="relative flex min-h-0 flex-1 flex-col" aria-busy aria-label="대화를 불러오는 중">
-        <p className="pointer-events-none absolute inset-x-0 top-2 z-[1] mx-auto flex w-fit items-center gap-1.5 rounded-full border bg-background/90 px-3 py-1 text-[13px] text-muted-foreground shadow-sm">
-          <BrandLoader className="size-3.5" size={16} />
-          {cached ? "새 글을 받는 중…" : "대화를 불러오는 중…"}
-        </p>
-        {cached ? <CachedMessages messages={cached} /> : <MessageSkeleton />}
+      <div className="relative flex min-h-0 flex-1 flex-col" aria-busy aria-label={loading}>
+        {/* 불러오는 동안에도 배치 · 글은 평소와 같다. 표시는 머리 아래 2px 띠뿐 — 글을 덮지 않는다 */}
+        <RoomLoadingBar label={`${loading}…`} />
+        {cached ? (
+          kind === "omnis" ? <CachedOmnis messages={cached} roomKey={roomKey} /> : <CachedMessages messages={cached} chrome={chrome} />
+        ) : (
+          <MessageSkeleton chrome={chrome} />
+        )}
         {queued && (
           <div className="mx-auto flex w-full max-w-[760px] shrink-0 justify-end px-4 pb-3 sm:px-6" data-queued-message>
             <div className="max-w-[85%] whitespace-pre-wrap break-keep rounded-[24px] rounded-br-lg bg-primary/10 px-[18px] py-3 text-[17px] leading-[1.6] opacity-60 [overflow-wrap:anywhere]">
@@ -132,15 +140,71 @@ function RoomEntry({ roomKey, overlay }: { roomKey: string; overlay: boolean }) 
           </div>
         )}
       </div>
-      <EntryComposer roomKey={roomKey} kind={kind} queued={queued} onQueue={setQueued} />
+      <div
+        data-room-composer-chrome
+        className={cn(
+          "shrink-0",
+          chrome &&
+            "max-md:in-data-[messenger]:room-edge-bottom max-md:in-data-[messenger]:absolute max-md:in-data-[messenger]:inset-x-0 max-md:in-data-[messenger]:bottom-0 max-md:in-data-[messenger]:z-[2] max-md:in-data-[messenger]:pb-[var(--nav-offset-bottom)] max-md:in-data-[messenger]:[&_[data-composer]]:bg-transparent max-md:in-data-[messenger]:[&_[data-composer]]:border-t-0",
+        )}
+      >
+        <EntryComposer roomKey={roomKey} kind={kind} queued={queued} onQueue={setQueued} />
+      </div>
     </div>
   )
 }
 
-function CachedMessages({ messages }: { messages: SnapshotLine[] }) {
+/**
+ * 옴니스 방의 저장본 — 방 화면(omnis-room.tsx)과 같은 부품 · 같은 여백으로 그린다. 글을 접거나(예전 6줄) 흐리게 하지 않는다.
+ * 각주 · 파일은 저장본에 함께 둔 것(omnis-room 의 writeSnapshot)으로, 옛 저장본에는 없어 번호만 보인다
+ */
+function CachedOmnis({ messages, roomKey }: { messages: SnapshotLine[]; roomKey: string }) {
+  const userId = useChatUserId()
+  const roomId = roomKey.startsWith("room:") ? roomKey.slice(5) : null
+  const ref = useRef<HTMLDivElement>(null)
+  // 방 화면처럼 맨 아래(최근 글)부터 보인다
+  useLayoutEffect(() => {
+    const el = ref.current
+    if (el) el.scrollTop = el.scrollHeight
+  }, [messages])
+  return (
+    <div
+      ref={ref}
+      data-cached-preview
+      className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] max-md:in-data-[messenger]:scroll-pt-[56px]"
+    >
+      <div className="mx-auto flex w-full max-w-[760px] flex-col px-3 py-4 sm:px-6 in-data-[messenger]:px-4 in-data-[messenger]:py-5 max-md:in-data-[messenger]:pt-[calc(56px+8px)] max-md:in-data-[messenger]:pb-[calc(var(--room-bottom-h,150px)+12px)]">
+        <div role="log" aria-label="옴니스와의 대화" className="flex flex-col">
+          {messages.map((m) => {
+            const message: OmnisRoomMessage = {
+              id: m.id,
+              content: m.content,
+              createdAt: m.createdAt,
+              fromOmnis: !!m.fromOmnis,
+              sources: (m.sources ?? []) as OmnisRoomMessage["sources"],
+              files: (m.files ?? undefined) as OmnisRoomMessage["files"],
+              author: m.author,
+            }
+            if (m.fromOmnis) return <OmnisMessage key={m.id} message={message} fresh={false} tools={[]} actions={{ roomId, anchor: false }} />
+            if (!m.mine && m.author.id !== "me" && m.author.id !== userId)
+              return <PeerMessage key={m.id} name={m.author.name} content={m.content} iso={m.createdAt} files={message.files} />
+            return <MyMessage key={m.id} content={m.content} iso={m.createdAt} files={message.files} />
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function CachedMessages({ messages, chrome }: { messages: SnapshotLine[]; chrome: boolean }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden" data-cached-preview>
-      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-3 px-4 py-4 opacity-80 sm:px-6">
+      <div
+        className={cn(
+          "mx-auto flex w-full max-w-[760px] flex-col gap-3 px-4 py-4 sm:px-6",
+          chrome && "max-md:in-data-[messenger]:pt-[calc(56px+8px)] max-md:in-data-[messenger]:pb-[calc(var(--room-bottom-h,90px)+8px)]",
+        )}
+      >
         {messages.slice(-12).map((m) => {
           const missing = kakaoMissingAttachment(m)
           return (
@@ -150,7 +214,6 @@ function CachedMessages({ messages }: { messages: SnapshotLine[] }) {
               className={cn(
                 "max-w-[85%] whitespace-pre-wrap break-keep rounded-[24px] px-[18px] py-3 text-[17px] leading-[1.6] [overflow-wrap:anywhere]",
                 m.mine ? "rounded-br-lg bg-primary/10" : m.fromOmnis ? "px-0" : "rounded-bl-lg border bg-card",
-                m.fromOmnis && "line-clamp-6",
               )}
             >
               {missing ? (
@@ -172,9 +235,9 @@ function CachedMessages({ messages }: { messages: SnapshotLine[] }) {
 }
 
 /** 저장분이 없을 때 — RoomSkeleton 의 글 칸과 같은 모양 */
-function MessageSkeleton() {
+function MessageSkeleton({ chrome }: { chrome: boolean }) {
   return (
-    <div className="mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-6 px-4 py-4 sm:px-6" aria-hidden>
+    <div className={cn("mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-6 px-4 py-4 sm:px-6", chrome && "max-md:in-data-[messenger]:pt-[calc(56px+8px)]")} aria-hidden>
       <Skeleton className="ml-auto h-12 w-1/2 rounded-3xl" />
       <div className="flex gap-3">
         <Skeleton className="size-9 shrink-0 rounded-full" />
@@ -265,6 +328,8 @@ function EntryComposer({
           </span>
         )
       }
+      // 옴니스 방은 보내기 앞에 모델 · 컨텍스트 원(32px) 자리 — 방 화면과 같은 입력칸 폭이라 갈아 끼울 때 글자가 밀리지 않는다
+      beforeSend={omnis ? <span aria-hidden className="mr-1 size-8 shrink-0 self-center" /> : undefined}
       hint={omnis ? "Enter 보내기 · Shift+Enter 줄바꿈 · 쓰기는 확인 카드를 거칩니다" : "Enter 보내기 · Shift+Enter 줄바꿈"}
       textareaProps={{
         onSelect: (e) => writeHandoff(roomKey, { caret: e.currentTarget.selectionStart }),
