@@ -1,7 +1,7 @@
 // 보는 사람의 토큰 재료를 DB 에서 읽는다 — 요청마다 한 번. 토큰 계산 자체는 lib/objects/access.ts(viewerFrom).
 // 방 권한은 #160 과 같은 규칙이다: 전사방은 누구나(토큰 없음), 나머지는 지금 참여자만. 관리자 예외는 없다.
 import { prisma } from "@/lib/db"
-import { ACTIVE_MEMBER_WHERE, isActiveMember } from "@/lib/active-members"
+import { ACTIVE_MEMBER_WHERE, isActiveAccount } from "@/lib/active-members"
 import { activeReviewerIds, isHrReviewer } from "@/lib/hr/reviewers"
 import { getIpAccess } from "@/lib/ip-data"
 import { currentTenant } from "@/lib/tenant"
@@ -26,7 +26,7 @@ export async function viewerFor(caller: ViewerCaller): Promise<Viewer> {
   ])
   return viewerFrom({
     userId: caller.userId,
-    active: !!user && isActiveMember(user),
+    active: !!user && isActiveAccount(user),
     admin: caller.role === "ADMIN",
     ip: caller.ip !== null,
     hr,
@@ -47,6 +47,7 @@ export function audienceViewer(): Promise<Viewer> {
   if (audienceCache && audienceCache.key === key && Date.now() - audienceCache.at < AUDIENCE_TTL_MS) return audienceCache.viewer
   const viewer = (async () => {
     const [users, hr, rooms] = await Promise.all([
+      // 답을 보는 사람들 — 시험 계정은 뺀다(어느 방에도 없어 교집합을 좁힌다)
       prisma.user.findMany({ where: ACTIVE_MEMBER_WHERE, select: { id: true, role: true } }),
       activeReviewerIds(),
       prisma.chatRoomMember.findMany({ where: { user: ACTIVE_MEMBER_WHERE, room: { kind: { not: "COMPANY" } } }, select: { userId: true, roomId: true } }),

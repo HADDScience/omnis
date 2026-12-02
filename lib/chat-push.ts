@@ -5,6 +5,7 @@
 // 질의는 받는 사람 수와 상관없이 고정이다 — 후보 · 활성 여부 · 끈 방 · 끈 종류를 한 번씩, 구독을 한 번(deliverPush).
 import { prisma } from "@/lib/db"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
+import { isTestAccount } from "@/lib/test-accounts"
 import { deliverPush, pushOffUserIds } from "@/lib/push"
 import { runAfterResponse } from "@/lib/after-response"
 import {
@@ -33,7 +34,8 @@ export interface ChatPushInput {
 
 async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
   if (room.kind === "COMPANY") {
-    const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true } })
+    // 시험 계정(lib/test-accounts.ts)은 받는 사람에 넣지 않는다 — deliverPush 도 거르지만 받는 사람 계산부터 뺀다
+    const users = await prisma.user.findMany({ where: { isActive: true, isTestAccount: false }, select: { id: true } })
     return { kind: "COMPANY", activeUserIds: users.map((u) => u.id) }
   }
   if (room.kind === "TASK") {
@@ -62,7 +64,7 @@ async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
 async function filtersFor(roomKey: string, candidates: string[]) {
   const ids = [...new Set(candidates)]
   const [active, muted, chatOff] = await Promise.all([
-    prisma.user.findMany({ where: { id: { in: ids }, isActive: true }, select: { id: true } }),
+    prisma.user.findMany({ where: { id: { in: ids }, isActive: true, isTestAccount: false }, select: { id: true } }),
     prisma.chatRoomPref.findMany({ where: { roomKey, muted: true, userId: { in: ids } }, select: { userId: true } }),
     pushOffUserIds(ids, "chat"),
   ])
@@ -72,6 +74,8 @@ async function filtersFor(roomKey: string, candidates: string[]) {
 /** 채팅 글 하나의 푸시. 보낸 사람 id 들을 돌려준다(검증 스크립트가 본다) */
 export async function dispatchChatPush(input: ChatPushInput): Promise<string[]> {
   if (input.author.id === SYSTEM_USER_ID) return []
+  // 시험 계정의 글은 아무에게도 푸시하지 않는다 — 응답 뒤(after)에 돌아 요청 문맥이 없을 수 있어 글쓴이로 본다
+  if (await isTestAccount(input.author.id)) return []
   const audience = await audienceOf(input.room)
   const candidates = chatCandidates(audience)
   if (candidates.length === 0) return []

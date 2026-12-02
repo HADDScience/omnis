@@ -52,7 +52,9 @@ export async function computeDailyKpis(
            count(*) filter (where kind = 'NORMAL')::int total,
            count(*) filter (where kind = 'NORMAL' and "taskId" is not null)::int linked
     from "ChatMessage" where "deletedAt" is null and "createdAt" >= ${s} and "createdAt" < ${e}
-      and "roomId" in (select id from "ChatRoom" where kind = 'COMPANY')`
+      and "roomId" in (select id from "ChatRoom" where kind = 'COMPANY')
+      -- 시험 계정(lib/test-accounts.ts)의 글은 세지 않는다
+      and "authorId" not in (select id from "User" where "isTestAccount")`
   rows.push({ key: "messages.native", value: msg.native }, { key: "messages.imported", value: msg.imported })
   // 잡담은 업무에 붙지 않는 게 맞아 100% 가 목표는 아니다. 갑자기 떨어지면 연결이 새는 신호다
   if (msg.total > 0) rows.push({ key: "messages.linkedRate", value: round(msg.linked / msg.total, 4), detail: { linked: msg.linked, total: msg.total } })
@@ -64,7 +66,7 @@ export async function computeDailyKpis(
         where via in ('web', 'mcp', 'notification') and "createdAt" >= ${s} and "createdAt" < ${e}`
     : Prisma.empty
   const active = await prisma.$queryRaw<{ name: string }[]>`
-    select u.name from "User" u where u.id <> ${SYSTEM_USER_ID} and u.id in (
+    select u.name from "User" u where u.id <> ${SYSTEM_USER_ID} and not u."isTestAccount" and u.id in (
       select "authorId" from "ChatMessage"
         where "sourceId" is null and kind = 'NORMAL' and "deletedAt" is null and "createdAt" >= ${s} and "createdAt" < ${e}
       ${byEvents}

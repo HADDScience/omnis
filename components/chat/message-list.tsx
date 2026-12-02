@@ -60,7 +60,8 @@ interface Message {
   _settled?: boolean
   /** 보내지 못한 글 — 까닭. 「다시 보내기 · 지우기」 를 띄운다 */
   _failed?: string
-  author: { id: string; name: string }
+  /** test: 시험 계정(lib/test-accounts.ts)의 글 — 이름 옆에 「시험」 */
+  author: { id: string; name: string; test?: true }
   task?: {
     id: string
     name: string
@@ -510,6 +511,11 @@ export function MessageList({
                   {!isMe && row.groupStart && (
                     <span className="px-0.5 text-[12px] font-semibold text-foreground/80 in-data-[messenger]:text-[15.5px] in-data-[messenger]:text-foreground max-md:in-data-[messenger]:px-0 max-md:in-data-[messenger]:text-[12px] max-md:in-data-[messenger]:leading-[15px] max-md:in-data-[messenger]:font-normal">
                       {msg.author.name}
+                      {msg.author.test && (
+                        <span data-test-account className="ml-1.5 rounded-full border px-1.5 py-px align-[1px] text-[10.5px] font-medium text-muted-foreground">
+                          시험
+                        </span>
+                      )}
                     </span>
                   )}
                   {/* 답장 인용 — 어떤 글에 답하는지 한 줄로만 보인다 */}

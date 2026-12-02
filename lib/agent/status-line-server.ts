@@ -1,7 +1,7 @@
 // 옴니스 채팅 상태 줄의 값 — DB 쪽. 규칙 · 글은 lib/agent/status-line.ts(순수)
 import { prisma } from "@/lib/db"
 import { contextWindowFor, modelFor, modelKey } from "@/lib/ai-models"
-import { loadBudget, spentNow } from "@/lib/ai-budget"
+import { budgetFor, spentNow } from "@/lib/ai-budget"
 import { userDailyLimit } from "@/lib/ai-budget-rules"
 import { estimateNextContextTokens, type AgentStatus } from "./status-line"
 import { parseAgentPermissionMode } from "./permission-mode"
@@ -40,7 +40,7 @@ export async function loadAgentStatus(userId: string, roomId: string | null): Pr
   const choice = modelFor("agent")
   const model = modelKey(choice)
   const [b, used, tokens, user] = await Promise.all([
-    loadBudget(),
+    budgetFor(userId),
     spentNow(userId),
     roomId ? contextTokens(roomId) : Promise.resolve(null),
     prisma.user.findUnique({ where: { id: userId }, select: { agentPermissionMode: true } }),
@@ -50,6 +50,6 @@ export async function loadAgentStatus(userId: string, roomId: string | null): Pr
     ...(choice.reasoning ? { reasoning: choice.reasoning } : {}),
     permissionMode: parseAgentPermissionMode(user?.agentPermissionMode),
     context: { tokens, limit: contextWindowFor(model) },
-    budget: { todayKrw: used.userTodayKrw, dailyLimitKrw: userDailyLimit(b, userId), monthKrw: used.monthKrw, monthlyLimitKrw: b.monthlyKrw },
+    budget: { todayKrw: used.userTodayKrw, dailyLimitKrw: userDailyLimit(b, userId), monthKrw: used.monthKrw, monthlyLimitKrw: Number.isFinite(b.monthlyKrw) ? b.monthlyKrw : 0 },
   }
 }

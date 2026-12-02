@@ -2963,6 +2963,8 @@ export async function runTool(
         // 시스템 계정(🤖 메시지 작성자)은 구성원이 아니다 — 과거 구성원을 포함해도 뺀다.
         where: {
           id: { not: SYSTEM_USER_ID },
+          // 시험 계정(lib/test-accounts.ts)은 과거 구성원까지 보여도 뺀다
+          isTestAccount: false,
           ...(args.includeInactive === true ? {} : ACTIVE_MEMBER_WHERE),
         },
         select: {

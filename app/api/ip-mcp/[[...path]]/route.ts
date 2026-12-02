@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { createHash } from "crypto"
 
 import { auth } from "@/lib/auth"
+import { runAsActor } from "@/lib/test-accounts"
 import { prisma } from "@/lib/db"
 import { publicBase, publicUrl } from "@/lib/base-path"
 import {
@@ -518,7 +519,8 @@ export async function POST(req: NextRequest) {
   if (method === "tools/call") {
     const name = params?.name as string
     const args = (params?.arguments as Record<string, unknown>) ?? {}
-    const result = await runTool(name, args, caller, { base })
+    // 시험 계정이면 「시험 계정이 하는 중」 으로 — 이 안에서 만들어지는 알림은 건너뛴다(lib/test-accounts.ts)
+    const result = await runAsActor(caller.userId, () => runTool(name, args, caller, { base }))
 
     if ("error" in result) {
       // 도구가 실패한 것은 프로토콜 오류가 아니다. isError 로 알려 모델이

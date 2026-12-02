@@ -45,7 +45,8 @@ const providers: Provider[] = [
 
       const user = await prisma.user.findUnique({ where: { name } })
 
-      if (!user || !user.isActive || !compareSync(credentials.password as string, user.passwordHash)) {
+      // 시험 계정은 비밀번호로 들어오지 못한다 — MCP 토큰으로만 쓴다(lib/test-accounts.ts). 실패와 같은 모양으로 답한다
+      if (!user || !user.isActive || user.isTestAccount || !compareSync(credentials.password as string, user.passwordHash)) {
         await recordLoginFailure(name, ip)
         throw new LoginFailed(encodeAttemptCode(await loginAttemptInfo(name, ip)))
       }

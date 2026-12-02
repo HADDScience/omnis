@@ -16,6 +16,7 @@ import { prisma } from "@/lib/db"
 import { PREF_FIELD, presenceTargets, pushAllowed, type NotifyCategory } from "@/lib/notify-rules"
 import { recordServerUiEvents, uiMetricsServerEnabled } from "@/lib/ui-metrics/server"
 import { pushSendAllowed } from "@/lib/push-env"
+import { actingAsTestAccount, isTestAccount, withoutTestAccounts } from "@/lib/test-accounts"
 
 export function pushConfigured(): boolean {
   return Boolean(
@@ -77,6 +78,8 @@ export async function sendPushToUser(
   payload: PushPayload,
   category: NotifyCategory | null = null
 ): Promise<PushResult> {
+  // 시험 계정에는 푸시를 보내지 않는다(lib/test-accounts.ts)
+  if (actingAsTestAccount() || (await isTestAccount(userId))) return { sent: 0, removed: 0 }
   if (category && (await pushOffUserIds([userId], category)).has(userId)) {
     await recordPush([userId], payload, category, "pref_off")
     return { sent: 0, removed: 0, skipped: "pref_off" }
@@ -93,7 +96,9 @@ export async function deliverPush(
   payload: PushPayload,
   category: NotifyCategory | null = null
 ): Promise<PushResult> {
-  const ids = [...new Set(userIds)]
+  // 시험 계정은 받지 않고, 시험 계정이 한 일은 푸시를 만들지 않는다(lib/test-accounts.ts)
+  if (actingAsTestAccount()) return { sent: 0, removed: 0 }
+  const ids = await withoutTestAccounts([...new Set(userIds)])
   if (ids.length === 0) return { sent: 0, removed: 0 }
   if (process.env.PUSH_DRY_RUN === "1") {
     await recordPush(ids, payload, category, "dry_run")

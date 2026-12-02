@@ -5,6 +5,8 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { apiError, parseJson } from "@/lib/api"
 import { askOmnis } from "@/lib/omnis-ask"
+import { resolveCaller } from "@/lib/omnis-mcp"
+import { isTestAccount, runAsActor } from "@/lib/test-accounts"
 
 export const runtime = "nodejs"
 // 도구 루프는 이 시간 안에서 멈추고 찾은 결과로 답한다(lib/omnis-ask.ts ASK_TIME_BUDGET_MS = 100초)
@@ -33,9 +35,24 @@ export async function GET() {
   return NextResponse.json(queries)
 }
 
-export async function POST(req: NextRequest) {
+/**
+ * 누가 묻나 — 로그인 세션, 없으면 MCP 개인 토큰(Bearer). 토큰은 **시험 계정만** 받는다(lib/test-accounts.ts):
+ * 에이전트가 운영에서 측정 · 회귀 질문을 할 때 쓰는 입구라, 사람 계정의 토큰으로 이 화면 입구를 열지 않는다
+ * (사람은 MCP 의 ask_omnis 를 쓴다)
+ */
+async function askerOf(req: NextRequest): Promise<string | null> {
   const session = await auth()
-  if (!session?.user?.id) {
+  if (session?.user?.id) return session.user.id
+  const authz = req.headers.get("authorization")
+  if (!authz) return null
+  const caller = await resolveCaller(authz)
+  if (!caller || caller.scope === "workbench") return null
+  return (await isTestAccount(caller.userId)) ? caller.userId : null
+}
+
+export async function POST(req: NextRequest) {
+  const userId = await askerOf(req)
+  if (!userId) {
     return apiError(401, "인증 필요")
   }
 
@@ -52,7 +69,7 @@ export async function POST(req: NextRequest) {
   const { question } = parsed.data
 
   try {
-    return NextResponse.json(await askOmnis(question, session.user.id))
+    return NextResponse.json(await runAsActor(userId, () => askOmnis(question, userId)))
   } catch (err) {
     // 사람별 · 회사 AI 예산(또는 Gemini 일일 한도)에 닿았다 — 사람에게 보일 문장으로
     if (err instanceof GeminiQuotaError) return apiError(429, err.userMessage)

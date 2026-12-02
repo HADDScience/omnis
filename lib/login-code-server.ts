@@ -17,9 +17,10 @@ export async function findLoginUser(identifier: string) {
   const id = normalizeLoginName(identifier)
   if (!id) return null
   if (id.includes("@")) {
-    return prisma.user.findFirst({ where: { email: { equals: id, mode: "insensitive" }, isActive: true } })
+    // 시험 계정은 로그인 코드를 받지 못한다 — MCP 토큰으로만 쓴다(lib/test-accounts.ts)
+    return prisma.user.findFirst({ where: { email: { equals: id, mode: "insensitive" }, isActive: true, isTestAccount: false } })
   }
-  return prisma.user.findFirst({ where: { name: id, isActive: true } })
+  return prisma.user.findFirst({ where: { name: id, isActive: true, isTestAccount: false } })
 }
 
 /** IP 가 너무 많이 요청하면 false. 계정 쪽 제한 · 없는 계정은 조용히 넘긴다(응답은 언제나 같다) */

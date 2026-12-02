@@ -5,6 +5,7 @@
 // 옛 표(RecordProposal · CardProposal)는 P7 부터 쓰지 않는다. PENDING 은 scripts/migrate-legacy-proposals.ts 가 옮기고(같은 id ·
 // legacyRef), 이미 판단된 옛 행은 옛 표에 남아 정확도 계산에만 더해진다(유형 모듈의 legacyDecisions).
 import { prisma } from "@/lib/db"
+import { actingAsTestAccount } from "@/lib/test-accounts"
 import type { Prisma } from "@/generated/prisma/client"
 import { typeTokens } from "./access"
 import { groupKeyOf, groupStats, type Decision, type GroupStats } from "./auto-apply"
@@ -68,7 +69,8 @@ export async function createProposal(p: NewProposal, db: Db = prisma): Promise<P
       payload: json(p.payload),
       original: json(p.original ?? p.payload),
       title: p.title.slice(0, 300),
-      reason: p.reason,
+      // 시험 계정(lib/test-accounts.ts)이 한 일에서 나온 제안 — 목록에서 알아보게
+      reason: actingAsTestAccount() && !p.reason.startsWith("「시험」") ? `「시험」 ${p.reason}` : p.reason,
       confidence: p.confidence ?? null,
       schemaVersion: await typeVersion(p.typeKey, db),
       visibility,

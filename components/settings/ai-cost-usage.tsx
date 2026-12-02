@@ -94,7 +94,14 @@ export async function AiCostUsage({ userId, isAdmin, showAdminLink = true }: { u
         ) : (
           <div>
             <div className="mb-1 text-xs text-muted-foreground">{isAdmin ? "사람별 — 눌러서 날짜별 보기" : "내 사용 — 눌러서 날짜별 보기"}</div>
-            {report.people.map((p) => <PersonRow key={p.userId ?? "none"} p={p} />)}
+            {report.people.filter((p) => !p.test).map((p) => <PersonRow key={p.userId ?? "none"} p={p} />)}
+          </div>
+        )}
+        {/* 시험 계정(lib/test-accounts.ts) — 회사 합계 밖. 관리자에게만 따로 */}
+        {isAdmin && report.people.some((p) => p.test) && (
+          <div data-ai-usage-test>
+            <div className="mb-1 text-xs text-muted-foreground">시험 계정 — 회사 합계에 넣지 않음 · 이번 달 {Math.round(report.testMonthKrw).toLocaleString("ko-KR")}원</div>
+            {report.people.filter((p) => p.test).map((p) => <PersonRow key={p.userId ?? "none"} p={p} />)}
           </div>
         )}
         <p className="text-xs text-muted-foreground">

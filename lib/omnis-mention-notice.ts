@@ -2,7 +2,7 @@
 // lib/omnis-mention.ts 는 에이전트 서비스를 불러 무겁고 순환하므로 가벼운 이쪽에 따로 둔다.
 import { prisma } from "@/lib/db"
 import { getSystemUserId, SYSTEM_USER_ID } from "@/lib/system-user"
-import { ACTIVE_MEMBER_WHERE } from "@/lib/active-members"
+import { ACTIVE_ACCOUNT_WHERE } from "@/lib/active-members"
 import { planRoomSync } from "@/lib/omnis-session-share-rules"
 import { closesNotice, sessionNotice, type SessionEnd } from "@/lib/omnis-mention-rules"
 
@@ -48,7 +48,8 @@ export async function originMemberIds(roomId: string): Promise<string[]> {
   const room = await prisma.chatRoom.findUnique({ where: { id: roomId }, select: { kind: true } })
   if (!room) return []
   if (room.kind === "COMPANY") {
-    const users = await prisma.user.findMany({ where: { ...ACTIVE_MEMBER_WHERE, id: { not: SYSTEM_USER_ID } }, select: { id: true } })
+    // 볼 수 있는 사람(권한) — 시험 계정도 구성원과 같이 본다(ACTIVE_ACCOUNT_WHERE). 알림은 알림 쪽에서 거른다
+    const users = await prisma.user.findMany({ where: { ...ACTIVE_ACCOUNT_WHERE, id: { not: SYSTEM_USER_ID } }, select: { id: true } })
     return users.map((u) => u.id)
   }
   return (await prisma.chatRoomMember.findMany({ where: { roomId }, select: { userId: true } })).map((m) => m.userId)
