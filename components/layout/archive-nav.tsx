@@ -6,6 +6,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { LinkSquare02Icon } from "@hugeicons/core-free-icons"
 import { LinkPendingMark } from "@/components/ui/pending-link"
 import { cn } from "@/lib/utils"
+import { ARCHIVE_ITEMS } from "@/lib/archive-tabs"
 
 type Item = {
   href: string
@@ -14,42 +15,8 @@ type Item = {
   external?: boolean
 }
 
-const ITEMS: readonly Item[] = [
-  {
-    href: "/omnis",
-    label: "지식 카드",
-    isActive: (p) =>
-      (p === "/omnis" || p.startsWith("/omnis/")) &&
-      !p.startsWith("/omnis/nas") &&
-      !p.startsWith("/omnis/grants") &&
-      !p.startsWith("/omnis/certs"),
-  },
-  {
-    href: "/omnis/grants",
-    label: "국가과제",
-    isActive: (p) => p.startsWith("/omnis/grants"),
-  },
-  {
-    href: "/omnis/certs",
-    label: "인증",
-    isActive: (p) => p.startsWith("/omnis/certs"),
-  },
-  {
-    href: "/omnis/nas",
-    label: "시놀로지",
-    isActive: (p) => p.startsWith("/omnis/nas"),
-  },
-  {
-    href: "/ip",
-    label: "지식재산권",
-    isActive: (p) => p === "/ip" || p.startsWith("/ip/"),
-  },
-  {
-    href: "/crm/quotes",
-    label: "고객·견적",
-    isActive: (p) => p.startsWith("/crm"),
-  },
-]
+/** 하위 탭 목록은 lib/archive-tabs.ts 한 곳 — 폰 아래 막대(archive-tab-bar.tsx)와 같다 */
+const ITEMS: readonly Item[] = ARCHIVE_ITEMS
 
 /**
  * 아카이브 탭 안에서 화면을 오간다 — 회사가 가진 것(지식·국가과제·인증·파일·권리·거래처)을 한 탭에 모았다.
@@ -60,7 +27,8 @@ export function ArchiveNav() {
   return (
     <nav
       aria-label="아카이브"
-      className="flex shrink-0 [scrollbar-width:none] gap-1 overflow-x-auto border-b bg-background px-3"
+      // 폰에서는 그리지 않는다 — 아래 떠 있는 막대가 아카이브에 들어가면 하위 탭 막대로 바뀐다(floating-nav.tsx · archive-tab-bar.tsx)
+      className="flex shrink-0 [scrollbar-width:none] gap-1 overflow-x-auto border-b bg-background px-3 max-md:hidden"
     >
       {ITEMS.map((item) => {
         const active = !item.external && (item.isActive?.(pathname) ?? false)
