@@ -1,4 +1,4 @@
-// 공통 층 소비기(P4) — ObjectChange(트리거가 남긴 변경)를 값 이력과 색인으로 옮긴다. 하루 한 번 daily cron 끝에 돈다.
+// 옴니스 코어 소비기(P4) — ObjectChange(트리거가 남긴 변경)를 값 이력과 색인으로 옮긴다. 하루 한 번 daily cron 끝에 돈다.
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md §6-2
 //
 // - 같은 행의 변경은 묶어 마지막 상태로 색인을 한 번만 만든다. 내용 해시가 같으면 Gemini 를 부르지 않는다.

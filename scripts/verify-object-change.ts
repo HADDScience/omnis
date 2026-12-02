@@ -1,5 +1,5 @@
 /**
- * 공통 층 트리거 · 소비기(P4) 확인 — 로컬 스냅숏 복제 DB 에서만 돈다. 세 표를 화면이 부르는 쓰기로 고치고
+ * 옴니스 코어 트리거 · 소비기(P4) 확인 — 로컬 스냅숏 복제 DB 에서만 돈다. 세 표를 화면이 부르는 쓰기로 고치고
  * ObjectChange · ObjectRevision · OBJECT 조각이 기대대로인지 본다. 끝에 고친 값을 되돌린다.
  *
  *   DATABASE_URL=…/omnis_onto_p4 npx tsx scripts/verify-object-change.ts

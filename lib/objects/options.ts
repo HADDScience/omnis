@@ -1,5 +1,5 @@
 // 선택지 묶음 — 기존 Postgres enum · text 값을 소문자 키에 대어 둔다(계획 §2-1).
-// 공통 층 입출력은 key, 기존 도구에 넘길 때만 legacyValue. 이름표는 화면이 쓰는 이름표와 같아야 한다 — 시험이 대조한다.
+// 옴니스 코어 입출력은 key, 기존 도구에 넘길 때만 legacyValue. 이름표는 화면이 쓰는 이름표와 같아야 한다 — 시험이 대조한다.
 import { defineOptionSet } from "./define"
 
 /** CompanyRecord.kind(enum RecordKind) — 이름표: lib/schemas/company.ts RECORD_KIND_LABEL */

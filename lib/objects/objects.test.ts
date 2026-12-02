@@ -1,5 +1,5 @@
 /**
- * 공통 층 유형 레지스트리 — 키 형식 · 정의 규칙 · Prisma 스키마(DMMF) 대조 · 선택지 · Action 도구 이름.
+ * 옴니스 코어 유형 레지스트리 — 키 형식 · 정의 규칙 · Prisma 스키마(DMMF) 대조 · 선택지 · Action 도구 이름.
  * 통과 사례만 두지 않는다: 규칙마다 거부되어야 하는 정의를 함께 넣는다.
  * 계획: mydocs/plans/2026-11-27-ontology-phase1.md. 실행: pnpm test:unit
  */

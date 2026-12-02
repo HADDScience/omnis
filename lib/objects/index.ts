@@ -1,4 +1,4 @@
-// 공통 층 유형 레지스트리 — 등록한 유형과 선택지 묶음. 데이터만 둔다.
+// 옴니스 코어 유형 레지스트리 — 등록한 유형과 선택지 묶음. 데이터만 둔다.
 // 앱(화면 · 도구)은 아직 쓰지 않는다. 쓰는 곳은 scripts/objects-sync.ts(P2, DB 정의 표로 옮긴다)뿐이고,
 // P5 의 일반 읽기 도구(describe_type · list_objects · get_object)가 앱에서 처음 쓴다.
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md
@@ -39,12 +39,12 @@ export function backingOf(typeKey: string): string | null {
   return getObjectType(typeKey)?.backing ?? PLANNED_TYPES[typeKey] ?? null
 }
 
-/** 공통 층 선택지 키 → 기존 값(기존 도구에 넘길 때) */
+/** 옴니스 코어 선택지 키 → 기존 값(기존 도구에 넘길 때) */
 export function toLegacyOption(setKey: string, key: string): string | undefined {
   return OPTION_SET_MAP.get(setKey)?.options.find((o) => o.key === key)?.legacyValue
 }
 
-/** 기존 값 → 공통 층 선택지 키 */
+/** 기존 값 → 옴니스 코어 선택지 키 */
 export function fromLegacyOption(setKey: string, legacy: string): string | undefined {
   return OPTION_SET_MAP.get(setKey)?.options.find((o) => o.legacyValue === legacy)?.key
 }

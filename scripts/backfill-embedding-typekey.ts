@@ -1,5 +1,5 @@
 /**
- * EmbeddingChunk.typeKey · visibility 채우기(공통 층 P4) — 마이그레이션 20261127235200 이 칸만 만들고 비워 둔다.
+ * EmbeddingChunk.typeKey · visibility 채우기(옴니스 코어 P4) — 마이그레이션 20261127235200 이 칸만 만들고 비워 둔다.
  *
  *   npx tsx scripts/backfill-embedding-typekey.ts            # 건식: 채울 건수만
  *   npx tsx scripts/backfill-embedding-typekey.ts --apply    # 한 트랜잭션으로 채운다

@@ -1,5 +1,5 @@
 /**
- * 공통 층 유형 정의(코드 정본, lib/objects)를 DB 정의 표 5개로 옮긴다 — P2.
+ * 옴니스 코어 유형 정의(코드 정본, lib/objects)를 DB 정의 표 5개로 옮긴다 — P2.
  *
  *   pnpm run objects:sync               # 건식: 바꿀 것만 센다. 쓰지 않는다
  *   pnpm run objects:sync -- --apply    # 한 트랜잭션으로 쓴다

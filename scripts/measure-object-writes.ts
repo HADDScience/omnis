@@ -1,5 +1,5 @@
 /**
- * 공통 층 트리거(P4) 전후 쓰기 지연 — 로컬 스냅숏 복제 DB 에서만 돈다.
+ * 옴니스 코어 트리거(P4) 전후 쓰기 지연 — 로컬 스냅숏 복제 DB 에서만 돈다.
  *
  *   DATABASE_URL=…/omnis_onto_p4 npx tsx scripts/measure-object-writes.ts before
  *   (마이그레이션 적용) …                                              after

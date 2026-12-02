@@ -265,7 +265,7 @@ The migration from the database are not found locally in prisma/migrations:
   늦은 시각(그날 다른 마이그레이션보다 뒤)으로 짓는다.
 - **SQL 은 다시 돌려도 같은 결과가 되게 쓴다.** `CREATE TABLE IF NOT EXISTS` · `CREATE INDEX IF NOT EXISTS` ·
   `ADD COLUMN IF NOT EXISTS` · `DROP TYPE IF EXISTS`, 제약은 `DROP CONSTRAINT IF EXISTS` 다음에 `ADD CONSTRAINT`.
-  #274 는 이렇게 고쳐 통과했다. 공통 층 P2(`20261127200000_object_definitions`)도 처음부터 이렇게 썼고,
+  #274 는 이렇게 고쳐 통과했다. 옴니스 코어 P2(`20261127200000_object_definitions`)도 처음부터 이렇게 썼고,
   `lib/objects/sync.test.ts` 가 그 파일의 CREATE · ADD CONSTRAINT 를 검사한다.
 - **이미 막혔으면** 데모 DB 를 직접 푼다. 데모 env 는 `vercel env pull --project omnis-demo` 로 받는다.
   실패한 줄은 `pnpm exec prisma migrate resolve --rolled-back <이름>` 으로 「되돌림」 처리하고, 옛 이름의 기록 줄을 정리한 뒤
@@ -280,7 +280,7 @@ The migration from the database are not found locally in prisma/migrations:
 
 ## Prisma 대화형 트랜잭션은 기본 5초다 — 로컬에서 되는 일괄 쓰기가 운영에서 통째로 되돌려진다
 
-2026-11-27 PR #282(공통 층 P2)의 `objects:sync --apply --prod` 에서 실제로 이랬다.
+2026-11-27 PR #282(옴니스 코어 P2)의 `objects:sync --apply --prod` 에서 실제로 이랬다.
 
 - 스크립트는 정의 82건을 `prisma.$transaction(async (tx) => …)` 하나 안에서 **한 건씩 차례로** 썼다.
 - 로컬 Postgres 에서는 금방 끝났다. 운영 Neon 에서는 칸을 쓰던 중에 `P2028 Transaction API error: Transaction not found` 로
@@ -298,9 +298,9 @@ The migration from the database are not found locally in prisma/migrations:
 
 ---
 
-## 트리거는 Prisma 스키마에 보이지 않는다 — 공통 층 표에 대량 UPDATE 를 하면 outbox 가 그만큼 는다
+## 트리거는 Prisma 스키마에 보이지 않는다 — 옴니스 코어 표에 대량 UPDATE 를 하면 outbox 가 그만큼 는다
 
-2026-11-27 공통 층 P4(`20261127235000_object_change`)부터 `CompanyRecord` · `GrantDecision` · `CrmOrg` 에
+2026-11-27 옴니스 코어 P4(`20261127235000_object_change`)부터 `CompanyRecord` · `GrantDecision` · `CrmOrg` 에
 `AFTER INSERT OR UPDATE OR DELETE FOR EACH ROW` 트리거 `omnis_capture_change` 가 있다. `schema.prisma` 에는 나타나지 않고,
 `prisma migrate diff` 도 트리거를 비교하지 않는다(P4 적용 뒤 DB ↔ 스키마 차이 0줄).
 

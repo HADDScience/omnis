@@ -1,4 +1,4 @@
-// scripts/guard-custom-screens.mjs — 맞춤 화면 경로 diff 0 검사(공통 층 1단계). 걸려야 하는 것 · 지나가야 하는 것
+// scripts/guard-custom-screens.mjs — 맞춤 화면 경로 diff 0 검사(옴니스 코어 1단계). 걸려야 하는 것 · 지나가야 하는 것
 import assert from "node:assert/strict"
 import { existsSync, readFileSync } from "node:fs"
 import { test } from "node:test"

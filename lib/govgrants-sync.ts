@@ -4,7 +4,7 @@
 //   govgrants 를 읽지 않는다. 읽기도 READ ONLY 트랜잭션 안에서만 한다. 그래서 govgrants.runs.imported_at 은 채우지 않고,
 //   옮긴 기록은 옴니스 쪽 GovgrantsImport 에 남긴다(runId 마다 한 줄).
 // - 쓰기: GrantNotice 만. 20건씩 트랜잭션으로 쓰고, 트랜잭션마다 omnis.actor_kind=source(이식)를 건다(lib/import-actor.ts —
-//   풀러에서도 되는 트랜잭션 안 set_config). 공통 층 트리거가 이식을 사람(screen)으로 세지 않게.
+//   풀러에서도 되는 트랜잭션 안 set_config). 옴니스 코어 트리거가 이식을 사람(screen)으로 세지 않게.
 // - 수집기는 2주마다 월요일 07:00 KST 에 돈다. cron 은 매일 04:00 KST 라 화요일 아침에 옮긴다. 새 실행이 없으면 읽기 두 번으로 끝난다.
 // - 실패하면 GovgrantsImport 에 failed 로 남기고 알림 메일 · GitHub 이슈(lib/alert-mail · lib/github-issue)를 보낸다. 다음 날 다시 한다.
 import { PrismaClient } from "@/generated/prisma/client"

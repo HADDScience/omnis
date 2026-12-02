@@ -856,7 +856,7 @@ enum EmbeddingSource {
   IP_CASE
   /// 사진 설명. sourceId 는 File.id
   PHOTO
-  /// 공통 층 유형의 조각(P4). sourceId 는 "<typeKey>:<id>", typeKey 칸에 유형 키
+  /// 옴니스 코어 유형의 조각(P4). sourceId 는 "<typeKey>:<id>", typeKey 칸에 유형 키
   OBJECT
 }
 
@@ -871,7 +871,7 @@ model EmbeddingChunk {
   embedding   Unsupported("vector(768)")?
   createdAt   DateTime                    @default(now())
   updatedAt   DateTime                    @updatedAt
-  /// 공통 층 유형 키(P4). 기존 원천은 backfill(OMNIS_CARD→card · TASK→task …), OBJECT 조각은 그 유형
+  /// 옴니스 코어 유형 키(P4). 기존 원천은 backfill(OMNIS_CARD→card · TASK→task …), OBJECT 조각은 그 유형
   typeKey     String?
   /// 공개 범위 토큰(계획 §2-4). 새 일반 검색만 이 칸으로 거른다 — 기존 검색은 지금 방식 그대로
   visibility  String[]                    @default([])
@@ -2591,7 +2591,7 @@ model GrantNotice {
   @@index([regionClass])
 }
 
-// ─── 공통 층 유형 정의 (2026-11-27, P2) — mydocs/plans/2026-11-27-ontology-phase1.md §3-1 ───
+// ─── 옴니스 코어 유형 정의 (2026-11-27, P2) — mydocs/plans/2026-11-27-ontology-phase1.md §3-1 ───
 // 정본은 코드(lib/objects/types)다. 이 표들은 `pnpm run objects:sync` 가 옮긴 결과일 뿐이고, 아직 읽는 코드가 없다.
 // 값 칸(storage · dataType · kind · risk …)은 enum 대신 text + CHECK 다(마이그레이션 SQL 에 직접 쓴다).
 // 되돌리기: prisma/rollbacks/20261127200000_object_definitions.down.sql
@@ -2694,7 +2694,7 @@ model ActionType {
   kind          String
   /// 감싼 기존 도구(lib/tools/registry.ts 의 이름)
   tool          String?
-  /// 공통 층 칸 키 → 도구 인자(P10 에서 채운다)
+  /// 옴니스 코어 칸 키 → 도구 인자(P10 에서 채운다)
   argMap        Json       @default("{}")
   inputSchema   Json       @default("{}")
   /// read | write | ledger | destructive
@@ -2728,7 +2728,7 @@ model ObjectTypeVersion {
   @@unique([typeKey, version])
 }
 
-// ─── 공통 층 근거 · 이력 · 제안 (2026-11-27, P3) — mydocs/plans/2026-11-27-ontology-phase1.md §2-3 · §5 ───
+// ─── 옴니스 코어 근거 · 이력 · 제안 (2026-11-27, P3) — mydocs/plans/2026-11-27-ontology-phase1.md §2-3 · §5 ───
 // 새 표 셋. 아직 쓰는 코드가 없다(P7 제안 통합 · P10 run_action 이 처음 쓴다).
 // 기존 표(User · ChatMessage · Task …)로 가는 외래키는 두지 않는다 — 기존 모델을 건드리지 않고, 원천이 지워져도
 // 판단 기록이 남게 한다. 값 칸(status · op · authorKind · sourceKind)은 text + CHECK(마이그레이션 SQL).
@@ -2822,7 +2822,7 @@ model Evidence {
   @@index([proposalId])
 }
 
-/// 공통 층이 아는 값 변경 한 줄. 칸 하나 = 한 줄(대상 전체 생성 · 삭제는 fieldKey null)
+/// 옴니스 코어가 아는 값 변경 한 줄. 칸 하나 = 한 줄(대상 전체 생성 · 삭제는 fieldKey null)
 model ObjectRevision {
   id            String     @id @default(uuid())
   typeKey       String
@@ -2896,7 +2896,7 @@ model HomeSuggestionEvent {
   @@index([createdAt, trigger])
 }
 
-// ─── 공통 층 변경 이벤트 (2026-11-27, P4) — mydocs/plans/2026-11-27-ontology-phase1.md §6 ───
+// ─── 옴니스 코어 변경 이벤트 (2026-11-27, P4) — mydocs/plans/2026-11-27-ontology-phase1.md §6 ───
 // 등록 유형이 기대는 표(CompanyRecord · GrantDecision · CrmOrg)의 쓰기를 DB 트리거 omnis_capture_change() 가 여기에 남긴다
 // (transactional outbox). 맞춤 화면 · 이식 스크립트 · raw SQL 어디서 쓰든 같은 트랜잭션에 남는다.
 // 트리거를 건 표 목록은 레지스트리(lib/objects)와 시험이 대조한다. ChatMessage 는 이번에 걸지 않았다(계획서 다음 단계).

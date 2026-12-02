@@ -1,5 +1,5 @@
 /**
- * P4 — 변경 이벤트를 공통 층 말로 바꾸는 순수 함수(색인 글 · 공개 범위 · 값 이력)와 마이그레이션 SQL 대조.
+ * P4 — 변경 이벤트를 옴니스 코어 말로 바꾸는 순수 함수(색인 글 · 공개 범위 · 값 이력)와 마이그레이션 SQL 대조.
  * 실제 DB 에서의 트리거 · 소비기 확인은 scripts/verify-object-change.ts(PR 본문 · 보고서에 출력). 실행: pnpm test:unit
  */
 import { test } from "node:test"
