@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { UnfoldMoreIcon } from "@hugeicons/core-free-icons"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
-import { AnimatePresence, motion, useReducedMotion } from "motion/react"
+import { AnimatePresence, motion, useIsPresent, useReducedMotion } from "motion/react"
 import { LinkPendingMark } from "@/components/ui/pending-link"
 import { POP, PRESS_SCALE, SHEET_STYLE, SPRING_SOFT, SWAP } from "@/lib/motion-springs"
 import { tapHaptic } from "@/lib/haptics"
@@ -69,16 +69,14 @@ export function ArchiveTabs({
         const item = archiveItem(key)
         const on = key === current
         return (
-          <MotionLink
+          <ArchiveSlot
             key={key}
-            layout
-            {...SWAP}
-            whileTap={{ scale: PRESS_SCALE }}
+            slot={key}
             href={item.href}
-            data-archive-tab={key}
-            aria-current={key === current ? "page" : undefined}
-            aria-haspopup={key === current ? "dialog" : undefined}
-            onClick={(e) => {
+            label={item.label}
+            on={on}
+            isCurrent={key === current}
+            onTap={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
               if (key === current) {
                 // 지금 탭을 다시 누르면 고르기 시트
@@ -89,22 +87,7 @@ export function ArchiveTabs({
               tapHaptic()
               setPressed(key)
             }}
-            className={cn(
-              "touch-target relative z-[1] flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-[20px] px-1.5 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
-              on ? "font-semibold text-foreground" : "text-muted-foreground",
-            )}
-          >
-            {on && <NavPill />}
-            <span className="min-w-0 truncate">{item.label}</span>
-            <AnimatePresence initial={false}>
-              {key === current && (
-                <motion.span key="unfold" {...SWAP} className="flex shrink-0">
-                  <HugeiconsIcon icon={UnfoldMoreIcon} size={13} aria-hidden data-archive-unfold className="opacity-70" />
-                </motion.span>
-              )}
-            </AnimatePresence>
-            <LinkPendingMark />
-          </MotionLink>
+          />
         )
       })}
       </AnimatePresence>
@@ -147,5 +130,57 @@ export function NavPill() {
       style={{ borderRadius: 20 }}
       className="glass-pill pointer-events-none absolute inset-0 -z-[1]"
     />
+  )
+}
+
+/**
+ * 막대 칸 하나. 바뀌어 나가는 칸(AnimatePresence 의 exit 중)은 흐려지며 잠시 남지만 더는 탭이 아니다 —
+ * data-archive-tab · 링크 역할을 떼고 누를 수 없게 한다(느린 기기에서 나가는 칸이 막대 칸으로 세어졌다, CI 2026-12-02)
+ */
+function ArchiveSlot({
+  slot,
+  href,
+  label,
+  on,
+  isCurrent,
+  onTap,
+}: {
+  slot: ArchiveKey
+  href: string
+  label: string
+  on: boolean
+  isCurrent: boolean
+  onTap: (e: React.MouseEvent<HTMLAnchorElement>) => void
+}) {
+  const present = useIsPresent()
+  return (
+    <MotionLink
+      layout
+      {...SWAP}
+      whileTap={present ? { scale: PRESS_SCALE } : undefined}
+      href={href}
+      data-archive-tab={present ? slot : undefined}
+      aria-hidden={present ? undefined : true}
+      tabIndex={present ? undefined : -1}
+      aria-current={present && isCurrent ? "page" : undefined}
+      aria-haspopup={present && isCurrent ? "dialog" : undefined}
+      onClick={(e) => (present ? onTap(e) : e.preventDefault())}
+      className={cn(
+        "touch-target relative z-[1] flex min-w-0 flex-1 items-center justify-center gap-0.5 rounded-[20px] px-1.5 text-[13px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+        on ? "font-semibold text-foreground" : "text-muted-foreground",
+        !present && "pointer-events-none"
+      )}
+    >
+      {on && present && <NavPill />}
+      <span className="min-w-0 truncate">{label}</span>
+      <AnimatePresence initial={false}>
+        {isCurrent && present && (
+          <motion.span key="unfold" {...SWAP} className="flex shrink-0">
+            <HugeiconsIcon icon={UnfoldMoreIcon} size={13} aria-hidden data-archive-unfold className="opacity-70" />
+          </motion.span>
+        )}
+      </AnimatePresence>
+      <LinkPendingMark />
+    </MotionLink>
   )
 }
