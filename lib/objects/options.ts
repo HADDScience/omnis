@@ -56,4 +56,16 @@ export const orgTypeOptions = defineOptionSet({
   ],
 })
 
-export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions] as const
+/** CrmQuote.status(enum CrmQuoteStatus) — 이름표: lib/crm.ts QUOTE_STATUS_LABEL */
+export const quoteStatus = defineOptionSet({
+  key: "quote_status",
+  label: "견적 상태",
+  options: [
+    { key: "draft", label: "작성중", legacyValue: "DRAFT" },
+    { key: "sent", label: "발송", legacyValue: "SENT" },
+    { key: "done", label: "완료", legacyValue: "DONE" },
+    { key: "cancelled", label: "취소", legacyValue: "CANCELLED" },
+  ],
+})
+
+export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus] as const
