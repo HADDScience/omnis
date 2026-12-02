@@ -73,3 +73,9 @@ export function audienceViewer(): Promise<Viewer> {
 
 /** 부르는 자리에 맞는 보는 사람 — 질문 경로(audience: members)면 교집합, 아니면 부른 사람 */
 export const viewerForCaller = (caller: ViewerCaller): Promise<Viewer> => (caller.audience === "members" ? audienceViewer() : viewerFor(caller))
+
+/** 화면 API 의 보는 사람 — 세션의 사람 id 로 역할 · IP 구성원을 읽어 viewerFor 와 같은 토큰을 만든다 */
+export async function viewerForUser(userId: string): Promise<Viewer> {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+  return viewerFor({ userId, role: user?.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: await getIpAccess(userId) })
+}

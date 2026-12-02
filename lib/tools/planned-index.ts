@@ -19,10 +19,11 @@ import { GRANT_READ_NAMES, type GrantReadName } from "./defs-grants"
 import { GRANT_PLANNERS, runGrantRead } from "./plan-grants"
 import { OBJECT_READ_NAMES, type ObjectReadName } from "./defs-objects"
 import { runObjectRead } from "./plan-objects"
+import { PROPOSAL_PLANNERS, proposalsListText } from "./plan-proposals"
 
 type Reader = (args: Record<string, unknown>, caller: Caller) => Promise<{ text: string } | { error: string }>
 
-const PLANNERS: Record<string, Planner> = { ...WORK_PLANNERS, ...CRM_MORE_PLANNERS, ...CARD_PLANNERS, ...ADMIN_PLANNERS, ...IP_MORE_PLANNERS, ...WEBSITE_PLANNERS, ...FILE_PLANNERS, ...GRANT_PLANNERS }
+const PLANNERS: Record<string, Planner> = { ...WORK_PLANNERS, ...CRM_MORE_PLANNERS, ...CARD_PLANNERS, ...ADMIN_PLANNERS, ...IP_MORE_PLANNERS, ...WEBSITE_PLANNERS, ...FILE_PLANNERS, ...GRANT_PLANNERS, ...PROPOSAL_PLANNERS }
 
 const READERS: Record<string, Reader> = Object.fromEntries([
   ...WORK_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runWorkRead(n as WorkReadName, args, caller)] as const),
@@ -34,6 +35,7 @@ const READERS: Record<string, Reader> = Object.fromEntries([
   ...FILE_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runFileRead(n as FileReadName, args, caller)] as const),
   ...GRANT_READ_NAMES.map((n) => [n, (args: Record<string, unknown>) => runGrantRead(n as GrantReadName, args)] as const),
   ...OBJECT_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runObjectRead(n as ObjectReadName, args, caller)] as const),
+  ["list_proposals", (args: Record<string, unknown>, caller: Caller) => proposalsListText(args, caller)] as const,
 ])
 
 /** 계획을 먼저 세우는 쓰기 도구면 그 계획 함수 */

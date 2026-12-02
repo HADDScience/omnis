@@ -88,6 +88,7 @@ import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects
 import { viewerForCaller } from "@/lib/objects/viewer"
 import { EXTRA_TOOLS } from "@/lib/tools/defs"
 import { plannerFor, readerFor } from "@/lib/tools/planned-index"
+import { planDecide, proposalsListText } from "@/lib/tools/plan-proposals"
 import { runPlanned } from "@/lib/tools/planned"
 import {
   productionListText,
@@ -103,10 +104,8 @@ import {
   certificationsText,
   certificationText,
   contextText,
-  decideRecordProposalText,
   deleteCompanyRecordText,
   marketCompaniesText,
-  recordProposalsText,
   saveCompanyRecordText,
   staffText,
   taxInvoicesText,
@@ -3462,14 +3461,16 @@ export async function runTool(
     }
     case "delete_company_record":
       return deleteCompanyRecordText(args, caller)
+    // 옛 이름 — 옴니스 코어 list_proposals · decide_proposal(record)과 같은 글 · 같은 판단(lib/tools/plan-proposals.ts)
     case "list_record_proposals":
-      return {
-        text: await recordProposalsText(
-          str(args.status) === "decided" ? "decided" : "PENDING"
-        ),
-      }
-    case "decide_record_proposal":
-      return decideRecordProposalText(args, caller)
+      return proposalsListText(args, caller, "record")
+    case "decide_record_proposal": {
+      // 쓰기 W — MCP 는 부르면 바로 쓴다(확인은 바깥 클라이언트 몫). 계획의 막힘(problem)은 그대로 오류로
+      const plan = await planDecide("record")(args, caller)
+      if (plan.problem || !plan.run) return { error: plan.problem ?? "입력을 읽지 못했습니다." }
+      const r = await plan.run()
+      return r.ok ? { text: r.text } : { error: r.error }
+    }
     case "list_tax_invoices":
       return { text: await taxInvoicesText(args) }
     case "list_staff":

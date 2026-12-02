@@ -78,8 +78,9 @@ async function main() {
     check("전사방 이후 대화는 붙는다", followed.includes(`${PUBLIC_LINE} 이어서`))
     check("단톡 글은 붙지 않는다 (거부되어야 하는 경우)", !followed.includes(ROOM_LINE))
   } finally {
-    await prisma.cardProposal.deleteMany({ where: { triggerTaskId: task.id } })
-    await prisma.recordProposal.deleteMany({ where: { triggerTaskId: task.id } })
+    const made = await prisma.proposal.findMany({ where: { triggerRef: `task:${task.id}` }, select: { id: true } })
+    await prisma.evidence.deleteMany({ where: { proposalId: { in: made.map((p) => p.id) } } })
+    await prisma.proposal.deleteMany({ where: { id: { in: made.map((p) => p.id) } } })
     await prisma.activityLog.deleteMany({ where: { entityId: task.id } })
     await prisma.chatMessage.deleteMany({ where: { taskId: task.id } })
     await prisma.chatRoom.delete({ where: { id: room.id } })

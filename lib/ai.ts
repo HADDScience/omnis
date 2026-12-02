@@ -1068,6 +1068,8 @@ export interface CardDraft {
   reason: string
   /** 지금 카드와 같은 주제인가. 기존 카드가 없으면 undefined. false 면 호출부가 새 카드로 다시 만든다 */
   sameTopic?: boolean
+  /** 근거 대화에서 글자 그대로 옮긴 구절(옴니스 코어 P7) — 서버가 원문에서 찾아 근거(Evidence)로 남긴다 */
+  quotes?: string[]
 }
 
 /**
@@ -1123,9 +1125,10 @@ ${evidence.slice(0, 12_000)}
 - 한국어로, 회사 안에서 읽을 문장으로 씁니다.
 
 - 근거 안에서도 같은 사안에 말이 바뀌었으면 날짜가 늦은 말이 최종이다.
+- quotes 에는 카드 내용의 근거가 된 대화 구절을 **글자 그대로** 1~3개 옮긴다(각 80자 이내, 날짜 · 이름 머리는 빼고 본문만).
 
 반드시 JSON만:
-{${existing ? '"sameTopic": true|false, ' : ""}"title": "카드 제목", "sections": [{"type":"text","title":"섹션 제목","body":"본문"}], "reason": "무엇을 왜 바꿨는지 한 줄"}`
+{${existing ? '"sameTopic": true|false, ' : ""}"title": "카드 제목", "sections": [{"type":"text","title":"섹션 제목","body":"본문"}], "reason": "무엇을 왜 바꿨는지 한 줄", "quotes": ["대화 구절 그대로"]}`
 
   try {
     const raw = await callGemini(prompt, "cardDraft", userId, 0.2, {
@@ -1143,6 +1146,7 @@ ${evidence.slice(0, 12_000)}
       sections: parsed.sections
         .filter((x) => x?.body?.trim())
         .map((x) => ({ type: "text" as const, title: x.title ?? "", body: x.body })),
+      quotes: Array.isArray(parsed.quotes) ? parsed.quotes.filter((q): q is string => typeof q === "string" && !!q.trim()).slice(0, 3) : [],
     }
   } catch (err) {
     console.error("[ai/draftCardUpdate] 초안 실패", { topic: topic.title, err })

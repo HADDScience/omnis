@@ -10,12 +10,13 @@
 // 주간보고 초안은 기존 write_weekly_report(MCP 와 같은 함수)를 쓴다 — 카드 모양만 tools.ts buildPreview 에 있다.
 import { randomUUID } from "node:crypto"
 import { prisma } from "@/lib/db"
-import type { Prisma } from "@/generated/prisma/client"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { getSystemUserId, SYSTEM_USER_ID } from "@/lib/system-user"
 import { IS_DEMO, DEMO_STORAGE_MESSAGE } from "@/lib/demo"
 import { RECORD_KINDS, RECORD_KIND_LABEL } from "@/lib/schemas/company"
-import { isSameEvent, isSecretSignal } from "@/lib/record-proposals"
+import { isSameEvent, isSecretSignal, knownProposals, payloadOf } from "@/lib/record-proposals"
+import { chatVisibility, messageEvidence } from "@/lib/objects/evidence"
+import { createProposal } from "@/lib/objects/proposal-store"
 import {
   FILE_FORMATS, FORMAT_LABEL, FileSpecSchema, MIME, expectOf, buildFile, safeFileName, specPreviewText, specProblem, specShape, storeVerified,
   type FileSpec,
@@ -259,10 +260,7 @@ const kstDay = (d: Date) => d.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }
 async function evaluateRecordItems(roomId: string, raw: unknown[]): Promise<Evaluated[]> {
   const [records, proposals] = await Promise.all([
     prisma.companyRecord.findMany({ select: { title: true, startsOn: true, kind: true } }),
-    prisma.recordProposal.findMany({
-      where: { status: { in: ["PENDING", "ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
-      select: { title: true, occurredOn: true, kind: true },
-    }),
+    knownProposals(),
   ])
   const out: Evaluated[] = []
   for (const r of raw) {
@@ -280,7 +278,7 @@ async function evaluateRecordItems(roomId: string, raw: unknown[]): Promise<Eval
     let skip: string | null = null
     if (!found) skip = "근거 문장을 이 대화방 · 전사방에서 찾지 못함"
     else if (records.some((x) => isSameEvent(me, { title: x.title, date: x.startsOn, kind: x.kind }))) skip = "이미 있는 연혁"
-    else if (proposals.some((x) => isSameEvent(me, { title: x.title, date: x.occurredOn, kind: x.kind }))) skip = "이미 올린 제안"
+    else if (proposals.some((x) => isSameEvent(me, { title: x.title, date: x.date, kind: x.kind }))) skip = "이미 올린 제안"
     else if (out.some((o) => !o.skip && o.item && isSameEvent(me, { title: o.item.title, date: o.item.date ? new Date(`${o.item.date}T00:00:00Z`) : null, kind: o.item.kind }))) skip = "같은 요청 안에서 겹침"
     // 모델이 놓쳐도 근거 글에 비밀 표시가 있으면 대외비로 올린다 — 놓치면 밖으로 나간다(record-proposals 와 같은 규칙)
     const confidential = item.confidential === true || (!!found && isSecretSignal(found.content))
@@ -464,22 +462,24 @@ export async function executeOutput(name: OutputTool, args: Record<string, unkno
       periodRaw: it.period?.trim() || null,
       organizer: it.organizer?.trim() || null,
     }
-    await prisma.recordProposal.create({
-      data: {
-        ...fields,
-        // 사람이 대화에서 고르고 확인 카드로 한 번 더 본 것 — 모델 확신이 아니라 사람 확인이라 1 로 두지 않고 0.9
-        confidence: 0.9,
-        reason: `${clip(it.reason ?? "", 200)}${it.reason ? " · " : ""}옴니스 대화에서 ${user?.name ?? "구성원"} 요청`,
-        sourceRefs: [{
-          kind: "message",
-          id: e.found.id,
-          label: `${e.found.where === "room" ? "옴니스 대화" : "전사방"} · ${e.found.author} ${kstDay(e.found.at)}`,
-          at: kstDay(e.found.at),
-          quote: clip(it.evidence, 200),
-        }] as unknown as Prisma.InputJsonValue,
-        original: { ...fields, occurredOn: it.date ?? null } as unknown as Prisma.InputJsonValue,
-        trigger: "omnis_room",
-      },
+    // 근거 — 모델이 든 문장을 서버가 그 글에서 다시 찾아 위치를 남긴다. 옴니스 대화방 글이면 그 방 사람만 보는 제안이 된다
+    const ev = messageEvidence(
+      { id: e.found.id, content: e.found.content },
+      chatVisibility(e.found.where === "room" ? { id: ctx.roomId, kind: "OMNIS" } : null),
+      it.evidence
+    )
+    if (!ev) continue
+    await createProposal({
+      typeKey: "record",
+      op: "create",
+      title: it.title,
+      // 사람이 대화에서 고르고 확인 카드로 한 번 더 본 것 — 모델 확신이 아니라 사람 확인이라 1 로 두지 않고 0.9
+      confidence: 0.9,
+      reason: `${clip(it.reason ?? "", 200)}${it.reason ? " · " : ""}옴니스 대화에서 ${user?.name ?? "구성원"} 요청`,
+      payload: payloadOf(fields) as unknown as Record<string, unknown>,
+      trigger: "omnis_room",
+      triggerRef: `room:${ctx.roomId}`,
+      evidence: [ev],
     })
     created++
   }
@@ -488,7 +488,7 @@ export async function executeOutput(name: OutputTool, args: Record<string, unkno
   return {
     ok: created > 0,
     text: [
-      created > 0 ? `연혁 제안 ${created}건을 올렸습니다. 옴니스 › AI 제안 › 연혁(/omnis/proposals?tab=records)에서 채택 · 제외합니다.` : "올린 제안이 없습니다.",
+      created > 0 ? `연혁 제안 ${created}건을 올렸습니다. AI 제안(/proposals?type=record)에서 채택 · 제외합니다.` : "올린 제안이 없습니다.",
       ...skipped.map((e) => `- 올리지 않음: ${e.title} — ${e.skip}`),
     ].join("\n"),
   }

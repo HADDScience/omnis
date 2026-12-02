@@ -98,11 +98,35 @@ export interface ActionDef {
   risk: ActionRisk
 }
 
+/**
+ * 자동 승인 기준(P7, lib/objects/auto-apply.ts). 사람이 판단한 것만 센다 — 되돌리지 않은 자동 반영은 근거가 아니다.
+ * groupBy 묶음마다 판단 minDecided 건 이상 · 원안 그대로 채택 비율 minRate 이상 · 최근 streak 건 연속이면 그 묶음만 자동 반영한다.
+ */
 export interface AutoApplyRule {
+  /** 칸 키 또는 제안에만 있는 칸 키(proposalFields) */
   groupBy: readonly string[]
   minDecided: number
   minRate: number
+  /** 0 이면 연속을 보지 않는다 */
   streak: number
+  /** 최근 판단 이만큼만 본다. 없으면 전부 */
+  window?: number
+  /** 이 값이면 정확도와 관계없이 늘 사람이 본다 — 묶음도 자동으로 넘어가지 않는다(record 의 주요 등급 · 대외비) */
+  humanOnly?: readonly { key: string; value: string | boolean }[]
+}
+
+/**
+ * 제안에만 있는 칸 — 대상 테이블에는 칼럼이 없고, 채택할 때 다른 칸으로 풀린다.
+ * 예: record 의 등급(grade)은 연혁의 원문 카테고리 · 대외비(confidential)는 공개 범위와 제목 접두어가 된다.
+ */
+export interface ProposalFieldDef {
+  key: string
+  label: string
+  dataType: "bool" | "option" | "text" | "json"
+  /** option 일 때 고를 값 */
+  options?: readonly { key: string; label: string }[]
+  /** 대상 표에 칼럼은 있지만 옴니스 코어 칸 타입으로 나타내지 않는 값(Json) — 채택할 때 이 칼럼에 쓴다 */
+  column?: string
 }
 
 export interface TypeDef {
@@ -120,6 +144,8 @@ export interface TypeDef {
   visibilityFixed?: readonly string[]
   aiPropose?: boolean
   autoApply?: AutoApplyRule
+  /** 제안에만 있는 칸(P7) */
+  proposalFields?: readonly ProposalFieldDef[]
   fields: readonly FieldDef[]
   links?: readonly LinkDef[]
   actions: readonly ActionDef[]
@@ -239,7 +265,20 @@ export function checkTypeDef(
       errs.push(`${fa}: maxLength 는 양의 정수`)
   }
   if (!frames.has("title")) errs.push(`${at}: title 틀 칸이 없다`)
-  if (def.autoApply) for (const g of def.autoApply.groupBy) if (!fieldKeys.has(g)) errs.push(`${at}: autoApply.groupBy 에 없는 칸 ${g}`)
+  const proposalKeys = new Set<string>()
+  for (const p of def.proposalFields ?? []) {
+    if (!isValidKey(p.key)) errs.push(`${at}.${p.key}: 제안 칸 키 형식`)
+    if (fieldKeys.has(p.key) || proposalKeys.has(p.key)) errs.push(`${at}.${p.key}: 제안 칸 키가 칸과 겹친다`)
+    proposalKeys.add(p.key)
+    if (p.dataType === "option" && !p.options?.length) errs.push(`${at}.${p.key}: 제안 고르기 칸에 options 가 없다`)
+  }
+  if (def.autoApply) {
+    const a = def.autoApply
+    for (const g of a.groupBy) if (!fieldKeys.has(g) && !proposalKeys.has(g)) errs.push(`${at}: autoApply.groupBy 에 없는 칸 ${g}`)
+    for (const h of a.humanOnly ?? []) if (!fieldKeys.has(h.key) && !proposalKeys.has(h.key)) errs.push(`${at}: autoApply.humanOnly 에 없는 칸 ${h.key}`)
+    if (!(a.minDecided > 0 && a.minRate > 0 && a.minRate <= 1 && a.streak >= 0)) errs.push(`${at}: autoApply 기준값 범위`)
+    if (a.window !== undefined && !(Number.isInteger(a.window) && a.window >= a.minDecided)) errs.push(`${at}: autoApply.window 는 minDecided 이상의 정수`)
+  }
 
   const linkKeys = new Set<string>()
   for (const l of def.links ?? []) {

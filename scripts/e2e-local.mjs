@@ -88,6 +88,8 @@ try {
   created = true
   run("npx", ["prisma", "migrate", "deploy"])
   run("npx", ["tsx", "prisma/demo-seed.ts"])
+  // 옴니스 코어 유형 정의 — AI 제안(Proposal)이 유형 행을 외래키로 가리킨다(P7)
+  run("npx", ["tsx", "scripts/objects-sync.ts", "--apply"])
   db = new PrismaClient({ datasourceUrl: target.toString() })
   await db.user.updateMany({
     data: {

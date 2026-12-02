@@ -1,28 +1,33 @@
 // 연혁 제안 — 채팅 · 업무에서 회사 연혁 후보를 찾아 사람에게 올린다.
 //
-// 흐름: 대화 → Gemini 가 후보 추출(종류 · 등급 · 대외비) → 기존 연혁 · 제안과 날짜 ±7일 + 제목으로 대조 →
-// RecordProposal(PENDING) → 사람이 채택 · 수정 · 제외 → CompanyRecord.
+// 흐름: 대화 → Gemini 가 후보 추출(종류 · 등급 · 대외비 · 근거 인용) → 서버가 인용을 원문에서 찾는다 → 기존 연혁 · 제안과
+// 날짜 ±7일 + 제목으로 대조 → 옴니스 코어 Proposal(typeKey record) + Evidence → 사람이 채택 · 수정 · 제외 → CompanyRecord.
+// 통합 목록 · 판단은 lib/objects/proposals.ts(화면 /proposals · 도구 list_proposals · decide_proposal)가 이 모듈을 부른다.
 //
 // 원안 그대로 채택한 비율이 종류 × 등급별로 쌓이고, 기준을 넘은 유형만 자동 등록으로 넘어간다.
 // 「주요」 등급과 대외비는 정확도와 관계없이 계속 사람이 확인한다 — 외부로 나가는 자료가 여기서 갈린다.
 //
-// 배경: mydocs/plans/2026-09-30-record-proposals-and-card-categories.md
+// 배경: mydocs/plans/2026-09-30-record-proposals-and-card-categories.md · 옴니스 코어 P7(mydocs/plans/2026-11-27-ontology-phase1.md §5)
 import { prisma } from "@/lib/db"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { callGemini } from "@/lib/ai"
 import { writeActivity } from "@/lib/api"
 import { recordData, recordDedupeKey } from "@/lib/company-edit"
 import { CompanyRecordSchema, RECORD_KINDS, RECORD_KIND_LABEL } from "@/lib/schemas/company"
-import type { Prisma, RecordGrade, RecordKind } from "@/generated/prisma/client"
+import type { RecordGrade, RecordKind } from "@/generated/prisma/client"
+import { recordType } from "@/lib/objects/types/record"
+import { dateOf, fieldsOf, payloadOf, type ProposalFields, type RecordPayload } from "@/lib/record-payload"
+import { canAutoApply as coreCanAutoApply, groupKeyOf, groupStats, groupValues, type Decision as CoreDecision } from "@/lib/objects/auto-apply"
+import { chatVisibility, messageEvidence, wholeSourceEvidence, type EvidenceDraft } from "@/lib/objects/evidence"
+import { createProposal, findProposal, loadGroupStats, markDecided, migratedLegacyIds, setActor } from "@/lib/objects/proposal-store"
 
 // ─── 기준 ────────────────────────────────────────────────────────
 
-/** 자동 등록으로 넘어가려면 그 유형에서 사람이 판단한 건수가 이만큼 쌓여야 한다 */
-export const AUTO_MIN_DECIDED = 20
-/** 그리고 원안 그대로 채택한 비율이 이 이상 */
-export const AUTO_MIN_RATE = 0.9
-/** 그리고 가장 최근 판단이 이만큼 연달아 원안 그대로 채택 */
-export const AUTO_STREAK = 3
+/** 자동 등록 기준 — 유형 정의(lib/objects/types/record.ts autoApply)가 정본이다. 종류 × 등급별 20건 · 90% · 연속 3건 */
+export const RECORD_RULE = recordType.autoApply!
+export const AUTO_MIN_DECIDED = RECORD_RULE.minDecided
+export const AUTO_MIN_RATE = RECORD_RULE.minRate
+export const AUTO_STREAK = RECORD_RULE.streak
 /** 같은 사건으로 보는 날짜 폭 */
 export const DUP_WINDOW_DAYS = 7
 
@@ -129,16 +134,12 @@ export function confidentialFromSignals(
   return null
 }
 
-// ─── 정확도 · 자동 전환 (결정적) ───────────────────────────────────
+// ─── 제안 값 (옴니스 코어 칸 키) ───────────────────────────────────
 
-export interface Decision {
-  kind: RecordKind
-  grade: RecordGrade
-  status: "PENDING" | "ACCEPTED" | "REJECTED" | "AUTO_APPLIED" | "SUPERSEDED"
-  edited: boolean
-  revertedAt: Date | null
-  decidedAt: Date | null
-}
+// 값 바꾸기(payloadOf · fieldsOf)는 prisma 없이 시험 · 이전 스크립트가 쓰게 lib/record-payload.ts 에 둔다
+export { fieldsOf, payloadOf, type ProposalFields, type RecordPayload } from "@/lib/record-payload"
+
+// ─── 정확도 · 자동 전환 (계산은 lib/objects/auto-apply.ts) ───────────
 
 export interface TypeStats {
   kind: RecordKind
@@ -154,77 +155,78 @@ export interface TypeStats {
   auto: boolean
 }
 
-/** 사람의 판단만 센다 — 되돌리지 않은 자동 등록은 사람이 본 게 아니라 근거가 아니다 */
-function humanVerdict(d: Decision): "match" | "miss" | null {
-  if (d.status === "ACCEPTED") return d.edited ? "miss" : "match"
-  if (d.status === "REJECTED") return "miss"
-  if (d.status === "AUTO_APPLIED" && d.revertedAt) return "miss"
-  return null
+/** 옛 모양의 판단 한 건(scripts/verify-record-proposals.ts · 시험이 쓴다) */
+export interface Decision {
+  kind: RecordKind
+  grade: RecordGrade
+  status: "PENDING" | "ACCEPTED" | "REJECTED" | "AUTO_APPLIED" | "SUPERSEDED"
+  edited: boolean
+  revertedAt: Date | null
+  decidedAt: Date | null
 }
 
+const groupOf = (kind: RecordKind, grade: RecordGrade) =>
+  groupKeyOf(RECORD_RULE, payloadOf({ kind, grade, confidential: false, title: "", occurredOn: null, periodRaw: null, organizer: null }) as unknown as Record<string, unknown>)
+
+/** 옛 typeStats 와 같은 결과를 옴니스 코어 계산(groupStats)으로 낸다 */
 export function typeStats(decisions: Decision[]): TypeStats[] {
-  const groups = new Map<string, Decision[]>()
-  for (const d of decisions) {
-    const k = `${d.kind}:${d.grade}`
-    groups.set(k, [...(groups.get(k) ?? []), d])
-  }
-  const out: TypeStats[] = []
-  for (const [key, list] of groups) {
-    const [kind, grade] = key.split(":") as [RecordKind, RecordGrade]
-    const judged = list
-      .map((d) => ({ v: humanVerdict(d), at: (d.revertedAt ?? d.decidedAt)?.getTime() ?? 0 }))
-      .filter((x): x is { v: "match" | "miss"; at: number } => x.v !== null)
-      .sort((a, b) => b.at - a.at)
-    const matched = judged.filter((x) => x.v === "match").length
-    let streak = 0
-    for (const x of judged) {
-      if (x.v !== "match") break
-      streak++
-    }
-    const rate = judged.length ? matched / judged.length : null
-    out.push({
-      kind,
-      grade,
-      decided: judged.length,
-      matched,
-      rate,
-      streak,
-      auto:
-        grade === "GENERAL" &&
-        judged.length >= AUTO_MIN_DECIDED &&
-        rate !== null &&
-        rate >= AUTO_MIN_RATE &&
-        streak >= AUTO_STREAK,
-    })
-  }
-  return out.sort((a, b) => b.decided - a.decided)
+  const core: CoreDecision[] = decisions.map((d) => ({
+    group: groupOf(d.kind, d.grade),
+    status: d.status.toLowerCase() as CoreDecision["status"],
+    edited: d.edited,
+    revertedAt: d.revertedAt,
+    decidedAt: d.decidedAt,
+  }))
+  return groupStats(core, RECORD_RULE).map((s) => {
+    const f = fieldsOf(groupValues(s.group))
+    return { kind: f.kind, grade: f.grade, decided: s.decided, matched: s.matched, rate: s.rate, streak: s.streak, auto: s.auto }
+  })
 }
 
-/** 이 제안을 사람 확인 없이 등록해도 되나. 주요 등급 · 대외비는 언제나 사람이 본다 */
+/** 이 제안을 사람 확인 없이 등록해도 되나(옛 모양). 주요 등급 · 대외비는 언제나 사람이 본다 */
 export function canAutoApply(p: { kind: RecordKind; grade: RecordGrade; confidential: boolean }, stats: TypeStats[]): boolean {
-  if (p.grade !== "GENERAL" || p.confidential) return false
-  return stats.some((s) => s.kind === p.kind && s.grade === p.grade && s.auto)
+  const payload = payloadOf({ ...p, title: "", occurredOn: null, periodRaw: null, organizer: null }) as unknown as Record<string, unknown>
+  const core = stats.map((s) => ({ group: groupOf(s.kind, s.grade), values: groupValues(groupOf(s.kind, s.grade)), decided: s.decided, matched: s.matched, rate: s.rate, streak: s.streak, auto: s.auto, needMore: 0 }))
+  return coreCanAutoApply(RECORD_RULE, { payload, needsWiden: false }, core)
+}
+
+/** 옛 표에 남은 판단(옮기지 않은 것) — 정확도에 더한다 */
+async function legacyDecisions(): Promise<CoreDecision[]> {
+  const [rows, moved] = await Promise.all([
+    prisma.recordProposal.findMany({
+      where: { status: { in: ["ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
+      select: { id: true, kind: true, grade: true, confidential: true, status: true, edited: true, revertedAt: true, decidedAt: true },
+    }),
+    migratedLegacyIds("record"),
+  ])
+  return rows
+    .filter((r) => !moved.has(r.id))
+    .map((r) => ({
+      group: groupOf(r.kind, r.grade),
+      status: r.status.toLowerCase() as CoreDecision["status"],
+      edited: r.edited,
+      revertedAt: r.revertedAt,
+      decidedAt: r.decidedAt,
+    }))
 }
 
 export async function loadTypeStats(): Promise<TypeStats[]> {
-  const rows = await prisma.recordProposal.findMany({
-    where: { status: { in: ["ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
-    select: { kind: true, grade: true, status: true, edited: true, revertedAt: true, decidedAt: true },
+  const stats = await loadGroupStats("record", RECORD_RULE, legacyDecisions)
+  return stats.map((s) => {
+    const v = groupValues(s.group)
+    const f = fieldsOf({ kind: v.kind, grade: v.grade })
+    return { kind: f.kind, grade: f.grade, decided: s.decided, matched: s.matched, rate: s.rate, streak: s.streak, auto: s.auto }
   })
-  return typeStats(rows)
+}
+
+/** 이 제안을 사람 확인 없이 등록해도 되나. 주요 등급 · 대외비 · 근거가 좁은 것은 언제나 사람이 본다 */
+async function autoApplicable(payload: RecordPayload, needsWiden: boolean): Promise<boolean> {
+  const stats = await loadGroupStats("record", RECORD_RULE, legacyDecisions)
+  return coreCanAutoApply(RECORD_RULE, { payload: payload as unknown as Record<string, unknown>, needsWiden }, stats)
 }
 
 // ─── 제안 → 연혁 한 줄 (결정적) ───────────────────────────────────
 
-export interface ProposalFields {
-  kind: RecordKind
-  grade: RecordGrade
-  confidential: boolean
-  title: string
-  occurredOn: Date | null
-  periodRaw: string | null
-  organizer: string | null
-}
 
 /** 연혁 표에 넣을 값. 대외비면 제목 접두어 · 비고 · 공개범위를 함께 단다 */
 export function recordInputFrom(p: ProposalFields, opts: { auto: boolean; today?: Date }) {
@@ -258,6 +260,8 @@ interface Msg {
   author: string
   content: string
   task: string | null
+  /** 글이 있는 방 — 없으면 전사방(근거의 공개 범위) */
+  room?: { id: string; kind: string } | null
 }
 
 interface RawCandidate {
@@ -268,7 +272,8 @@ interface RawCandidate {
   date?: string | null
   period?: string | null
   organizer?: string | null
-  evidence?: number[]
+  /** 근거 — 대화 번호, 또는 번호와 그 대화에서 글자 그대로 옮긴 구절 */
+  evidence?: (number | { n?: number; quote?: string })[]
   reason?: string
   confidence?: number
 }
@@ -312,11 +317,11 @@ ${lines.join("\n")}
 - 같은 사안에 말이 바뀌었으면 날짜가 늦은 말을 따릅니다.
 - date 는 사건이 일어난 날(YYYY-MM-DD). 대화한 날이 아닙니다. 모르면 null. 기간이면 period 에 원문(예: 2026.12.02~12.05)도 적습니다.
 - title 은 연혁 한 줄로 — 「기관 + 사건」 (예: 「경기도경제과학진흥원 2026 바이오 기술사업화 지원사업 선정」).
-- evidence 는 근거가 된 대화 번호. 반드시 1개 이상.
+- evidence 는 근거가 된 대화 번호(n)와 그 대화에서 **글자 그대로** 옮긴 구절(quote, 80자 이내). 반드시 1개 이상. 구절을 바꿔 쓰면 근거로 쓰지 않습니다.
 - EXCLUDE 도 적으세요 — 왜 뺐는지 reason 에 한 줄.
 
 반드시 JSON 만:
-{"candidates": [{"kind": "AWARD", "grade": "MAJOR|GENERAL|EXCLUDE", "confidential": false, "title": "…", "date": "YYYY-MM-DD", "period": null, "organizer": "주관 기관", "evidence": [3, 5], "reason": "한 줄", "confidence": 0.0~1.0}]}`
+{"candidates": [{"kind": "AWARD", "grade": "MAJOR|GENERAL|EXCLUDE", "confidential": false, "title": "…", "date": "YYYY-MM-DD", "period": null, "organizer": "주관 기관", "evidence": [{"n": 3, "quote": "그 대화의 구절 그대로"}], "reason": "한 줄", "confidence": 0.0~1.0}]}`
 }
 
 async function existingNearby(msgs: Msg[]): Promise<{ title: string; date: Date | null; kind: string }[]> {
@@ -335,10 +340,49 @@ async function existingNearby(msgs: Msg[]): Promise<{ title: string; date: Date 
   return rows.map((r) => ({ title: r.title, date: r.startsOn, kind: r.kind }))
 }
 
-/** 제안의 근거 대화 날짜 — 날짜 없는 후보끼리 비교할 때 쓴다(만든 시각은 크론이 돈 시각이라 쓸모없다) */
+/** 옛 제안의 근거 대화 날짜 — 날짜 없는 후보끼리 비교할 때 쓴다(만든 시각은 크론이 돈 시각이라 쓸모없다) */
 function proxyOf(refs: unknown): Date | null {
   const at = Array.isArray(refs) ? (refs as { at?: string }[]).find((r) => typeof r?.at === "string")?.at : undefined
   return at ? new Date(`${at}T00:00:00Z`) : null
+}
+
+export interface KnownProposal {
+  title: string
+  date: Date | null
+  kind: RecordKind
+  /** 근거 대화 날짜 */
+  proxy: Date | null
+}
+
+/**
+ * 이미 올린(대기 · 채택 · 거절 · 자동 등록) 연혁 제안 — 같은 사건을 다시 올리지 않게 대조한다.
+ * 새 표 + 옛 표(옮기지 않은 것). 근거 대화 날짜는 메시지 근거 중 가장 이른 글의 날짜다.
+ */
+export async function knownProposals(): Promise<KnownProposal[]> {
+  const [rows, legacy, moved] = await Promise.all([
+    prisma.proposal.findMany({
+      where: { typeKey: "record", status: { in: ["pending", "accepted", "rejected", "auto_applied"] } },
+      select: { payload: true, evidence: { where: { sourceKind: "chat_message" }, select: { sourceId: true } } },
+    }),
+    prisma.recordProposal.findMany({
+      where: { status: { in: ["PENDING", "ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
+      select: { id: true, title: true, occurredOn: true, kind: true, sourceRefs: true },
+    }),
+    migratedLegacyIds("record"),
+  ])
+  const msgIds = rows.flatMap((r) => r.evidence.map((e) => e.sourceId))
+  const at = new Map(
+    (msgIds.length ? await prisma.chatMessage.findMany({ where: { id: { in: msgIds } }, select: { id: true, createdAt: true } }) : []).map((m) => [m.id, m.createdAt])
+  )
+  return [
+    ...rows.map((r) => {
+      const f = fieldsOf(r.payload)
+      const times = r.evidence.map((e) => at.get(e.sourceId)?.getTime()).filter((x): x is number => x !== undefined)
+      const proxy = times.length ? new Date(Math.min(...times)) : null
+      return { title: f.title, date: f.occurredOn, kind: f.kind, proxy: proxy ? new Date(`${proxy.toISOString().slice(0, 10)}T00:00:00Z`) : null }
+    }),
+    ...legacy.filter((p) => !moved.has(p.id)).map((p) => ({ title: p.title, date: p.occurredOn, kind: p.kind, proxy: proxyOf(p.sourceRefs) })),
+  ]
 }
 
 /** 앞 45일 · 뒤 7일 안의 비밀 표시. 사건보다 며칠 앞서 나오는 일이 많다 */
@@ -374,15 +418,12 @@ export async function proposeFromMessages(
   const [nearby, signals, pending] = await Promise.all([
     existingNearby(msgs),
     secretSignals(msgs),
-    prisma.recordProposal.findMany({
-      where: { status: { in: ["PENDING", "ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
-      select: { title: true, occurredOn: true, kind: true, sourceRefs: true },
-    }),
+    knownProposals(),
   ])
   // 이미 올린 후보도 함께 준다 — 모델이 같은 사건을 다른 말로 다시 내지 않게
   const listed = [
     ...nearby.filter((r) => r.date).map((r) => ({ date: r.date!, title: r.title })),
-    ...pending.filter((p) => p.occurredOn).map((p) => ({ date: p.occurredOn!, title: `${p.title} (후보)` })),
+    ...pending.filter((p) => p.date).map((p) => ({ date: p.date!, title: `${p.title} (후보)` })),
   ]
   const existingText = listed
     .sort((a, b) => b.date.getTime() - a.date.getTime())
@@ -406,8 +447,6 @@ export async function proposeFromMessages(
     return { created: 0, skipped: { "응답 해석 실패": 1 } }
   }
 
-  const stats = await loadTypeStats()
-
   let created = 0
   for (const c of candidates) {
     if (c.grade === "EXCLUDE") {
@@ -421,9 +460,24 @@ export async function proposeFromMessages(
       skip("형식 오류")
       continue
     }
-    const evidence = (c.evidence ?? []).map((n) => msgs[n - 1]).filter((x): x is Msg => !!x)
+    // 근거 — 모델이 낸 구절을 서버가 그 대화에서 찾는다. 못 찾은 근거는 버린다(구절 없이 번호만 주면 대화 앞 300자)
+    const drafts: EvidenceDraft[] = []
+    const evidence: Msg[] = []
+    let mismatched = 0
+    for (const e of c.evidence ?? []) {
+      const n = typeof e === "number" ? e : Number(e?.n)
+      const msg = Number.isInteger(n) ? msgs[n - 1] : undefined
+      if (!msg || evidence.includes(msg)) continue
+      const d = messageEvidence(msg, chatVisibility(msg.room), typeof e === "object" ? e?.quote : null)
+      if (!d) {
+        mismatched++
+        continue
+      }
+      drafts.push(d)
+      evidence.push(msg)
+    }
     if (evidence.length === 0) {
-      skip("근거 없음")
+      skip(mismatched ? "인용 불일치" : "근거 없음")
       continue
     }
     const occurredOn = typeof c.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(c.date) ? new Date(`${c.date}T00:00:00Z`) : null
@@ -434,7 +488,7 @@ export async function proposeFromMessages(
       skip("이미 있는 연혁")
       continue
     }
-    if (pending.some((p) => isSameEvent(me, { title: p.title, date: p.occurredOn, kind: p.kind, proxy: proxyOf(p.sourceRefs) }))) {
+    if (pending.some((p) => isSameEvent(me, p))) {
       skip("이미 올린 제안")
       continue
     }
@@ -454,31 +508,22 @@ export async function proposeFromMessages(
       periodRaw: typeof c.period === "string" && c.period.trim() ? c.period.trim().slice(0, 100) : null,
       organizer: typeof c.organizer === "string" && c.organizer.trim() ? c.organizer.trim().slice(0, 200) : null,
     }
-    const sourceRefs = [
-      ...(opts.triggerTaskId ? [{ kind: "task", id: opts.triggerTaskId, label: evidence[0].task ?? "업무" }] : []),
-      ...evidence.map((e) => ({
-        kind: "message",
-        id: e.id,
-        label: `${e.author} ${kst(e.at).slice(0, 10)}`,
-        at: e.at.toISOString().slice(0, 10),
-        quote: e.content.slice(0, 200),
-      })),
-    ]
-    const proposal = await prisma.recordProposal.create({
-      data: {
-        ...fields,
-        confidence: Math.min(1, Math.max(0, Number(c.confidence) || 0)),
-        reason: `${typeof c.reason === "string" ? c.reason.slice(0, 260) : ""}${secret ? ` · 대외비 신호: ${secret.text.replace(/\s+/g, " ").slice(0, 60)}` : ""}`,
-        sourceRefs: sourceRefs as unknown as Prisma.InputJsonValue,
-        original: { ...fields, occurredOn: fields.occurredOn?.toISOString().slice(0, 10) ?? null } as unknown as Prisma.InputJsonValue,
-        trigger: opts.trigger,
-        triggerTaskId: opts.triggerTaskId ?? null,
-      },
+    const payload = payloadOf(fields)
+    const proposal = await createProposal({
+      typeKey: "record",
+      op: "create",
+      title,
+      reason: `${typeof c.reason === "string" ? c.reason.slice(0, 260) : ""}${secret ? ` · 대외비 신호: ${secret.text.replace(/\s+/g, " ").slice(0, 60)}` : ""}`,
+      confidence: Math.min(1, Math.max(0, Number(c.confidence) || 0)),
+      payload: payload as unknown as Record<string, unknown>,
+      trigger: opts.trigger,
+      triggerRef: opts.triggerTaskId ? `task:${opts.triggerTaskId}` : null,
+      evidence: [...(opts.triggerTaskId ? [wholeSourceEvidence("task", opts.triggerTaskId, ["internal"])] : []), ...drafts],
     })
-    pending.push({ title, occurredOn, kind, sourceRefs: [{ at: evidence[0].at.toISOString().slice(0, 10) }] })
+    pending.push({ title, date: occurredOn, kind, proxy: new Date(`${evidence[0].at.toISOString().slice(0, 10)}T00:00:00Z`) })
     created++
 
-    if (canAutoApply(fields, stats)) {
+    if (await autoApplicable(payload, proposal.needsWiden)) {
       await acceptRecordProposal(proposal.id, { auto: true })
     }
   }
@@ -487,8 +532,12 @@ export async function proposeFromMessages(
 
 /** 업무가 끝났을 때 그 대화 전체를 본다 (카드 제안과 같은 자리에서 부른다) */
 export async function proposeRecordsFromTask(taskId: string, opts: { userId?: string } = {}) {
-  const already = await prisma.recordProposal.count({ where: { triggerTaskId: taskId } })
-  if (already > 0) return { created: 0, skipped: { "이미 처리한 업무": 1 } }
+  // 옛 표에서 이미 처리한 업무도 다시 보지 않는다
+  const [already, legacy] = await Promise.all([
+    prisma.proposal.count({ where: { typeKey: "record", triggerRef: `task:${taskId}` } }),
+    prisma.recordProposal.count({ where: { triggerTaskId: taskId } }),
+  ])
+  if (already + legacy > 0) return { created: 0, skipped: { "이미 처리한 업무": 1 } }
   const task = await prisma.task.findUnique({
     where: { id: taskId },
     select: {
@@ -541,6 +590,28 @@ export async function proposeRecordsFromChat(since: Date, until = new Date()) {
 
 export type ProposalEdits = Partial<Omit<ProposalFields, "occurredOn">> & { occurredOn?: string | null }
 
+/** 고친 값을 원안 위에 얹는다. 형식이 틀린 값은 버리고 원안을 둔다 */
+export function applyEdits(cur: ProposalFields, e: ProposalEdits): ProposalFields {
+  return {
+    kind: e.kind && RECORD_KINDS.includes(e.kind) ? e.kind : cur.kind,
+    grade: e.grade === "MAJOR" || e.grade === "GENERAL" ? e.grade : cur.grade,
+    confidential: typeof e.confidential === "boolean" ? e.confidential : cur.confidential,
+    title: typeof e.title === "string" && e.title.trim() ? e.title.trim() : cur.title,
+    occurredOn: e.occurredOn === undefined ? cur.occurredOn : dateOf(e.occurredOn),
+    periodRaw: e.periodRaw === undefined ? cur.periodRaw : e.periodRaw || null,
+    organizer: e.organizer === undefined ? cur.organizer : e.organizer || null,
+  }
+}
+
+const sameFields = (a: ProposalFields, b: ProposalFields) =>
+  a.kind === b.kind &&
+  a.grade === b.grade &&
+  a.confidential === b.confidential &&
+  a.title === b.title &&
+  (a.occurredOn?.getTime() ?? null) === (b.occurredOn?.getTime() ?? null) &&
+  a.periodRaw === b.periodRaw &&
+  a.organizer === b.organizer
+
 /**
  * 채택한다. edits 가 원안과 다르면 「수정 채택」으로 남긴다 — 정확도에서는 원안과 다름으로 센다.
  * auto 면 사람 확인 없이 등록한 것으로 남긴다.
@@ -549,29 +620,13 @@ export async function acceptRecordProposal(
   id: string,
   opts: { userId?: string; auto?: boolean; edits?: ProposalEdits } = {}
 ): Promise<{ recordId: string } | { error: string }> {
-  const p = await prisma.recordProposal.findUnique({ where: { id } })
+  const p = await findProposal("record", id)
   if (!p) return { error: "제안을 찾지 못했습니다" }
-  if (p.status !== "PENDING") return { error: `이미 처리된 제안입니다 (${p.status})` }
+  if (p.status !== "pending") return { error: `이미 처리된 제안입니다 (${p.status})` }
 
-  const e = opts.edits ?? {}
-  const next: ProposalFields = {
-    kind: e.kind && RECORD_KINDS.includes(e.kind) ? e.kind : p.kind,
-    grade: e.grade === "MAJOR" || e.grade === "GENERAL" ? e.grade : p.grade,
-    confidential: typeof e.confidential === "boolean" ? e.confidential : p.confidential,
-    title: typeof e.title === "string" && e.title.trim() ? e.title.trim() : p.title,
-    occurredOn:
-      e.occurredOn === undefined ? p.occurredOn : e.occurredOn && /^\d{4}-\d{2}-\d{2}$/.test(e.occurredOn) ? new Date(`${e.occurredOn}T00:00:00Z`) : null,
-    periodRaw: e.periodRaw === undefined ? p.periodRaw : e.periodRaw || null,
-    organizer: e.organizer === undefined ? p.organizer : e.organizer || null,
-  }
-  const edited =
-    next.kind !== p.kind ||
-    next.grade !== p.grade ||
-    next.confidential !== p.confidential ||
-    next.title !== p.title ||
-    (next.occurredOn?.getTime() ?? null) !== (p.occurredOn?.getTime() ?? null) ||
-    next.periodRaw !== p.periodRaw ||
-    next.organizer !== p.organizer
+  const cur = fieldsOf(p.payload)
+  const next = applyEdits(cur, opts.edits ?? {})
+  const edited = !sameFields(cur, next)
 
   const parsed = CompanyRecordSchema.safeParse(recordInputFrom(next, { auto: !!opts.auto }))
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "잘못된 값" }
@@ -587,17 +642,14 @@ export async function acceptRecordProposal(
 
   try {
     const record = await prisma.$transaction(async (tx) => {
+      await setActor(tx, opts.auto ? "ai" : "human")
       const r = await tx.companyRecord.create({ data: { dedupeKey, source: "옴니스 제안", ...data } })
-      await tx.recordProposal.update({
-        where: { id },
-        data: {
-          ...next,
-          edited,
-          status: opts.auto ? "AUTO_APPLIED" : "ACCEPTED",
-          decidedById: opts.auto ? null : (opts.userId ?? null),
-          decidedAt: new Date(),
-          recordId: r.id,
-        },
+      await markDecided(tx, p, {
+        status: opts.auto ? "auto_applied" : "accepted",
+        userId: opts.userId,
+        payload: payloadOf(next) as unknown as Record<string, unknown>,
+        edited,
+        objectId: r.id,
       })
       return r
     })
@@ -617,34 +669,33 @@ export async function acceptRecordProposal(
 }
 
 export async function rejectRecordProposal(id: string, userId?: string): Promise<{ ok: true } | { error: string }> {
-  const p = await prisma.recordProposal.findUnique({ where: { id }, select: { status: true } })
+  const p = await findProposal("record", id)
   if (!p) return { error: "제안을 찾지 못했습니다" }
-  if (p.status !== "PENDING") return { error: `이미 처리된 제안입니다 (${p.status})` }
-  await prisma.recordProposal.update({
-    where: { id },
-    data: { status: "REJECTED", decidedById: userId ?? null, decidedAt: new Date() },
-  })
+  if (p.status !== "pending") return { error: `이미 처리된 제안입니다 (${p.status})` }
+  await markDecided(prisma, p, { status: "rejected", userId })
   return { ok: true }
 }
 
 /** 채택 · 자동 등록을 되돌린다 — 만든 연혁을 지우고 정확도에 「원안과 다름」으로 남긴다 */
 export async function revertRecordProposal(id: string, userId?: string): Promise<{ ok: true } | { error: string }> {
-  const p = await prisma.recordProposal.findUnique({ where: { id } })
+  const p = await findProposal("record", id)
   if (!p) return { error: "제안을 찾지 못했습니다" }
-  if ((p.status !== "ACCEPTED" && p.status !== "AUTO_APPLIED") || p.revertedAt) return { error: "되돌릴 수 있는 제안이 아닙니다" }
+  if ((p.status !== "accepted" && p.status !== "auto_applied") || p.revertedAt) return { error: "되돌릴 수 있는 제안이 아닙니다" }
   await prisma.$transaction(async (tx) => {
-    if (p.recordId) await tx.companyRecord.deleteMany({ where: { id: p.recordId } })
-    await tx.recordProposal.update({
+    await setActor(tx, "human")
+    if (p.objectId) await tx.companyRecord.deleteMany({ where: { id: p.objectId } })
+    await tx.proposal.update({
       where: { id },
       // 사람이 채택한 것을 되돌리면 그 판단을 거절로 바꾼다. 자동 등록은 revertedAt 이 「원안과 다름」을 뜻한다
-      data: p.status === "ACCEPTED" ? { status: "REJECTED", revertedAt: new Date(), recordId: null } : { revertedAt: new Date(), recordId: null },
+      data: p.status === "accepted" ? { status: "rejected", revertedAt: new Date(), objectId: null } : { revertedAt: new Date(), objectId: null },
     })
+    await tx.evidence.updateMany({ where: { proposalId: id }, data: { objectId: null } })
   })
   await writeActivity({
     userId,
     action: "company.record.deleted",
     entity: "COMPANY_RECORD",
-    entityId: p.recordId ?? id,
+    entityId: p.objectId ?? id,
     title: `연혁 제안 되돌림: ${p.title}`,
     metadata: { via: "record-proposal", proposalId: id },
   })

@@ -28,17 +28,18 @@ async function main() {
   const r = await proposeFromTask(task.id, { trigger: "manual" })
   console.log(`결과: 제안 ${r.created}건${r.skipped ? ` (건너뜀: ${r.skipped})` : ""} · ${((Date.now() - t0) / 1000).toFixed(1)}s`)
 
-  const ps = await prisma.cardProposal.findMany({ where: { triggerTaskId: task.id }, orderBy: { createdAt: "desc" } })
+  const ps = await prisma.proposal.findMany({ where: { typeKey: "card", triggerRef: `task:${task.id}` }, orderBy: { createdAt: "desc" } })
   for (const p of ps) {
     console.log(`\n── [${p.status}] ${p.title}`)
     console.log(`   이유: ${p.reason}`)
-    console.log(`   대상: ${p.cardId ? "기존 카드 " + p.cardId : "새 카드"}`)
-    const secs = (p.content as { sections?: { title: string; body: string }[] }).sections ?? []
+    console.log(`   대상: ${p.op === "update" ? "기존 카드 " + p.objectId : "새 카드"}`)
+    const secs = ((p.payload as { content?: { sections?: { title: string; body: string }[] } }).content?.sections) ?? []
     for (const s of secs) console.log(`   ### ${s.title}\n   ${s.body.replace(/\n/g, "\n   ").slice(0, 400)}`)
   }
 
   if (!keep && ps.length > 0) {
-    await prisma.cardProposal.deleteMany({ where: { triggerTaskId: task.id } })
+    await prisma.evidence.deleteMany({ where: { proposalId: { in: ps.map((p) => p.id) } } })
+    await prisma.proposal.deleteMany({ where: { id: { in: ps.map((p) => p.id) } } })
     console.log("\n(--apply 가 없어 제안을 지웠습니다)")
   }
 }
