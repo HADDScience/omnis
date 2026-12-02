@@ -91,16 +91,16 @@ async function main() {
   const cold = await selectRouteTools("올해 받은 수상 정리해줘", all, { mode: "core_search", embed: embedTextsForVerify, tenant: "verify-cold" })
   const t1 = Date.now()
   await toolVectors(all, embedTextsForVerify, "verify-cold") // 첫 고르기가 뒤에서 이어 가던 준비가 끝나기를 기다린다
-  const prepMs = Date.now() - t1 + cold.ms
+  const prepMs = Date.now() - t1 + cold.ms.total
   const tools = await prisma.embeddingChunk.count({ where: { source: "OBJECT", typeKey: "tool" } })
   const warmMs: number[] = []
   let warm = cold
   for (const question of ["올해 받은 수상 정리해줘", "재고 얼마나 남았어?", "다음 주 일정", "상표 출원 어디까지 됐어?", "견적서 보낸 기관 목록"]) {
     warm = await selectRouteTools(question, all, { mode: "core_search", embed: embedTextsForVerify, tenant: "verify-cold" })
-    warmMs.push(warm.fallback ? -1 : warm.ms)
+    warmMs.push(warm.fallback ? -1 : warm.ms.total)
   }
   // 준비 뒤 고르기는 질문 임베딩 한 번 — 500ms 를 넘기면 전부 싣기로 물러선다(해는 없다). 다섯 번 중 셋 이상 고르면 통과로 보고 값은 그대로 남긴다
-  check(tools === all.length && warmMs.filter((m) => m >= 0).length >= 3, `도구 임베딩 ${tools}/${all.length} — 첫 고르기 ${cold.fallback ?? "바로"}(${cold.ms}ms), 준비 끝까지 약 ${prepMs}ms · 준비 뒤 고르기 5번 ${warmMs.join(" · ")}ms(-1 = 물러섬) · ${warm.tools.length}개`)
+  check(tools === all.length && warmMs.filter((m) => m >= 0).length >= 3, `도구 임베딩 ${tools}/${all.length} — 첫 고르기 ${cold.fallback ?? "바로"}(${cold.ms.total}ms), 준비 끝까지 약 ${prepMs}ms · 준비 뒤 고르기 5번 ${warmMs.join(" · ")}ms(-1 = 물러섬) · ${warm.tools.length}개`)
   if (!warm.fallback) console.log(`  마지막 질문에 실은 도구: ${warm.tools.map((t) => t.name).join(", ")}`)
   const reload = await selectRouteTools("이번 달 마감 과제", all, { mode: "core_search", embed: embedTextsForVerify, tenant: "verify-reload" })
   check(!reload.fallback && reload.tools.some((t) => t.name === "list_grant_decisions"), `DB 의 도구 벡터를 다시 읽어 고르기(새 캐시) — ${reload.ms}ms · list_grant_decisions 실림`)

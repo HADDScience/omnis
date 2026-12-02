@@ -1,7 +1,7 @@
 // 질문 경로 도구 고르기(옴니스 코어 P6) — 「핵심 + 검색 상위 N」 · 전부 싣기로 물러서기 · 도구 수 상한. 실행: pnpm test:unit
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { coreSet, pickRouteTools, rankTools, SEARCH_TOP_N, selectRouteTools, toolSelectionMode } from "./ask-tools"
+import { coreSet, pickRouteTools, rankTools, SEARCH_TOP_N, selectRouteTools, startQueryEmbed, toolSelectionMode, toolVectorKey } from "./ask-tools"
 import { routeToolDeclarations, ROUTE_PREVIEW_TOOLS } from "./omnis-ask"
 import { OMNIS_TOOLS } from "./omnis-mcp"
 import { ASK_CORE_NAMES, ASK_PREVIEW_NAMES, ASK_READ_NAMES, TOOL_POLICY, type ToolPolicy } from "./tools/registry"
@@ -86,5 +86,38 @@ test("selectRouteTools — 임베딩 실패 · 시간 초과면 전부 싣는다
   })
   assert.equal(slow.fallback, "timeout")
   assert.equal(slow.tools.length, decls.length)
-  assert.ok(slow.ms < 250, `${slow.ms}ms`)
+  assert.ok(slow.ms.total < 250, `${slow.ms.total}ms`)
+})
+
+test("selectRouteTools — 미리 시작한 질문 임베딩을 쓰고 다시 부르지 않는다 · 단계별 시간을 남긴다", async () => {
+  let called = 0
+  const embed = async () => (called++, [[1, 0]])
+  const queryEmbed = startQueryEmbed(async () => [1, 0])
+  await queryEmbed.vector
+  const vectors = async () => new Map([["a1", [1, 0]], ["a2", [0, 1]], ["a3", [0.9, 0.1]]])
+  const r = await selectRouteTools("질문", decls, { mode: "core_search", embed, tenant: "t", core, vectors, queryEmbed, budgetMs: 1000 })
+  assert.equal(called, 0)
+  assert.equal(r.fallback, undefined)
+  assert.equal(typeof r.ms.total, "number")
+  assert.equal(typeof r.ms.embed, "number")
+  assert.equal(typeof r.ms.load, "number")
+  assert.equal(typeof r.ms.rank, "number")
+})
+
+test("selectRouteTools — 시간 초과면 그때까지 끝난 단계만 남긴다", async () => {
+  const queryEmbed = startQueryEmbed(async () => [1, 0])
+  await queryEmbed.vector
+  const r = await selectRouteTools("질문", decls, {
+    mode: "core_search", embed: async () => [[1]], tenant: "t", core, queryEmbed, budgetMs: 20,
+    vectors: () => new Promise((res) => setTimeout(() => res(new Map()), 200)),
+  })
+  assert.equal(r.fallback, "timeout")
+  assert.equal(typeof r.ms.embed, "number")
+  assert.equal(r.ms.load, undefined)
+})
+
+test("도구 벡터 캐시 키 — 회사 · 도구 글이 같으면 같고, 설명이 바뀌면 다르다", () => {
+  assert.equal(toolVectorKey(decls, "t"), toolVectorKey(decls.map((d) => ({ ...d })), "t"))
+  assert.notEqual(toolVectorKey(decls, "t"), toolVectorKey(decls, "u"))
+  assert.notEqual(toolVectorKey(decls, "t"), toolVectorKey([{ ...decls[0], description: "바뀜" }, ...decls.slice(1)], "t"))
 })

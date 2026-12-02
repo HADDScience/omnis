@@ -10,7 +10,8 @@
 //   sourceId "tool:<이름>")에 둔다(새 표를 만들지 않는다). 설명 해시가 같으면 다시 만들지 않는다.
 //   이 조각은 검색(search_knowledge)에 나오지 않는다 — OBJECT 조각은 등록 유형 키(types)로만 찾고 "tool" 은 유형이 아니다.
 // - 실패하면 전부 싣는다: 임베딩 호출이 실패하거나 500ms 를 넘으면 all 과 같다. 첫 질문이 도구 임베딩을 만드는 동안에도 그렇다.
-// - 캐시: 회사(currentTenant) + 도구 글 해시 + 코드 버전(VERCEL_GIT_COMMIT_SHA)을 키로 모듈 안에 둔다.
+// - 캐시: 회사(currentTenant) + 도구 글 해시를 키로 모듈(함수 인스턴스) 메모리에 둔다. 질문 경로는 요청 처음에 벡터 준비 ·
+//   질문 임베딩을 시작하고(사용자 · 권한 읽기와 병렬), 질문 임베딩은 search_knowledge 와 나눠 쓴다(lib/omnis-ask.ts).
 import { createHash } from "node:crypto"
 import { ASK_CORE_NAMES } from "@/lib/tools/registry"
 
@@ -76,23 +77,28 @@ export const coreSet = (): ReadonlySet<string> => new Set(ASK_CORE_NAMES)
 
 type Embed = (texts: string[], task: "RETRIEVAL_DOCUMENT" | "RETRIEVAL_QUERY", userId?: string) => Promise<number[][]>
 
-const vectorCache = new Map<string, Promise<Map<string, number[]>>>()
+/**
+ * 도구 벡터 캐시 — 회사 + 도구 글 전체의 해시가 키다. 함수 인스턴스가 다음 요청에 재사용되면(Fluid Compute) DB 를 다시 읽지 않는다.
+ * 도구 설명이 바뀌면 해시가 바뀌어 새로 읽는다(코드 버전은 키에 넣지 않는다 — 글이 같으면 벡터도 같다).
+ */
+const vectorCache = new Map<string, { at: number; p: Promise<Map<string, number[]>> }>()
+const VECTOR_CACHE_MAX = 4
 
 const TOOL_TYPE_KEY = "tool"
 const toolSourceId = (name: string) => `tool:${name}`
 
-/** 도구 벡터 — DB 의 tool 조각에서 읽고, 없거나 설명이 바뀐 것만 임베딩해 넣는다 */
+/** 도구 벡터 — DB 의 tool 조각에서 읽고, 없거나 설명이 바뀐 것만 임베딩해 넣는다. 벡터는 real[] 로 받는다(글로 받아 파싱하는 것보다 작고 빠르다) */
 async function loadToolVectors(decls: readonly Decl[], embed: Embed): Promise<Map<string, number[]>> {
   const { prisma } = await import("@/lib/db")
-  const rows = await prisma.$queryRaw<{ sourceId: string; contentHash: string; v: string }[]>`
-    SELECT "sourceId", "contentHash", "embedding"::text AS v FROM "EmbeddingChunk"
+  const rows = await prisma.$queryRaw<{ sourceId: string; contentHash: string; v: number[] }[]>`
+    SELECT "sourceId", "contentHash", "embedding"::real[] AS v FROM "EmbeddingChunk"
     WHERE "source" = 'OBJECT'::"EmbeddingSource" AND "typeKey" = ${TOOL_TYPE_KEY} AND "embedding" IS NOT NULL`
   const have = new Map(rows.map((r) => [r.sourceId, r]))
   const out = new Map<string, number[]>()
   const stale: Decl[] = []
   for (const d of decls) {
     const r = have.get(toolSourceId(d.name))
-    if (r && r.contentHash === textHash(toolText(d))) out.set(d.name, JSON.parse(r.v) as number[])
+    if (r && r.contentHash === textHash(toolText(d))) out.set(d.name, r.v)
     else stale.push(d)
   }
   if (stale.length) {
@@ -113,15 +119,36 @@ async function loadToolVectors(decls: readonly Decl[], embed: Embed): Promise<Ma
   return out
 }
 
+export const toolVectorKey = (decls: readonly Pick<Decl, "name" | "description">[], tenant: string) => `${tenant}:${textHash(decls.map(toolText).join("\n"))}`
+
+/** 이 인스턴스 메모리에 벡터가 이미 있나(다 읽은 것만) */
+export const toolVectorsCached = (decls: readonly Decl[], tenant: string) => vectorCache.has(toolVectorKey(decls, tenant))
+
 export function toolVectors(decls: readonly Decl[], embed: Embed, tenant: string): Promise<Map<string, number[]>> {
-  const key = `${tenant}:${process.env.VERCEL_GIT_COMMIT_SHA ?? "dev"}:${textHash(decls.map(toolText).join("\n"))}`
-  let p = vectorCache.get(key)
-  if (!p) {
-    p = loadToolVectors(decls, embed)
-    vectorCache.set(key, p)
-    p.catch(() => vectorCache.delete(key))
+  const key = toolVectorKey(decls, tenant)
+  const hit = vectorCache.get(key)
+  if (hit) return hit.p
+  const p = loadToolVectors(decls, embed)
+  vectorCache.set(key, { at: Date.now(), p })
+  p.catch(() => vectorCache.delete(key))
+  // 설명이 바뀐 옛 키는 버린다(인스턴스가 오래 살아도 커지지 않게)
+  if (vectorCache.size > VECTOR_CACHE_MAX) {
+    const oldest = [...vectorCache.entries()].sort((a, b) => a[1].at - b[1].at)[0][0]
+    if (oldest !== key) vectorCache.delete(oldest)
   }
   return p
+}
+
+/** 단계별 시간(ms) — meta.tools.ms 에 남는다. 다 끝나지 않은 단계는 없다(시간 초과) */
+export interface SelectionMs {
+  /** 고르기를 기다린 시간(예산 SELECT_BUDGET_MS 와 견준다) */
+  total: number
+  /** 질문 임베딩 — 시작부터 끝까지(고르기보다 먼저 시작했으면 그때부터) */
+  embed?: number
+  /** 도구 벡터 준비 — memory 면 이 인스턴스 캐시 */
+  load?: number
+  loadFrom?: "memory" | "db"
+  rank?: number
 }
 
 export interface Selection<T> {
@@ -129,12 +156,28 @@ export interface Selection<T> {
   mode: ToolSelection
   /** core_search 인데 전부 실은 까닭 */
   fallback?: "embed_failed" | "timeout"
-  ms: number
+  ms: SelectionMs
+}
+
+/** 미리 시작한 질문 임베딩 — 끝난 시각을 함께 잰다 */
+export interface StartedEmbed {
+  vector: Promise<number[]>
+  /** 끝났으면 걸린 시간 */
+  ms: () => number | undefined
+}
+
+export function startQueryEmbed(run: () => Promise<number[]>): StartedEmbed {
+  const t0 = performance.now()
+  let took: number | undefined
+  const vector = run().then((v) => ((took = Math.round(performance.now() - t0)), v))
+  vector.catch(() => undefined)
+  return { vector, ms: () => took }
 }
 
 /**
  * 질문 경로가 부른다 — mode 가 all 이면 그대로, core_search 면 핵심 + 상위 N.
  * 질문 임베딩 · 도구 벡터 준비가 실패하거나 budgetMs 를 넘으면 전부 싣는다(준비는 뒤에서 이어져 다음 질문부터 쓴다).
+ * queryEmbed 를 주면 그 임베딩을 쓴다(질문 경로가 요청 처음에 시작해 search_knowledge 와 나눠 쓴다).
  */
 export async function selectRouteTools<T extends Decl>(
   question: string,
@@ -146,30 +189,47 @@ export async function selectRouteTools<T extends Decl>(
     userId?: string
     budgetMs?: number
     core?: ReadonlySet<string>
+    queryEmbed?: StartedEmbed
     /** 도구 벡터 — 시험이 바꾼다. 기본은 DB 의 tool 조각(toolVectors) */
     vectors?: (decls: readonly T[]) => Promise<ReadonlyMap<string, readonly number[]>>
   }
 ): Promise<Selection<T>> {
   const t0 = performance.now()
   const mode = opts.mode ?? toolSelectionMode()
-  if (mode === "all") return { tools: [...all], mode, ms: 0 }
-  const ms = () => Math.round(performance.now() - t0)
-  const vectors = opts.vectors ? opts.vectors(all) : toolVectors(all, opts.embed, opts.tenant)
-  const work = Promise.all([vectors, opts.embed([question], "RETRIEVAL_QUERY", opts.userId).then((v) => v[0])])
+  if (mode === "all") return { tools: [...all], mode, ms: { total: 0 } }
+  const since = () => Math.round(performance.now() - t0)
+  const loadFrom = opts.vectors ? undefined : toolVectorsCached(all, opts.tenant) ? ("memory" as const) : ("db" as const)
+  let loadMs: number | undefined
+  const vectors = (opts.vectors ? opts.vectors(all) : toolVectors(all, opts.embed, opts.tenant)).then((v) => ((loadMs = since()), v))
+  const q = opts.queryEmbed ?? startQueryEmbed(() => opts.embed([question], "RETRIEVAL_QUERY", opts.userId).then((v) => v[0]))
+  const work = Promise.all([vectors, q.vector])
+  const stages = (): SelectionMs => ({
+    total: since(),
+    ...(q.ms() !== undefined ? { embed: q.ms() } : {}),
+    ...(loadMs !== undefined ? { load: loadMs } : {}),
+    ...(loadFrom ? { loadFrom } : {}),
+  })
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<"timeout">((r) => (timer = setTimeout(() => r("timeout"), opts.budgetMs ?? SELECT_BUDGET_MS)))
   try {
     const r = await Promise.race([work, late])
     if (r === "timeout") {
-      work.catch(() => undefined)
-      return { tools: [...all], mode, fallback: "timeout", ms: ms() }
+      const at = stages()
+      // 끝까지 간 시간은 로그로 남긴다(응답 meta 에는 시간 초과 때까지 끝난 단계만 있다)
+      work.then(
+        () => console.info("[ask-tools] 시간 초과 뒤 준비 끝", { ...at, embedDone: q.ms(), loadDone: loadMs, loadFrom }),
+        () => undefined
+      )
+      return { tools: [...all], mode, fallback: "timeout", ms: at }
     }
     const [vecs, qv] = r
+    const r0 = performance.now()
     const ranking = rankTools(qv, vecs, all.map((t) => t.name))
-    return { tools: pickRouteTools(all, opts.core ?? coreSet(), ranking), mode, ms: ms() }
+    const rank = Math.round(performance.now() - r0)
+    return { tools: pickRouteTools(all, opts.core ?? coreSet(), ranking), mode, ms: { ...stages(), rank } }
   } catch (e) {
     console.error("[ask-tools] 도구 고르기 실패 — 전부 싣는다", (e as Error).message)
-    return { tools: [...all], mode, fallback: "embed_failed", ms: ms() }
+    return { tools: [...all], mode, fallback: "embed_failed", ms: stages() }
   } finally {
     clearTimeout(timer)
   }

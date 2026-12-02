@@ -566,7 +566,12 @@ function l2normalize(v: number[]): number[] {
 export async function embedTexts(
   texts: string[],
   taskType: EmbedTaskType,
-  userId?: string
+  userId?: string,
+  /**
+   * recordInBackground — 사용량 기록(DB 쓰기)을 기다리지 않고 돌려준다. 한도 확인은 그대로 먼저 한다.
+   * 질문 경로의 질문 임베딩처럼 시간 예산이 짧은 곳에서 쓴다(기록은 같은 요청이 이어지는 동안 끝난다)
+   */
+  opts: { recordInBackground?: boolean } = {}
 ): Promise<number[][]> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) throw new Error("GEMINI_API_KEY가 설정되지 않았습니다")
@@ -606,35 +611,39 @@ export async function embedTexts(
       throw new Error("Gemini 임베딩 응답 형식 오류")
     }
 
-    const usage = data.usageMetadata
-    if (usage) {
-      try {
-        await recordGeminiUsage({
-          endpoint,
-          promptTokens: usage.promptTokenCount ?? usage.totalTokenCount ?? 0,
-          candidateTokens: 0,
-          totalTokens: usage.totalTokenCount ?? usage.promptTokenCount ?? 0,
-          userId,
-          model: GEMINI_EMBED_MODEL,
-        })
-      } catch (err) {
-        console.error("[gemini-usage] 임베딩 사용량 기록 실패", { endpoint, userId, err })
-      }
-    } else {
-      const estimated = estimateGeminiTokens(batch)
-      try {
-        await recordGeminiUsage({
-          endpoint,
-          promptTokens: estimated,
-          candidateTokens: 0,
-          totalTokens: estimated,
-          userId,
-          model: GEMINI_EMBED_MODEL,
-        })
-      } catch (err) {
-        console.error("[gemini-usage] 임베딩 추정 사용량 기록 실패", { endpoint, userId, err })
+    const record = async () => {
+      const usage = data.usageMetadata
+      if (usage) {
+        try {
+          await recordGeminiUsage({
+            endpoint,
+            promptTokens: usage.promptTokenCount ?? usage.totalTokenCount ?? 0,
+            candidateTokens: 0,
+            totalTokens: usage.totalTokenCount ?? usage.promptTokenCount ?? 0,
+            userId,
+            model: GEMINI_EMBED_MODEL,
+          })
+        } catch (err) {
+          console.error("[gemini-usage] 임베딩 사용량 기록 실패", { endpoint, userId, err })
+        }
+      } else {
+        const estimated = estimateGeminiTokens(batch)
+        try {
+          await recordGeminiUsage({
+            endpoint,
+            promptTokens: estimated,
+            candidateTokens: 0,
+            totalTokens: estimated,
+            userId,
+            model: GEMINI_EMBED_MODEL,
+          })
+        } catch (err) {
+          console.error("[gemini-usage] 임베딩 추정 사용량 기록 실패", { endpoint, userId, err })
+        }
       }
     }
+    if (opts.recordInBackground) void record()
+    else await record()
 
     for (const e of embeddings) out.push(l2normalize(e.values))
   }
