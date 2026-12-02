@@ -14,7 +14,7 @@
  * 멱등이다. 연혁은 dedupeKey, 인력·시장기업은 이름, 연도는 (연도, 단계) 로 upsert.
  * 설계와 결정: mydocs/plans/2026-09-14-company-context.md
  */
-// 쓴 쪽 = source(이식) — prisma 보다 먼저 둔다. 공통 층 트리거가 이식을 사람(screen)으로 세지 않게(lib/import-actor.ts)
+// 쓴 쪽 = source(이식) — prisma 보다 먼저 둔다. 옴니스 코어 트리거가 이식을 사람(screen)으로 세지 않게(lib/import-actor.ts)
 import "@/lib/import-actor-env"
 import { readFileSync, existsSync, readdirSync } from "fs"
 import { execFileSync } from "child_process"

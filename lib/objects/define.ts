@@ -1,4 +1,4 @@
-// 공통 층 유형 정의의 모양과 검사 — 데이터만 둔다(prisma · 서버 모듈을 들이지 않는다).
+// 옴니스 코어 유형 정의의 모양과 검사 — 데이터만 둔다(prisma · 서버 모듈을 들이지 않는다).
 // 1단계 정의의 정본은 코드다(lib/objects/types/*.ts). P2 의 objects:sync 가 이것을 DB 정의 표로 옮긴다.
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md §2-1 · §3
 //
@@ -133,7 +133,7 @@ export function defineType(def: Omit<TypeDef, "origin"> & { origin?: TypeDef["or
 export interface OptionDef {
   key: string
   label: string
-  /** 기존 enum · text 값 — 공통 층 입출력은 key, 기존 도구에 넘길 때만 이 값 */
+  /** 기존 enum · text 값 — 옴니스 코어 입출력은 key, 기존 도구에 넘길 때만 이 값 */
   legacyValue?: string
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 맞춤 화면 경로 diff 0 검사 — 공통 층 1단계 PR 이 맞춤 화면(IP · 국가과제 · CRM · 연혁)을 건드리지 않게 막는다.
+// 맞춤 화면 경로 diff 0 검사 — 옴니스 코어 1단계 PR 이 맞춤 화면(IP · 국가과제 · CRM · 연혁)을 건드리지 않게 막는다.
 // 경로 목록: scripts/guard-custom-screens.txt. 계획: mydocs/plans/2026-11-27-ontology-phase1.md §8
 //
 //   git diff --name-only origin/main...HEAD | node scripts/guard-custom-screens.mjs

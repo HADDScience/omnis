@@ -122,11 +122,11 @@ export async function GET(req: Request) {
   }
 
   try {
-    // 공통 층(P4) — 세 표의 변경을 값 이력 · 색인으로 옮기고, 색인을 지금 행과 대조한다.
+    // 옴니스 코어(P4) — 세 표의 변경을 값 이력 · 색인으로 옮기고, 색인을 지금 행과 대조한다.
     // 처음 한 번은 등록 유형 행 전부를 임베딩한다(수백 행, Gemini 임베딩 몇 번). 요청 밖 진입점이라 회사 한 겹으로 감싼다
     out.objects = { ok: true, ...(await runForTenant(DEFAULT_TENANT, runObjectUpkeep)) }
   } catch (e) {
-    console.error("[cron/daily] 공통 층 변경 처리 실패", e)
+    console.error("[cron/daily] 옴니스 코어 변경 처리 실패", e)
     out.objects = { ok: false }
   }
 

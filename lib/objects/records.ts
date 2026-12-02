@@ -1,4 +1,4 @@
-// 공통 층 근거 · 이력 · 제안 표(P3)의 값 목록 — 데이터만 둔다.
+// 옴니스 코어 근거 · 이력 · 제안 표(P3)의 값 목록 — 데이터만 둔다.
 // 마이그레이션 SQL 의 CHECK 와 같아야 한다(lib/objects/records.test.ts 가 대조한다).
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md §2-3 · §2-4 · §5
 
@@ -14,7 +14,7 @@ export type ProposalOp = (typeof PROPOSAL_OPS)[number]
 export const REVISION_OPS = ["create", "update", "delete", "widen", "revert"] as const
 export type RevisionOp = (typeof REVISION_OPS)[number]
 
-/** ObjectRevision.authorKind — ai(자동 반영) · human(공통 층에서 사람) · screen(맞춤 화면) · source(이식 스크립트) */
+/** ObjectRevision.authorKind — ai(자동 반영) · human(옴니스 코어에서 사람) · screen(맞춤 화면) · source(이식 스크립트) */
 export const AUTHOR_KINDS = ["ai", "human", "screen", "source"] as const
 export type AuthorKind = (typeof AUTHOR_KINDS)[number]
 

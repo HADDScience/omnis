@@ -1,4 +1,4 @@
-// lib/import-actor.ts — 이식 스크립트 연결에 omnis.actor_kind=source 를 단다(공통 층 P4 트리거가 읽는다)
+// lib/import-actor.ts — 이식 스크립트 연결에 omnis.actor_kind=source 를 단다(옴니스 코어 P4 트리거가 읽는다)
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import { test } from "node:test"

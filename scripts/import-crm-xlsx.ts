@@ -8,7 +8,7 @@
  *
  * 기관·담당자·HRP·제품·견적·샘플요청·출고·재고 전부를 옮긴다.
  */
-// 쓴 쪽 = source(이식) — prisma 보다 먼저 둔다. 공통 층 트리거가 이식을 사람(screen)으로 세지 않게(lib/import-actor.ts)
+// 쓴 쪽 = source(이식) — prisma 보다 먼저 둔다. 옴니스 코어 트리거가 이식을 사람(screen)으로 세지 않게(lib/import-actor.ts)
 import "../lib/import-actor-env"
 import { readFileSync } from "fs"
 import * as XLSX from "xlsx"

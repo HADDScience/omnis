@@ -9,7 +9,7 @@
  * externalKey 로 upsert 하니 다시 돌려도 행이 늘지 않는다. 담당자는 처음 만들 때만 넣는다.
  * 사람이 옴니스에서 고친 인증 상태 · 결정 단계 · 사유 · 메모(ActivityLog 에 남은 것)는 다시 이식해도 덮지 않는다.
  */
-// 쓴 쪽 = source(이식) — prisma 보다 먼저 둔다. 공통 층 트리거가 이식을 사람(screen)으로 세지 않게(lib/import-actor.ts)
+// 쓴 쪽 = source(이식) — prisma 보다 먼저 둔다. 옴니스 코어 트리거가 이식을 사람(screen)으로 세지 않게(lib/import-actor.ts)
 import "@/lib/import-actor-env"
 import { existsSync, readdirSync, readFileSync, statSync } from "fs"
 import { DatabaseSync } from "node:sqlite"

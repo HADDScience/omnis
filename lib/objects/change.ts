@@ -1,4 +1,4 @@
-// 변경 이벤트(ObjectChange)를 공통 층 말로 바꾸는 순수 함수 — 색인 글 · 공개 범위 · 값 이력. prisma 를 들이지 않는다.
+// 변경 이벤트(ObjectChange)를 옴니스 코어 말로 바꾸는 순수 함수 — 색인 글 · 공개 범위 · 값 이력. prisma 를 들이지 않는다.
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md §2-3 · §2-4 · §6. 시험: lib/objects/change.test.ts
 import type { FieldDef, OptionSetDef, TypeDef } from "./define"
 import type { AuthorKind } from "./records"
@@ -32,7 +32,7 @@ const INDEX_MAX = 4000
 const ymd = (v: unknown) => (typeof v === "string" ? v.slice(0, 10) : v instanceof Date ? v.toISOString().slice(0, 10) : String(v))
 const won = (v: unknown) => `${Number(v).toLocaleString("ko-KR")}원`
 
-/** 칼럼 값 → 공통 층 값. 고르기 칸은 기존 값(GRANT)을 선택지 키(grant)로 바꾼다. 모르는 기존 값은 그대로 둔다 */
+/** 칼럼 값 → 옴니스 코어 값. 고르기 칸은 기존 값(GRANT)을 선택지 키(grant)로 바꾼다. 모르는 기존 값은 그대로 둔다 */
 export function toFieldValue(f: FieldDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>): unknown {
   if (raw === null || raw === undefined) return null
   if (f.dataType === "option" && f.optionSetKey) {
