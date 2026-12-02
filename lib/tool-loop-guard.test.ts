@@ -10,6 +10,7 @@ import {
   finalizeTimeoutMs,
   MIN_CALL_MS,
   timeCause,
+  timerDelayMs,
   wrapUpInstruction,
 } from "./tool-loop-guard"
 
@@ -39,6 +40,44 @@ test("타임아웃 — 보통 호출은 마무리 몫을 남기고, 마무리 �
   assert.equal(callTimeoutMs(c, 45_000), 20_000)
   assert.equal(finalizeTimeoutMs(c, 45_000), 29_000)
   assert.equal(callTimeoutMs({ now, maxLlmMs: 0, maxToolTurnMs: 0 }, 45_000), 45_000)
+})
+
+test("타이머 값 — 정수로 내리고, 1ms 도 없거나 수가 아니면 null", () => {
+  assert.equal(timerDelayMs(38_296.2785), 38_296)
+  assert.equal(timerDelayMs(1.9), 1)
+  for (const bad of [0.4, 0, -1, -0.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) assert.equal(timerDelayMs(bad), null, String(bad))
+})
+
+test("재현(2026-12-02 운영 RangeError) — 소수 마감 · 소수 호출 시간이어도 타임아웃은 정수라 AbortSignal.timeout 이 받는다", () => {
+  // 운영에서 던진 값: 38296.278… · 44214.609… — 마감이 Date.now() - (performance.now() - t0) + 예산 으로 소수였다
+  const c = { now, deadlineAt: now + 46_296.2785005, maxLlmMs: 4_123.456, maxToolTurnMs: 812.5 }
+  const call = callTimeoutMs(c, 45_000)
+  const fin = finalizeTimeoutMs(c, 45_000)
+  assert.equal(call, 38_296)
+  assert.equal(fin, 45_000)
+  for (const ms of [call, fin]) {
+    assert.ok(Number.isInteger(ms))
+    assert.doesNotThrow(() => AbortSignal.timeout(ms as number))
+  }
+  // 고치기 전 식은 그대로 소수를 넘겨 던졌다
+  assert.throws(() => AbortSignal.timeout(c.deadlineAt - c.now - Math.max(c.maxLlmMs, MIN_CALL_MS)), RangeError)
+})
+
+test("지난 마감 · 수가 아닌 마감 — 예외 대신 null(남은 시간 없음)로 그 단계를 끝낸다", () => {
+  const past = { now, deadlineAt: now - 2_500.75, maxLlmMs: 3_000.1, maxToolTurnMs: 0 }
+  assert.equal(callTimeoutMs(past, 45_000), null)
+  assert.equal(finalizeTimeoutMs(past, 45_000), null)
+  // 마감 직전 — 마무리 몫(8초)을 빼면 남는 게 없다 → 이번 호출은 하지 않는다. 마무리는 1초를 남기고 할 수 있다
+  const tight = { now, deadlineAt: now + 7_999.9, maxLlmMs: 500, maxToolTurnMs: 0 }
+  assert.equal(callTimeoutMs(tight, 45_000), null)
+  assert.equal(finalizeTimeoutMs(tight, 45_000), 6_999)
+  // 1초가 안 남으면 마무리도 하지 않는다
+  assert.equal(finalizeTimeoutMs({ now, deadlineAt: now + 999.9, maxLlmMs: 0, maxToolTurnMs: 0 }, 45_000), null)
+  // 시계가 깨져도(NaN) 던지지 않는다
+  const broken = { now: Number.NaN, deadlineAt: now + 30_000, maxLlmMs: 0, maxToolTurnMs: 0 }
+  assert.equal(callTimeoutMs(broken, 45_000), null)
+  assert.equal(finalizeTimeoutMs(broken, 45_000), null)
+  assert.equal(callTimeoutMs({ now, deadlineAt: now + 30_000, maxLlmMs: Number.NaN, maxToolTurnMs: 0 }, 45_000), null)
 })
 
 test("마무리 가능 — 시간이 거의 없으면 모델 없이 묶는다", () => {

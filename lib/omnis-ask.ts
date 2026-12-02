@@ -548,7 +548,8 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
   const history = opts.history ?? []
   const loop = await runGeminiToolLoop(routeSystemPrompt(today, user.name, history.length > 0), question, tools, runOne, {
     model, thinking, endpoint: opts.endpoint ?? "omnisAsk.route", userId, history,
-    deadlineAt: Date.now() - (performance.now() - t0) + (opts.timeBudgetMs ?? ASK_TIME_BUDGET_MS),
+    // 정수 ms — 타이머 값으로 이어진다(lib/tool-loop-guard.ts timerDelayMs 가 한 번 더 막는다)
+    deadlineAt: Math.floor(Date.now() - (performance.now() - t0) + (opts.timeBudgetMs ?? ASK_TIME_BUDGET_MS)),
     // 실행당 상한은 두지 않는다 — 사람별 · 회사 예산에서 남은 몫만 본다(작업지시자 결정 2026-12-02)
     budgetLeftKrw: async () => (await budgetLeftFor(userId)).krw,
   })

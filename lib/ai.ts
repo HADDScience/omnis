@@ -18,6 +18,7 @@ import {
   fallbackAnswer,
   finalizeTimeoutMs,
   timeCause,
+  timerDelayMs,
   wrapUpInstruction,
   type LoopClock,
   type ToolTraceItem,
@@ -912,6 +913,8 @@ export async function runGeminiToolLoop(
   /** 모델 한 번. 일시 오류(503 · 429)는 다시 시도한다 */
   const callModel = async (body: string, timeoutMs: number): Promise<GeminiPart[]> => {
     const t0 = performance.now()
+    // AbortSignal.timeout 은 정수만 받는다(소수면 RangeError). 부르는 쪽이 남은 시간 없음(null)을 먼저 거르므로 여기 값은 늘 양수다
+    const signalMs = timerDelayMs(timeoutMs) ?? GEMINI_TIMEOUT_MS
     let res: Response | undefined
     let lastErr = ""
     for (let attempt = 0; attempt < 6; attempt++) {
@@ -919,7 +922,7 @@ export async function runGeminiToolLoop(
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body,
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(signalMs),
       })
       if (res.ok) break
       lastErr = await res.text()
@@ -963,10 +966,12 @@ export async function runGeminiToolLoop(
    * 마무리도 못 하면(시간 · 예산 부족, 호출 실패) 찾은 결과를 그대로 묶는다
    */
   const wrapUp = async (cause: WrapUpCause, budgetOk: boolean): Promise<ToolLoopResult> => {
-    if (budgetOk && canFinalizeInTime(clock())) {
+    // 마무리 호출에 줄 시간이 없으면(null) 모델 없이 묶는다
+    const finalizeMs = budgetOk && canFinalizeInTime(clock()) ? finalizeTimeoutMs(clock(), GEMINI_TIMEOUT_MS) : null
+    if (finalizeMs !== null) {
       contents[contents.length - 1].parts.push({ text: wrapUpInstruction(cause) })
       try {
-        const text = textOf(await callModel(bodyOf("NONE"), finalizeTimeoutMs(clock(), GEMINI_TIMEOUT_MS)))
+        const text = textOf(await callModel(bodyOf("NONE"), finalizeMs))
         if (text) return done(text, { wrappedUp: { cause, by: "model" } })
       } catch (err) {
         console.error("[tool-loop] 마무리 호출 실패 — 찾은 결과를 그대로 돌려준다", { endpoint, cause, err: String(err).slice(0, 300) })
@@ -994,9 +999,12 @@ export async function runGeminiToolLoop(
       await assertGeminiUsageAllowed({ endpoint, userId: opts.userId, estimatedTokens: estimated })
     }
 
+    // 마무리 몫을 빼고 이번 호출에 줄 시간이 없으면(null) 부르지 않고 찾은 결과로 마무리한다
+    const timeoutMs = step > 1 ? callTimeoutMs(clock(), GEMINI_TIMEOUT_MS) : GEMINI_TIMEOUT_MS
+    if (timeoutMs === null) return wrapUp("time", true)
     let parts: GeminiPart[]
     try {
-      parts = await callModel(body, step > 1 ? callTimeoutMs(clock(), GEMINI_TIMEOUT_MS) : GEMINI_TIMEOUT_MS)
+      parts = await callModel(body, timeoutMs)
     } catch (err) {
       // 마감에 맞추려 줄인 타임아웃에 걸렸으면 찾은 결과로 마무리한다. 다른 오류는 그대로 던진다
       if (step > 1 && opts.deadlineAt !== undefined && err instanceof Error && err.name === "TimeoutError") return wrapUp("time", true)
