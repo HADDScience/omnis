@@ -519,12 +519,30 @@ export const recordType = defineType({
 | F. 저장 | `Proposal` 과 `Evidence` 를 함께 쓴다 | — | — |
 | G. 판단 · 자동 승인 | 사람이 한 목록에서 채택 · 수정 · 거절한다. 유형의 `autoApply` 기준을 넘은 묶음만 자동 반영한다 | — | — |
 
-- 모델 구성은 결정 기록 Q8: 단계 B lite + 단계 C flash, AI 예산 항목 `classify` 월 상한 $3.
+- 모델 구성은 결정 기록 Q8: 단계 B lite + 단계 C flash, AI 예산 항목 `classify`. 월 상한 $3 은 2026-12-02 결정으로 회사 예산으로 바꿨다(§5-1).
 - 출력 토큰 상한은 단계 B 1,024, 단계 C 768. 잘린 응답은 다시 보내지 않고 버린다(한국어 반복 루프).
 - `"other"` 는 저장하지 않고 주마다 건수만 센다. 새 유형을 만들 근거가 된다.
 - **옛 제안 표는 `Proposal` 로 옮긴다**(Q1 (b)). P7 이 옛 PENDING 행 이전과 연혁 · 카드 제안 판단 화면 교체를 함께 한다.
 - **첫 새 분류는 연혁 · 실적(`record`) 추가다**(Q2). 채팅 · 메일에서 수상 · 선정 · 전시 참가 · MOU 체결 · 인증 취득 같은
   회사 실적이 생기는 순간을 잡아 연혁 추가를 제안한다.
+
+### 5-1. 분류 구현 (P8, 2026-12-02)
+
+| 무엇 | 어디 · 값 |
+|---|---|
+| 코드 | `lib/objects/classify/` — `config`(env) · `filter`(A · 묶음) · `prompts`(B · C) · `source`(읽기만, db 를 받는다) · `pipeline`(A~E, DB 에 쓰지 않음) · `store`(F · G · 실행 기록 · 하루 기록) · `index`(`runClassify`) |
+| 스위치 | `OMNIS_CLASSIFY = off`(기본) \| `dry` \| `on`. dry 는 제안을 만들지 않고 실행 기록만 남긴다. on 이면 daily cron 의 옛 하루치 연혁 추출(`proposeRecordsFromChat`)을 대신한다. off · dry 에서는 옛 추출이 그대로 돈다 |
+| 원천 | 전사방 글(업무 글 포함, `PUBLIC_MESSAGE_WHERE`). 최근 `OMNIS_CLASSIFY_LOOKBACK_DAYS`(14)일 — 카톡 이식은 옛 날짜로 들어오므로 시간 창 대신 「지난 실행이 본 글」 을 건너뛴다 |
+| 모델 | B `OMNIS_CLASSIFY_PICK_MODEL`(없으면 `GEMINI_LITE_MODEL`, 기본 lite) · C `OMNIS_CLASSIFY_FILL_MODEL`(없으면 `GEMINI_MODEL`, 기본 flash) · 생각 `OMNIS_CLASSIFY_THINKING`(MINIMAL) |
+| 근거 대조 | 칸마다 `{value, n, quote}`. 서버가 인용을 원문에서 찾고(P7 `messageEvidence`) 못 찾은 칸은 버린다. 제목 인용을 못 찾으면 후보째 버린다(인용 불일치). 종류는 판단값이라 인용이 없어도 받는다 |
+| 같은 것 | 있는 연혁 · 판단한 제안과 같은 사건(`isSameEvent`)이면 건너뛴다. **대기 제안과 같으면 새 제안을 만들고 옛 것을 `superseded` 로 묶는다** |
+| 하루 상한 | `OMNIS_CLASSIFY_DAILY_PROPOSALS`(10) — 한국 날짜로 분류가 만든 제안 수. 넘은 후보는 `capped` 로 센다 |
+| 비용 | `AiUsage.feature = "classify"`(사람 없음) — 회사 월 예산에 들어간다. **실행당 상한은 두지 않는다**(2026-12-02 결정 「편리성 먼저」, Q8 의 월 $3 대신 회사 예산). 회사 월 예산을 넘었으면 돌지 않는다. 실행 비용이 큰 실행 기준을 넘으면 큰 실행 기록(`kind = classify`)에 남는다 |
+| 기록 | 실행마다 `ActivityLog(entity CLASSIFY, action classify.run)` — 단계별 건수 · 비용 · 버린 까닭 · 칸별 인용 불일치 · 표본 60건 · 본 글. 하루마다 `classify.daily`(어제 한국 날짜, 비용 · 호출 · 제안 · 인용 불일치). 활동 목록에는 보이지 않는다(`PRIVATE_ACTIVITY_ENTITIES`) |
+| 시간 | daily cron 300초 안에서 뒤 단계 몫 90초를 남긴다. 못 본 묶음은 본 글에 넣지 않아 다음 날 이어서 본다 |
+| 건식 스크립트 | `scripts/classify-dry.ts` — 글을 `CLASSIFY_READ_URL` 에서 READ ONLY 트랜잭션 한 번으로 읽고, 사용량 · 기록은 `DATABASE_URL`(운영이면 멈춘다)에 쓴다 |
+
+**켜는 순서(2026-12-02 결정):** 머지 → (승인 뒤) 운영 env `dry` 1주 → 비용 · 건수 · 표본 30건 보고 → 승인 → `on`. env 를 바꾸는 것도 승인 뒤에 한다.
 
 ---
 

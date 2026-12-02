@@ -4,6 +4,7 @@ import { NextResponse } from "next/server"
 
 import { flushVisits } from "@/lib/website-visits"
 import { proposeRecordsFromChat } from "@/lib/record-proposals"
+import { classifyConfig, recordClassifyDay, runClassify } from "@/lib/objects/classify"
 import { runDailyKpis } from "@/lib/kpi"
 import { syncWorksCalendars } from "@/lib/caldav/sync"
 import { purgeUiEvents } from "@/lib/ui-metrics/server"
@@ -61,15 +62,37 @@ export async function GET(req: Request) {
     out.visits = { ok: false }
   }
 
-  try {
-    // 26시간 — 크론이 시(hour) 안 어디서 돌든 틈이 생기지 않게 겹쳐 본다. 겹친 부분은 중복 대조가 거른다
-    const until = new Date()
-    const r = await proposeRecordsFromChat(new Date(until.getTime() - 26 * 3600_000), until)
-    console.log(`[cron/daily] 연혁 후보 — 대화 ${r.messages}건 → 제안 ${r.created}건`, r.skipped)
-    out.records = { ok: true, ...r }
-  } catch (e) {
-    console.error("[cron/daily] 연혁 후보 실패", e)
-    out.records = { ok: false }
+  // 옴니스 코어 분류(OMNIS_CLASSIFY) — on 이면 아래 옛 하루치 연혁 추출을 대신한다. off · dry 에서는 옛 추출이 그대로 돈다
+  const classifyMode = classifyConfig().mode
+  if (classifyMode !== "on") {
+    try {
+      // 26시간 — 크론이 시(hour) 안 어디서 돌든 틈이 생기지 않게 겹쳐 본다. 겹친 부분은 중복 대조가 거른다
+      const until = new Date()
+      const r = await proposeRecordsFromChat(new Date(until.getTime() - 26 * 3600_000), until)
+      console.log(`[cron/daily] 연혁 후보 — 대화 ${r.messages}건 → 제안 ${r.created}건`, r.skipped)
+      out.records = { ok: true, ...r }
+    } catch (e) {
+      console.error("[cron/daily] 연혁 후보 실패", e)
+      out.records = { ok: false }
+    }
+  }
+  if (classifyMode !== "off") {
+    try {
+      // 크론 300초 안에서 — 뒤 단계 몫으로 90초를 남긴다. 못 본 묶음은 다음 날 이어서 본다
+      const r = await runClassify({ trigger: "chat_daily", deadline: startedAt + maxDuration * 1000 - 90_000 })
+      console.log(`[cron/daily] 분류 ${classifyMode} — ${r.skipped ?? r.result?.messages + "건"}`, r.result?.outcomes ?? {}, r.applied ?? "")
+      out.classify = { ok: true, runId: r.runId, skipped: r.skipped, outcomes: r.result?.outcomes ?? null, costKrw: r.result?.costKrw.total ?? 0, applied: r.applied }
+    } catch (e) {
+      console.error("[cron/daily] 분류 실패", e)
+      out.classify = { ok: false }
+    }
+    try {
+      // 어제(한국 날짜) 분류 비용 · 건수를 남긴다 — 이미 남겼으면 건너뛴다
+      const d = await recordClassifyDay(new Date(Date.now() - 86_400_000))
+      if (d) console.log(`[cron/daily] 분류 하루 ${d.day} — 호출 ${d.calls} · ${d.costKrw}원 · 제안 ${d.proposals}`)
+    } catch (e) {
+      console.error("[cron/daily] 분류 하루 기록 실패", e)
+    }
   }
 
   try {

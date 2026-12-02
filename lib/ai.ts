@@ -111,6 +111,20 @@ export interface CallGeminiOptions {
    * (03-relevance-filter.md, 2026-11-26 — MINIMAL 에서 생각 토큰 0)
    */
   thinkingLevel?: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH"
+  /** 출력 토큰 상한(기본 8192). 분류(lib/objects/classify)는 단계마다 작게 준다 */
+  maxOutputTokens?: number
+  /** 응답 한 번의 끝난 까닭 · 토큰 · 비용 — 실행 단위로 비용을 모으거나 잘린 응답(MAX_TOKENS)을 버릴 때 쓴다 */
+  onResult?: (r: GeminiCallResult) => void
+}
+
+export interface GeminiCallResult {
+  model: string
+  /** STOP · MAX_TOKENS · SAFETY … (없으면 "") */
+  finishReason: string
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  costKrw: number
 }
 
 export async function callGemini(
@@ -122,7 +136,7 @@ export async function callGemini(
 ): Promise<string> {
   const apiKey = process.env.GEMINI_API_KEY
   if (!apiKey) throw new Error("GEMINI_API_KEY가 설정되지 않았습니다")
-  const maxOutputTokens = 8192
+  const maxOutputTokens = opts.maxOutputTokens ?? 8192
   const model = opts.model ?? DEFAULT_MODEL
   const url = geminiUrl(model)
 
@@ -177,6 +191,24 @@ export async function callGemini(
   const data = await res.json()
   const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? ""
   const usage = data.usageMetadata
+  if (opts.onResult) {
+    const row = geminiAiUsageRow({
+      endpoint,
+      model,
+      promptTokens: usage?.promptTokenCount ?? 0,
+      candidateTokens: usage?.candidatesTokenCount ?? 0,
+      totalTokens: usage?.totalTokenCount ?? 0,
+      cachedTokens: usage?.cachedContentTokenCount ?? 0,
+    })
+    opts.onResult({
+      model,
+      finishReason: String(data.candidates?.[0]?.finishReason ?? ""),
+      inputTokens: row.inputTokens,
+      outputTokens: row.outputTokens,
+      cachedTokens: row.cachedInputTokens,
+      costKrw: Number(row.costKrw),
+    })
+  }
 
   if (usage) {
     try {

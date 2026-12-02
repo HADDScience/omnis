@@ -34,7 +34,7 @@ export const LOGIN_ENTITY = "auth.login"
 export const ADMIN_AUDIT_ENTITY = "admin"
 /** 활동 기록 화면·API 에 내보내지 않는 entity. 인증 흔적 · 관리자 감사 기록은 남이 볼 것이 아니다 */
 // AI_RUN — 큰 실행 기록(질문 원문 · 비용, lib/ai-budget.ts). 관리자 AI 예산 화면만 읽는다
-export const PRIVATE_ACTIVITY_ENTITIES = [LOGIN_ENTITY, "auth.password", "auth.code", ADMIN_AUDIT_ENTITY, "onboarding.seen", "AI_RUN"]
+export const PRIVATE_ACTIVITY_ENTITIES = [LOGIN_ENTITY, "auth.password", "auth.code", ADMIN_AUDIT_ENTITY, "onboarding.seen", "AI_RUN", "CLASSIFY"]
 
 const digest = (v: string) => createHash("sha256").update(v).digest("hex").slice(0, 32)
 export const accountKey = (name: string) => `acct:${digest(normalizeLoginName(name).toLowerCase())}`

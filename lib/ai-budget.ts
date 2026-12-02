@@ -122,11 +122,12 @@ export const BIG_RUN_ENTITY = "AI_RUN"
 export const BIG_RUN_ACTION = "ai.big_run"
 
 export interface BigRun {
-  /** agent(앱 AI 실행) · ask(질문하기 · MCP ask_omnis · 옴니스 방 읽기) */
-  kind: "agent" | "ask"
+  /** agent(앱 AI 실행) · ask(질문하기 · MCP ask_omnis · 옴니스 방 읽기) · classify(옴니스 코어 분류, 사람 없음) */
+  kind: "agent" | "ask" | "classify"
   /** AgentRun.id · OmnisQuery.id(없으면 null) */
   refId: string | null
-  userId: string
+  /** 분류처럼 사람 없이 도는 실행은 null */
+  userId: string | null
   question: string
   model: string
   turns: number
@@ -179,6 +180,6 @@ export async function listBigRuns(take = 50): Promise<BigRunRow[]> {
   })
   return rows.map((r) => {
     const m = (r.metadata ?? {}) as unknown as BigRun & { thresholdKrw?: number }
-    return { ...m, id: r.id, at: r.createdAt.toISOString(), name: r.user?.name ?? "(없는 계정)", thresholdKrw: m.thresholdKrw ?? 0 }
+    return { ...m, id: r.id, at: r.createdAt.toISOString(), name: r.user?.name ?? (r.userId ? "(없는 계정)" : "(자동 작업)"), thresholdKrw: m.thresholdKrw ?? 0 }
   })
 }

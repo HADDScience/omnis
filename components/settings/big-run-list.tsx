@@ -7,7 +7,7 @@ import type { BigRunRow } from "@/lib/ai-budget"
  * 큰 실행 기록(lib/ai-budget.ts recordBigRun) — 실행 하나의 비용이 기준을 넘은 때의 상황.
  * 줄을 누르면 질문 · 도구 · 토큰을 펼친다. 관리자 AI 예산 화면만 쓴다.
  */
-const KIND = { agent: "앱 AI", ask: "질문" } as const
+const KIND = { agent: "앱 AI", ask: "질문", classify: "분류" } as const
 const won = (n: number) => `${Math.round(n).toLocaleString("ko-KR")}원`
 const sec = (ms: number) => (ms >= 60_000 ? `${Math.floor(ms / 60_000)}분 ${Math.round((ms % 60_000) / 1000)}초` : `${(ms / 1000).toFixed(1)}초`)
 const kst = (iso: string) => new Date(iso).toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 16)
