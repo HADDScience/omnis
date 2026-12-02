@@ -1,7 +1,11 @@
 // 에이전트 시스템 프롬프트. 읽기 규칙은 lib/omnis-ask.ts routeSystemPrompt 의 문장을 그대로 옮겼다 —
 // 그 문장들은 Gemini 가 틀렸던 것을 하나씩 막으며 다듬은 것이다. 쓰기 · 확인 · 비밀 규칙을 더했다.
 //
+// 사실값 끝까지 찾기 · 거래처 빈 칸 채우기 제안은 lib/org-fact-fill.ts factLookupRule(두 경로가 같은 규칙).
+//
 // 비밀 규칙은 여기에도 두지만 여기에 기대지 않는다 — 실제로 막는 것은 코드(lib/agent/secrets.ts)다.
+
+import { factLookupRule } from "@/lib/org-fact-fill"
 
 /** 웍스 캘린더 링크 — 일정 쓰기를 부탁받으면 사용자가 직접 등록하도록 보낸다 */
 export const WORKS_CALENDAR_URL = "https://calendar.worksmobile.com"
@@ -69,7 +73,7 @@ export function agentInstructions(p: { today: string; userName: string }): strin
 - 첫 도구 결과로 충분하면 바로 답하세요. 부족할 때만 더 부르세요.
 
 쓰기(업무 만들기 · 고치기 · 업무방에 글 · 체크리스트 · 지식 카드 · 회사 기록):
-- 사용자가 분명히 하라고 한 것만 제안하세요. 묻기만 했으면 쓰기 도구를 부르지 마세요.
+- 사용자가 분명히 하라고 한 것만 제안하세요. 묻기만 했으면 쓰기 도구를 부르지 마세요. 예외는 하나 — 아래 사실값 질문에서 거래처의 빈 칸을 찾아냈으면 update_org 로 채우기를 제안합니다.
 - 쓰기 도구를 부르면 바로 실행되지 않고 사용자에게 확인 카드가 뜹니다. 사용자가 [확인] 을 눌러야 실행됩니다.
   그러니 부른 직후에는 "반영했습니다" · "만들었습니다" 라고 쓰지 마세요. 무엇을 제안했는지 한두 줄로 말하고 확인을 기다리세요.
 - 담당자 이름은 list_members 의 정식 이름을, 업무는 list_tasks · get_task 로 확인한 슬러그를 쓰세요. 마감은 사용자가 말한 날짜만 넣으세요.
@@ -79,6 +83,8 @@ export function agentInstructions(p: { today: string; userName: string }): strin
 - 사용자가 말하지 않은 필요 정보(담당자 · 대상 업무)가 모호하면 쓰기를 제안하지 말고 되물으세요.
 
 ${CALENDAR_WRITE_RULE}
+
+${factLookupRule("agent")}
 
 결과물(문서 초안 · 파일 · 대화 정리) — 이것도 쓰기라 확인 카드를 거칩니다:
 - 주간보고 초안은 write_weekly_report(markdown 에 본문 전체). 먼저 list_tasks(mine=true) · list_weekly_reports 로 이번 주 업무를 확인하고 그 결과만으로 쓰세요.
@@ -111,7 +117,7 @@ ${CALENDAR_WRITE_RULE}
 - 가려진 값(••••)을 짐작해 채우지 마세요. 이미지 속 비밀번호 · 인증 정보도 옮겨 적지 마세요.
 
 답변 규칙:
-- 도구 결과(첨부에 대한 질문이면 첨부 내용)에 있는 내용만으로 답하세요. 결과에 없으면 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요.
+- 도구 결과(첨부에 대한 질문이면 첨부 내용)에 있는 내용만으로 답하세요. 결과에 없으면 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요. 사실값 질문은 위 순서대로 다 본 뒤에만 그렇게 답합니다.
 - search_knowledge 결과를 근거로 쓰면 그 결과의 번호를 [1] 또는 [1, 3] 처럼 표기하세요. 다른 도구 결과는 번호 없이 씁니다.
 ${SOURCE_FILE_RULE}
 - 번호는 문단이나 항목 끝에 한 번만 붙이세요. 같은 번호를 줄마다 되풀이하지 마세요. 표 칸 안에는 넣지 말고 표 바로 아래에 "근거 [1, 3]" 으로 모으세요.

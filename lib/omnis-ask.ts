@@ -14,9 +14,10 @@ import { listCases, listOpenTurns } from "@/lib/ip-data"
 import type { OmnisTurn } from "@/lib/omnis-history"
 import { seoulDayLabel } from "@/lib/calendar/time"
 import { CALENDAR_WRITE_RULE, SOURCE_FILE_RULE } from "@/lib/agent/prompt"
+import { factLookupRule, FACT_LOOKUP_TOOLS, isFactQuestion } from "@/lib/org-fact-fill"
 import { sourceFactSuffixes } from "@/lib/source-messages"
 import { ASK_PREVIEW_NAMES, ASK_READ_NAMES } from "@/lib/tools/registry"
-import { selectRouteTools, type ToolSelection } from "@/lib/ask-tools"
+import { coreSet, selectRouteTools, type ToolSelection } from "@/lib/ask-tools"
 import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
 import { audienceViewer } from "@/lib/objects/viewer"
 import { currentTenant } from "@/lib/tenant"
@@ -384,8 +385,10 @@ ${withHistory ? HISTORY_RULE : ""}
 
 ${CALENDAR_WRITE_RULE}
 
+${factLookupRule("ask")}
+
 답변 규칙:
-- 도구 결과에 있는 내용만으로 답하세요. 옴니스와 NAS(search_nas) 모두에서 못 찾았을 때만, 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요.
+- 도구 결과에 있는 내용만으로 답하세요. 옴니스와 NAS(search_nas) 모두에서 못 찾았을 때만, 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요. 사실값 질문은 위 순서대로 다 본 뒤에만 그렇게 답합니다.
 - search_knowledge 결과를 근거로 쓰면 그 결과의 번호를 [1] 또는 [1, 3] 처럼 표기하세요. 다른 도구 결과는 번호 없이 씁니다.
 ${SOURCE_FILE_RULE}
 - 번호는 문단이나 항목 끝에 한 번만 붙이세요. 같은 번호를 줄마다 되풀이하지 마세요. 표 칸 안에는 넣지 말고 표 바로 아래에 "근거 [1, 3]" 으로 모으세요.
@@ -452,6 +455,14 @@ export function routeToolDeclarations(omnisTools: readonly { name: string; descr
 }
 
 /**
+ * 「핵심 + 검색」 에서 늘 싣는 도구 — 레지스트리 핵심에, 사실값 질문(주소 · 연락처 · 택배 …)이면 끝까지 찾는 흐름의 도구
+ * (거래처 · 세금계산서 · NAS · update_org 미리보기)를 더한다. 검색 상위 N 에 들지 못하면 그 차례를 밟을 수 없어서다(lib/org-fact-fill.ts)
+ */
+export function routeCore(question: string): ReadonlySet<string> {
+  return isFactQuestion(question) ? new Set([...coreSet(), ...FACT_LOOKUP_TOOLS]) : coreSet()
+}
+
+/**
  * 도구 라우팅 — 모델이 필요한 자료만 도구로 꺼내 답한다.
  * 검색(search_knowledge)은 여기서 직접 처리한다: 출처 목록에 청크 메타가 필요해서다.
  * 나머지 도구는 MCP 서버(lib/omnis-mcp)의 runTool 을 그대로 쓴다 — 화면과 MCP 가 같은 길.
@@ -466,7 +477,7 @@ export async function askOmnisRoute(question: string, userId: string, opts: Rout
   const thinking = opts.thinking ?? (model.startsWith("gemini-2.5") ? { budget: 0 } : { level: "low" as const })
 
   const all = routeToolDeclarations(OMNIS_TOOLS)
-  const selection = await selectRouteTools(question, all, { embed: embedTexts, tenant: currentTenant(), userId })
+  const selection = await selectRouteTools(question, all, { embed: embedTexts, tenant: currentTenant(), userId, core: routeCore(question) })
   const tools: GeminiFunctionDeclaration[] = selection.tools
   // 옴니스 코어 읽기 · 검색은 묻는 사람이 아니라 답을 볼 수 있는 구성원 모두의 교집합으로 본다(답이 여러 사람 앞에 붙는다)
   const audience = await audienceViewer()

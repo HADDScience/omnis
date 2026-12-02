@@ -127,6 +127,7 @@ import { CERT_STAGE } from "@/lib/tools/defs-grants"
 import { PUBLIC_FILE_WHERE, visibleFileWhere } from "@/lib/file-access"
 import { listCalendarText } from "@/lib/calendar/agent-tool"
 import { findVisibleFile } from "@/lib/file-access-server"
+import { orgEmptyFieldsHint } from "@/lib/org-fact-fill"
 import {
   TOOLS as IP_TOOLS,
   INSTRUCTIONS as IP_INSTRUCTIONS,
@@ -3039,8 +3040,11 @@ export async function runTool(
       const out: string[] = []
       for (const o of orgs) {
         out.push(
-          `# ${o.name} (${o.code} · ${o.type}) · org_id=${o.id}${o.address ? ` · ${o.address}` : ""}${o.note ? `\n${o.note}` : ""}`
+          `# ${o.name} (${o.code} · ${o.type}) · org_id=${o.id}${o.address ? ` · ${o.address}` : ""}${o.bizRegNo ? ` · 사업자번호 ${o.bizRegNo}` : ""}${o.note ? `\n${o.note}` : ""}`
         )
+        // 빈 칸을 「없음」 으로 읽고 끝내지 않게(2026-12-02 에스에스엘 주소) — lib/org-fact-fill.ts
+        const emptyHint = orgEmptyFieldsHint(o, o.contacts.length)
+        if (emptyHint) out.push(emptyHint)
         if (o.contacts.length)
           out.push(
             "담당자:",
