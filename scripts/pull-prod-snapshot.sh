@@ -9,7 +9,7 @@
 # 방향은 **프로덕션 → 로컬** 한쪽뿐이다. 반대로 도는 일이 없도록 대상 URL 을
 # 먼저 찍고, 로컬이 아니면 멈춘다.
 #
-# 받은 뒤 scripts/mask-snapshot.sql 로 내용을 가린다. 글자 수와 구조는 그대로라
+# 받은 뒤 푸시 구독(PushSubscription · PushPresence)을 비우고(--raw 도), scripts/mask-snapshot.sql 로 내용을 가린다. 글자 수와 구조는 그대로라
 # 목록·스크롤·성능은 원본과 같이 보이고, 노트북에는 운영 원문이 남지 않는다.
 #
 #   pnpm db:snapshot            마스킹 (기본값)
@@ -51,6 +51,11 @@ echo "     $(wc -l < "$DUMP" | tr -d ' ') 줄 · $(du -h "$DUMP" | cut -f1)"
 
 echo "2/4  로컬에 넣는 중..."
 docker exec -i omnis-db-local psql -q -U omnis -d omnis -v ON_ERROR_STOP=0 < "$DUMP" > /dev/null 2>&1 || true
+
+# 푸시 구독은 --raw 여도 지운다. 남겨 두면 로컬 서버가 운영 사람들의 실제 기기로 푸시를 보낼 수 있다
+# (2026-12-02 복제 DB + 로컬 VAPID 키로 옴니스 답 알림이 사용자 Mac 에 떴다). 발송 자체도 lib/push-env.ts 가 운영에서만 연다
+echo "     푸시 구독 · 사용 중 기기 비우는 중..."
+docker exec -i omnis-db-local psql -q -U omnis -d omnis -v ON_ERROR_STOP=1 -c 'DELETE FROM "PushSubscription"; DELETE FROM "PushPresence";'
 
 if [ "$MASK" = 1 ]; then
   echo "3/4  내용 가리는 중..."
