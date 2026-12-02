@@ -46,17 +46,35 @@ export function canFinalizeInTime(c: LoopClock): boolean {
   return c.deadlineAt - c.now >= Math.min(Math.max(c.maxLlmMs, MIN_CALL_MS), MIN_CALL_MS * 2) * 0.75
 }
 
-/** 보통 호출의 타임아웃 — 기본 타임아웃과 「마무리 한 번 몫을 남긴 남은 시간」 중 짧은 것 */
-export function callTimeoutMs(c: LoopClock, defaultMs: number): number {
-  if (c.deadlineAt === undefined) return defaultMs
-  const reserve = Math.max(c.maxLlmMs, MIN_CALL_MS)
-  return Math.max(1_000, Math.min(defaultMs, c.deadlineAt - c.now - reserve))
+/**
+ * 타이머(AbortSignal.timeout · setTimeout)에 넘길 값 — 정수 ms 로 내린다. 1ms 도 안 남았거나 수가 아니면(NaN · ±Infinity) null.
+ * AbortSignal.timeout 은 소수를 받으면 RangeError 를 던진다(2026-12-02 운영: 마감 시각이 performance.now 로 계산돼 소수였다).
+ */
+export function timerDelayMs(ms: number): number | null {
+  if (!Number.isFinite(ms)) return null
+  const n = Math.floor(ms)
+  return n >= 1 ? n : null
 }
 
-/** 마무리 호출의 타임아웃 — 남은 시간에서 1초를 남긴다 */
-export function finalizeTimeoutMs(c: LoopClock, defaultMs: number): number {
-  if (c.deadlineAt === undefined) return defaultMs
-  return Math.max(1_000, Math.min(defaultMs, c.deadlineAt - c.now - 1_000))
+/** 마감까지 남은 시간에서 reserve 를 뺀 값을 타이머 값으로 — 남은 시간이 없으면 null(그 단계를 끝낸다) */
+function boundedTimeout(c: LoopClock, defaultMs: number, reserve: number): number | null {
+  if (c.deadlineAt === undefined) return timerDelayMs(defaultMs)
+  const left = c.deadlineAt - c.now - reserve
+  if (!Number.isFinite(left) || left <= 0) return null
+  return timerDelayMs(Math.max(1_000, Math.min(defaultMs, left)))
+}
+
+/**
+ * 보통 호출의 타임아웃 — 기본 타임아웃과 「마무리 한 번 몫을 남긴 남은 시간」 중 짧은 것(정수 ms).
+ * 마무리 몫을 빼고 남는 시간이 없으면 null — 부르지 말고 마무리한다
+ */
+export function callTimeoutMs(c: LoopClock, defaultMs: number): number | null {
+  return boundedTimeout(c, defaultMs, Math.max(c.maxLlmMs, MIN_CALL_MS))
+}
+
+/** 마무리 호출의 타임아웃 — 남은 시간에서 1초를 남긴다(정수 ms). 남는 시간이 없으면 null — 모델 없이 묶는다 */
+export function finalizeTimeoutMs(c: LoopClock, defaultMs: number): number | null {
+  return boundedTimeout(c, defaultMs, 1_000)
 }
 
 /** 마무리 호출에 붙이는 지시 — 도구를 끈 채로 보낸다 */
