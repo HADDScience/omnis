@@ -36,8 +36,17 @@ test.describe("폰", () => {
       await page.locator(PILL).first().waitFor({ timeout: 30_000 })
       await expect(page.locator(`${NAV}:visible`), name).toHaveCount(0)
       await expect(page.locator(BACK).first(), name).toBeVisible()
-      // 입력창 칸 8px 위에 뜬다. 맨 아래까지 칸이 닿으므로 옛 nav 자리가 비지 않는다
-      await expect.poll(() => bottomOf(page), name).toBe(844 - 8)
+      if (name !== "옴니스") {
+        // 입력창 칸 8px 위에 뜬다. 맨 아래까지 칸이 닿으므로 옛 nav 자리가 비지 않는다
+        await expect.poll(() => bottomOf(page), name).toBe(844 - 8)
+      } else {
+        // 옴니스 방은 입력창 바로 아래 상태 줄(#302)이 그 8px 자리를 이어받아 맨 아래까지 닿고, 입력창은 상태 줄 바로 위에 붙는다
+        const status = page.locator("section [data-agent-status]").first()
+        await expect(status, name).toBeVisible()
+        await expect.poll(() => status.evaluate((el) => el.getBoundingClientRect().bottom), name).toBe(844)
+        const statusTop = await status.evaluate((el) => el.getBoundingClientRect().top)
+        expect(Math.abs(statusTop - (await bottomOf(page))), `${name} 상태 줄이 입력창 바로 아래`).toBeLessThanOrEqual(8)
+      }
 
       await page.reload()
       await page.locator(PILL).first().waitFor({ timeout: 30_000 })
