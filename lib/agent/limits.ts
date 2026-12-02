@@ -1,4 +1,4 @@
-// 실행당 상한 — 원(비용)과 컨텍스트 창. 턴 수로는 자르지 않는다. 순수 함수 — Workflow 안에서 stopWhen · prepareStep 으로 부른다.
+// 실행의 상한 — 원(사람별 · 회사 예산에서 남은 몫, lib/agent/budget-limits.ts)과 컨텍스트 창. 턴 수로는 자르지 않는다. 순수 함수 — Workflow 안에서 stopWhen · prepareStep 으로 부른다.
 // 시험: lib/agent/limits.test.ts
 import { costOf } from "@/lib/ai-pricing"
 import type { AgentLimits } from "@/lib/ai-models"
@@ -38,8 +38,8 @@ export function spentWith(prior: Spent, modelKey: string, steps: StepUsage[]): S
 }
 
 /** 다음 모델 호출을 하면 안 되는가(이미 넘었다). 상한에 닿은 이유, 아니면 null — 마무리 호출조차 못 할 때의 마지막 안전장치 */
-export function limitReason(spent: Spent, limits: Pick<AgentLimits, "maxKrw">): string | null {
-  if (spent.krw >= limits.maxKrw) return `비용 상한(${limits.maxKrw}원)`
+export function limitReason(spent: Spent, limits: Pick<AgentLimits, "maxKrw" | "label">): string | null {
+  if (spent.krw >= limits.maxKrw) return limits.label || "AI 예산"
   return null
 }
 
@@ -52,7 +52,7 @@ export const CONTEXT_WRAP_RATIO = 0.85
  * 마무리할 까닭(사람이 읽는 말), 아니면 null
  */
 export function wrapUpReason(spent: Spent, lastStepKrw: number, lastInputTokens: number, limits: AgentLimits): string | null {
-  if (spent.krw + lastStepKrw * 2 >= limits.maxKrw) return `비용 상한(${limits.maxKrw}원)`
+  if (spent.krw + lastStepKrw * 2 >= limits.maxKrw) return limits.label || "AI 예산"
   if (lastInputTokens >= limits.contextTokens * CONTEXT_WRAP_RATIO) return `대화 길이(컨텍스트 ${limits.contextTokens.toLocaleString("ko-KR")} 토큰)`
   return null
 }
@@ -74,5 +74,5 @@ export function wrapUpNote(reason: string): string {
 }
 
 export function limitMessage(reason: string, spent: Spent): string {
-  return `실행 상한에 닿아 여기서 멈췄습니다 — ${reason}. 지금까지 모델 ${spent.turns}회 · 약 ${spent.krw.toFixed(1)}원을 썼습니다. 정리하지 못한 항목은 못 찾음입니다 — 범위를 나눠 다시 요청해 주세요.`
+  return `${reason}에 닿아 여기서 멈췄습니다. 이번 실행에서 모델 ${spent.turns}회 · 약 ${spent.krw.toFixed(1)}원을 썼습니다. 정리하지 못한 항목은 못 찾음입니다.`
 }

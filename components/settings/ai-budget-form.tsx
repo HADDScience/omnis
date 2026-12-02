@@ -15,16 +15,17 @@ interface Person { id: string; name: string }
 export function AiBudgetForm({
   initial, people, defaults, basis,
 }: {
-  initial: { userDailyKrw: number; monthlyKrw: number; users: Record<string, number>; recipients: string[] }
+  initial: { userDailyKrw: number; monthlyKrw: number; bigRunKrw: number; users: Record<string, number>; recipients: string[] }
   people: Person[]
   /** env 기본값 — 안내용 */
-  defaults: { userDailyKrw: number; monthlyKrw: number }
+  defaults: { userDailyKrw: number; monthlyKrw: number; bigRunKrw: number }
   /** 원 → 대화 수 환산(최근 30일 실측) */
   basis: RunCostBasis
 }) {
   const router = useRouter()
   const [daily, setDaily] = useState(String(initial.userDailyKrw))
   const [monthly, setMonthly] = useState(String(initial.monthlyKrw))
+  const [bigRun, setBigRun] = useState(String(initial.bigRunKrw))
   const [users, setUsers] = useState<Record<string, string>>(Object.fromEntries(Object.entries(initial.users).map(([k, v]) => [k, String(v)])))
   const [recipients, setRecipients] = useState<string[]>(initial.recipients)
   const [saving, setSaving] = useState(false)
@@ -33,7 +34,7 @@ export function AiBudgetForm({
   const valid = (v: string) => Number.isInteger(toNum(v)) && toNum(v) > 0
 
   async function save() {
-    if (!valid(daily) || !valid(monthly)) return toast.error("상한은 0보다 큰 원 단위 숫자로 적어 주세요")
+    if (!valid(daily) || !valid(monthly) || !valid(bigRun)) return toast.error("상한은 0보다 큰 원 단위 숫자로 적어 주세요")
     const bad = Object.entries(users).find(([, v]) => v.trim() !== "" && !valid(v))
     if (bad) return toast.error("사람별 상한은 비우거나 0보다 큰 숫자로 적어 주세요")
     setSaving(true)
@@ -44,6 +45,7 @@ export function AiBudgetForm({
         body: JSON.stringify({
           userDailyKrw: toNum(daily),
           monthlyKrw: toNum(monthly),
+          bigRunKrw: toNum(bigRun),
           users: Object.fromEntries(Object.entries(users).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, toNum(v)])),
           recipients,
         }),
@@ -72,6 +74,11 @@ export function AiBudgetForm({
           <Input inputMode="numeric" value={monthly} onChange={(e) => setMonthly(e.target.value)} className="h-11 md:h-9" aria-describedby="monthly-hint" />
           {valid(monthly) && <RunsHint krw={toNum(monthly)} basis={basis} lead={`월 ${toNum(monthly).toLocaleString("ko-KR")}원 ≈`} />}
           <span id="monthly-hint" className="text-xs text-muted-foreground">기본 {defaults.monthlyKrw.toLocaleString("ko-KR")}원 · 80% · 100% 에 알림</span>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          <span className="font-medium">큰 실행 기록 기준(원)</span>
+          <Input inputMode="numeric" value={bigRun} onChange={(e) => setBigRun(e.target.value)} className="h-11 md:h-9" aria-describedby="big-run-hint" />
+          <span id="big-run-hint" className="text-xs text-muted-foreground">기본 {defaults.bigRunKrw.toLocaleString("ko-KR")}원</span>
         </label>
       </div>
 

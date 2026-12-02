@@ -1,3 +1,4 @@
+import { GeminiQuotaError } from "@/lib/gemini-usage"
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { auth } from "@/lib/auth"
@@ -53,6 +54,8 @@ export async function POST(req: NextRequest) {
   try {
     return NextResponse.json(await askOmnis(question, session.user.id))
   } catch (err) {
+    // 사람별 · 회사 AI 예산(또는 Gemini 일일 한도)에 닿았다 — 사람에게 보일 문장으로
+    if (err instanceof GeminiQuotaError) return apiError(429, err.userMessage)
     console.error("[omnis/ask] 오류", err)
     return apiError(500, "답변 생성 중 오류가 발생했습니다")
   }

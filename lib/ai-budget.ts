@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db"
 import { readSetting, writeSetting } from "@/lib/app-settings"
 import { kstDayStart } from "@/lib/agent/quota"
 import {
-  budgetDefaults, budgetRefusal, kstDayKey, kstMonthStart, mergeBudget, runCostBasis, userDailyLimit,
+  budgetDefaults, budgetLeft, budgetRefusal, kstDayKey, kstMonthStart, mergeBudget, runCostBasis, userDailyLimit,
   type BudgetBlock, type BudgetSettings, type RunCostBasis,
 } from "@/lib/ai-budget-rules"
 
@@ -106,4 +106,79 @@ export async function usageReport(opts: { userId?: string } = {}, now = new Date
     people: [...people.values()].sort((a, b2) => b2.monthKrw - a.monthKrw),
     basis,
   }
+}
+
+/** 이 사람이 지금 더 쓸 수 있는 돈 — 오늘 남은 예산 · 회사 이번 달 남은 예산 중 작은 것(실행 중 상한, lib/ai-budget-rules.ts budgetLeft) */
+export async function budgetLeftFor(userId: string, now = new Date()): Promise<{ krw: number; label: string }> {
+  const [b, used] = await Promise.all([loadBudget(), spentNow(userId, now)])
+  return budgetLeft(used, b, userId)
+}
+
+// ─── 큰 실행 기록 ─────────────────────────────────────────────────
+// 실행 하나의 비용이 기준(ai_budget.bigRunKrw, 기본 500원) 이상이면 그 당시 상황을 ActivityLog 에 남긴다(새 표 없이).
+// entity AI_RUN 은 활동 피드에서 빠진다(lib/login-guard.ts PRIVATE_ACTIVITY_ENTITIES) — 질문 원문이 들어 있어서다. 관리자 AI 예산 화면만 읽는다.
+
+export const BIG_RUN_ENTITY = "AI_RUN"
+export const BIG_RUN_ACTION = "ai.big_run"
+
+export interface BigRun {
+  /** agent(앱 AI 실행) · ask(질문하기 · MCP ask_omnis · 옴니스 방 읽기) */
+  kind: "agent" | "ask"
+  /** AgentRun.id · OmnisQuery.id(없으면 null) */
+  refId: string | null
+  userId: string
+  question: string
+  model: string
+  turns: number
+  /** 도구 이름 → 부른 횟수 */
+  tools: Record<string, number>
+  inputTokens: number
+  outputTokens: number
+  cachedTokens: number
+  costKrw: number
+  ms: number
+  /** 끝난 까닭 — done · 예산 · 시간 · 컨텍스트 · 사용자 중지 · 오류 … */
+  endReason: string
+}
+
+/** 기준 이상이면 남긴다. 기록이 실패해도 실행에는 영향을 주지 않는다 */
+export async function recordBigRun(r: BigRun): Promise<boolean> {
+  try {
+    const b = await loadBudget()
+    if (r.costKrw < b.bigRunKrw) return false
+    await prisma.activityLog.create({
+      data: {
+        userId: r.userId,
+        action: BIG_RUN_ACTION,
+        entity: BIG_RUN_ENTITY,
+        entityId: r.refId,
+        title: `큰 실행 ${Math.round(r.costKrw).toLocaleString("ko-KR")}원 · ${r.question.slice(0, 80)}`,
+        metadata: { ...r, question: r.question.slice(0, 2000), costKrw: Math.round(r.costKrw * 10) / 10, thresholdKrw: b.bigRunKrw },
+      },
+    })
+    return true
+  } catch (err) {
+    console.error("[ai-budget] 큰 실행 기록 실패", err)
+    return false
+  }
+}
+
+export interface BigRunRow extends BigRun {
+  id: string
+  at: string
+  name: string
+  thresholdKrw: number
+}
+
+export async function listBigRuns(take = 50): Promise<BigRunRow[]> {
+  const rows = await prisma.activityLog.findMany({
+    where: { entity: BIG_RUN_ENTITY, action: BIG_RUN_ACTION },
+    orderBy: { createdAt: "desc" },
+    take,
+    include: { user: { select: { name: true } } },
+  })
+  return rows.map((r) => {
+    const m = (r.metadata ?? {}) as unknown as BigRun & { thresholdKrw?: number }
+    return { ...m, id: r.id, at: r.createdAt.toISOString(), name: r.user?.name ?? "(없는 계정)", thresholdKrw: m.thresholdKrw ?? 0 }
+  })
 }

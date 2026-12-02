@@ -252,6 +252,10 @@ const planBudget: Planner = async (args, caller) => {
     next.userDailyKrw = Number(args.user_daily_krw)
     changes.push({ label: "사람마다 하루", before: won(b.userDailyKrw), after: won(next.userDailyKrw) })
   }
+  if (has(args, "big_run_krw") && Number(args.big_run_krw) !== b.bigRunKrw) {
+    next.bigRunKrw = Number(args.big_run_krw)
+    changes.push({ label: "큰 실행 기록 기준", before: won(b.bigRunKrw), after: won(next.bigRunKrw) })
+  }
   if (has(args, "monthly_krw") && Number(args.monthly_krw) !== b.monthlyKrw) {
     next.monthlyKrw = Number(args.monthly_krw)
     changes.push({ label: "회사 월", before: won(b.monthlyKrw), after: won(next.monthlyKrw) })
@@ -283,8 +287,8 @@ const planBudget: Planner = async (args, caller) => {
     ...(changes.length === 0 ? { problem: "바뀌는 것이 없습니다" } : !parsed.success ? { problem: parsed.error.issues[0]?.message ?? "잘못된 값입니다" } : {}),
     run: async () => {
       if (!parsed.success) return { ok: false, error: "잘못된 값입니다" }
-      const { recipients: rs, ...budget } = parsed.data
-      await saveBudget(budget, caller.userId)
+      const { recipients: rs, bigRunKrw, ...rest } = parsed.data
+      await saveBudget({ ...rest, bigRunKrw: bigRunKrw ?? b.bigRunKrw }, caller.userId)
       await saveRecipientIds(rs, caller.userId)
       await writeActivity({ userId: caller.userId, action: "ai_budget.saved", entity: "AppSetting", entityId: "ai_budget", title: "AI 비용 상한 저장" }).catch(() => {})
       return { ok: true, text: "저장했습니다 — 바로 적용됩니다." }

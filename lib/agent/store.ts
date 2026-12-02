@@ -8,7 +8,9 @@ import { checkBudgetAlertsSoon } from "@/lib/ai-budget-alerts"
 import type { Prisma } from "@/generated/prisma/client"
 import { writeActivity } from "@/lib/api"
 import { getSystemUserId } from "@/lib/system-user"
-import { agentLimits, modelFor, modelKey, type AgentLimits, type ModelChoice } from "@/lib/ai-models"
+import { modelFor, modelKey, type AgentLimits, type ModelChoice } from "@/lib/ai-models"
+import { agentLimitsFor } from "./budget-limits"
+import { recordAgentBigRun } from "./big-run"
 import { costOf } from "@/lib/ai-pricing"
 import type { AskSource } from "@/lib/omnis-ask"
 import { agentInstructions } from "./prompt"
@@ -24,6 +26,13 @@ import { dispatchAgentPushSafe } from "@/lib/chat-push"
 import { noticeRunEnd } from "@/lib/omnis-mention-notice"
 import { seoulDayLabel } from "@/lib/calendar/time"
 import { modeInstructions, parseAgentPermissionMode, routeWrites, toolsForMode } from "./permission-mode"
+
+
+/** 실행이 끝났다 — 사람 방 안내(@옴니스) + 큰 실행이면 기록(lib/agent/big-run.ts) */
+async function endRun(run: { id: string; roomId: string; userId: string }, status: "DONE" | "LIMIT" | "FAILED" | "STOPPED", answer?: string) {
+  await noticeRunEnd(run, status, answer)
+  await recordAgentBigRun(run.id, status)
+}
 
 export interface AgentContext {
   ok: true
@@ -59,7 +68,7 @@ export async function loadContext(runId: string): Promise<AgentContext | { ok: f
   const [vendor, ...rest] = run.model.split(":")
   const base = modelFor("agent")
   const model: ModelChoice = { vendor: vendor as ModelChoice["vendor"], model: rest.join(":"), reasoning: base.reasoning }
-  const limits = agentLimits()
+  const limits = await agentLimitsFor(run.userId, Number(run.costKrw))
   return {
     ok: true,
     messages: run.messages as unknown as ModelMessage[],
@@ -171,7 +180,7 @@ async function saveStopped(
     stoppedMessageId = await postOmnisMessage(run.roomId, lastText, saved.id)
   }
   await prisma.agentRun.update({ where: { id: run.id }, data: { ...base, stoppedMessageId } })
-  await noticeRunEnd(run, "STOPPED")
+  await endRun(run, "STOPPED")
   return { autoContinue: false, status: "STOPPED" }
 }
 
@@ -223,7 +232,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
 
   if (pass.error) {
     await prisma.agentRun.update({ where: { id: runId }, data: { ...base, status: "FAILED", error: pass.error.slice(0, 2000) } })
-    await noticeRunEnd(run, "FAILED")
+    await endRun(run, "FAILED")
     return { autoContinue: false, status: "FAILED" }
   }
 
@@ -267,7 +276,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
     const noPending = drafts.every((d) => d.status !== "PENDING")
     const nextMessages = [...messages, approvalResponses(drafts)]
     // 누를 것 없이 이어 갈 때 — 다만 상한에 닿았으면 멈춘다
-    const reason = noPending ? limitReason(spent, agentLimits()) : null
+    const reason = noPending ? limitReason(spent, await agentLimitsFor(run.userId, spent.krw)) : null
     const target = !noPending ? "AWAITING_APPROVAL" : reason ? "LIMIT" : "RUNNING"
     const claimed = await moveFromRunning(
       runId,
@@ -280,7 +289,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
     if (target === "LIMIT") {
       await postOmnisMessage(run.roomId, limitMessage(reason!, spent))
       await dispatchAgentPushSafe({ roomId: run.roomId, userId: run.userId, kind: "limit", text: limitMessage(reason!, spent) })
-      await noticeRunEnd(run, "LIMIT")
+      await endRun(run, "LIMIT")
       return { autoContinue: false, status: "LIMIT" }
     }
     if (target === "RUNNING") return { autoContinue: true, status: "RUNNING" }
@@ -293,12 +302,12 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
 
   // 모델이 도구를 더 부르려던 참에 stopWhen(상한)에 걸려 멈췄다
   const last = pass.steps.at(-1)
-  const reason = limitReason(spent, agentLimits())
+  const reason = limitReason(spent, await agentLimitsFor(run.userId, spent.krw))
   if (last?.finishReason === "tool-calls" && reason) {
     await prisma.agentRun.update({ where: { id: runId }, data: { ...base, status: "LIMIT" } })
     await postOmnisMessage(run.roomId, [lastText, limitMessage(reason, spent)].filter(Boolean).join("\n\n"))
     await dispatchAgentPushSafe({ roomId: run.roomId, userId: run.userId, kind: "limit", text: lastText || limitMessage(reason, spent) })
-    await noticeRunEnd(run, "LIMIT")
+    await endRun(run, "LIMIT")
     return { autoContinue: false, status: "LIMIT" }
   }
 
@@ -326,7 +335,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
   await postOmnisMessage(run.roomId, answer, saved.id)
   await prisma.agentRun.update({ where: { id: runId }, data: { ...base, status: "DONE" } })
   await dispatchAgentPushSafe({ roomId: run.roomId, userId: run.userId, kind: "answer", text: answer })
-  await noticeRunEnd(run, "DONE", answer)
+  await endRun(run, "DONE", answer)
   return { autoContinue: false, status: "DONE" }
 }
 

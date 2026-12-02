@@ -3,6 +3,7 @@
 //
 // 답은 지금의 읽기 도구(lib/omnis-ask.ts askOmnisRoute)가 만든다. 쓰기 도구 · 확인 카드는 3단계다.
 // 옴니스 글의 작성자는 시스템 계정(id "system"), 출처는 OmnisQuery 에 있고 글이 omnisQueryId 로 가리킨다.
+import { GeminiQuotaError } from "@/lib/gemini-usage"
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
 import { askOmnisRoute, OMNIS_ROOM_TIME_BUDGET_MS, type AskSource } from "@/lib/omnis-ask"
@@ -129,7 +130,8 @@ export async function askInOmnisRoom(input: {
     return {
       ok: false,
       status: limit ? 429 : 502,
-      error: limit ? "오늘 AI 사용 한도에 닿았습니다. 내일 다시 물어 주세요" : "답을 만들지 못했습니다. 잠시 뒤 다시 물어 주세요",
+      // 사람별 · 회사 예산이면 어느 예산인지 그 문장을 그대로(lib/omnis-ask.ts askBudgetGate)
+      error: err instanceof GeminiQuotaError ? err.userMessage : limit ? "오늘 AI 사용 한도에 닿았습니다. 내일 다시 물어 주세요" : "답을 만들지 못했습니다. 잠시 뒤 다시 물어 주세요",
       question: shape(question),
     }
   }
