@@ -10,6 +10,7 @@ import {
   CONC_MAX, CONC_MIN, concText, gelShortWarning, lotMl, mlText, parseConc, parseMl, variantLabel,
 } from "@/lib/crm-gel"
 import { ORG_TYPE_LABEL, QUOTE_STATUS_LABEL, quoteTotals, SHIPMENT_KIND_LABEL, SHIPMENT_STATUS_LABEL } from "@/lib/crm"
+import { orgFactNote } from "@/lib/org-fact-fill"
 import {
   kstToday, normalizeOrgName, pickOrg, productLabel, rankOrgs, resolveProduct, stockText, stockWarning, variantProductLabel,
   type ProductRow,
@@ -100,7 +101,8 @@ export const CRM_WRITE_TOOLS = [
   {
     name: "update_org",
     description:
-      "CRM 기관 정보를 고친다 — 이름 · 종류 · 주소 · 비고 · 청구처. 준 칸만 바뀐다. 기관은 find_org 의 코드(ORG001)로 고른다. " + PREVIEW_RULE,
+      "CRM 기관 정보를 고친다 — 이름 · 종류 · 주소 · 비고 · 청구처. 준 칸만 바뀐다. 기관은 find_org 의 코드(ORG001)로 고른다. " +
+      "거래처에 비어 있던 주소 등을 사내 검색 · NAS 에서 찾았으면 address 와 evidence(근거)로 채우기를 제안한다 — 칸이 없는 값은 note_add. " + PREVIEW_RULE,
     inputSchema: {
       type: "object",
       properties: {
@@ -108,7 +110,9 @@ export const CRM_WRITE_TOOLS = [
         name: { type: "string", description: "새 이름" },
         org_type: ORG_TYPE,
         address: { type: "string", description: "주소" },
-        note: { type: "string", description: "비고" },
+        note: { type: "string", description: "비고 — 비고 전체를 이 값으로 바꾼다. 덧붙이려면 note_add" },
+        note_add: { type: "string", description: "비고 끝에 덧붙일 줄 — 기관에 칸이 없는 값(사업자번호 · 계좌 · 대표 연락처 · 다른 사무소 주소). 기존 비고는 그대로 둔다" },
+        evidence: { type: "string", description: "다른 곳에서 찾은 값을 채울 때 근거 — 사진(글 날짜 · 보낸 사람) · NAS 파일 경로 · 글 바로가기. 비고 끝에 「근거(주소, 날짜 옴니스가 찾음): …」 줄로 붙는다" },
         billing_org: { type: "string", description: "청구처(세금계산서를 받는 기관) — 기관 코드 · 이름. 'none' 이면 비운다(자기 자신)" },
         confirm: CONFIRM,
       },
@@ -661,7 +665,7 @@ export async function planCrmWrite(name: CrmWriteToolName, args: Record<string, 
     case "update_sample": return planUpdateSample(args, port, now)
     case "delete_sample": return planDeleteSample(args, port)
     case "create_org": return planCreateOrg(args, port)
-    case "update_org": return planUpdateOrg(args, port)
+    case "update_org": return planUpdateOrg(args, port, now)
     case "record_stock": return planStock(args, port, now)
     case "record_production": return planProduction(args, port, now)
     case "update_production": return planUpdateProduction(args, port, now)
@@ -874,7 +878,7 @@ async function planCreateOrg(args: Record<string, unknown>, port: CrmPort): Prom
   }
 }
 
-async function planUpdateOrg(args: Record<string, unknown>, port: CrmPort): Promise<CrmPlan> {
+async function planUpdateOrg(args: Record<string, unknown>, port: CrmPort, now = new Date()): Promise<CrmPlan> {
   const T = "CRM 기관 고치기"
   const ref = str(args.org)
   if (!ref) return fail(T, "(기관 없음)", "org(고칠 기관)가 비어 있습니다 — find_org 로 찾으세요.")
@@ -903,6 +907,18 @@ async function planUpdateOrg(args: Record<string, unknown>, port: CrmPort): Prom
     const v = str(args[k]).slice(0, max)
     if (v !== (o[k] ?? "")) { input[k] = v || null; changes.push({ label, before: o[k] || "(없음)", after: v || "(비움)" }) }
   }
+  // 다른 곳에서 찾은 값을 채울 때 — 칸이 없는 값(note_add)과 근거(evidence)를 비고 뒤에 덧붙인다(lib/org-fact-fill.ts)
+  if (has(args, "note_add") || has(args, "evidence")) {
+    const base = "note" in input ? ((input.note as string | null) ?? "") : (o.note ?? "")
+    const filled = changes.filter((c) => c.label !== "비고").map((c) => c.label)
+    const next = orgFactNote(base, { add: str(args.note_add), evidence: str(args.evidence), filled, today: kstToday(now) })
+    if (next !== null && next !== base) {
+      const prev = changes.findIndex((c) => c.label === "비고")
+      if (prev >= 0) changes.splice(prev, 1)
+      input.note = next
+      changes.push({ label: "비고", before: o.note || "(없음)", after: next })
+    }
+  }
   if (has(args, "billing_org")) {
     const cur = o.billingOrgId ? orgs.find((x) => x.id === o.billingOrgId) : null
     if (NONE.test(str(args.billing_org))) {
@@ -920,7 +936,7 @@ async function planUpdateOrg(args: Record<string, unknown>, port: CrmPort): Prom
       }
     }
   }
-  if (changes.length === 0) return fail(T, target, "바뀌는 것이 없습니다 — 고칠 칸(name · org_type · address · note · billing_org)을 주세요.")
+  if (changes.length === 0) return fail(T, target, "바뀌는 것이 없습니다 — 고칠 칸(name · org_type · address · note · note_add · evidence · billing_org)을 주세요.")
   return {
     title: T, target, changes,
     risk: "CRM 기관 정보가 바뀌고 활동 기록에 내 이름으로 남습니다. 이 기관의 견적 · 샘플 · 계산서 화면에 새 값이 보입니다.",
