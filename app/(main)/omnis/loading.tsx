@@ -1,5 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton"
-import { HeaderSkeleton } from "@/components/ui/page-skeleton"
+import { Header } from "@/components/layout/header"
 
 /**
  * 아카이브(HADD DB) 첫 화면: 가운데 제목 · 회사 자료 타일 넷 · 검색 · 카드 목록.
@@ -8,12 +8,15 @@ import { HeaderSkeleton } from "@/components/ui/page-skeleton"
 export default function Loading() {
   return (
     <>
-      <HeaderSkeleton />
-      <div className="mx-auto flex w-full max-w-3xl flex-col items-stretch gap-4 p-4">
-        <div className="flex flex-col items-center gap-2 py-4">
-          <Skeleton className="h-3 w-16" />
-          <Skeleton className="h-7 w-72 max-w-full" />
-          <Skeleton className="h-3.5 w-28" />
+      {/* 틀은 진짜를 바로 — 머리줄 · 가운데 제목은 데이터가 필요 없다(components/omnis/hadd-db-landing.tsx 와 같은 자리 · 여백).
+          카드 수 줄 · 회사 자료 타일 · 카드 목록만 스켈레톤 */}
+      <Header title="HADD DB" />
+      <div className="h-full overflow-auto">
+      <div className="mx-auto flex max-w-[960px] flex-col items-stretch gap-4 px-4 pb-16 pt-8 sm:px-8 md:px-12 md:pt-12">
+        <div className="mb-2 text-center">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.08em] text-muted-foreground">HADD DB</div>
+          <h1 className="my-2 text-[24px] font-bold tracking-[-0.03em] sm:text-[32px]">회사가 쌓아 온 것, 한자리에.</h1>
+          <Skeleton className="mx-auto h-[21px] w-28" />
         </div>
         <div className="grid grid-cols-2 gap-3">
           {[0, 1, 2, 3].map((i) => (
@@ -36,6 +39,7 @@ export default function Loading() {
             <Skeleton className="mt-2 h-3 w-full" />
           </div>
         ))}
+      </div>
       </div>
     </>
   )

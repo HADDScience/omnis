@@ -1,11 +1,12 @@
 import { Skeleton } from "@/components/ui/skeleton"
-import { HeaderSkeleton } from "@/components/ui/page-skeleton"
+import { Header } from "@/components/layout/header"
 
 /** 캘린더는 달 머리 + 7칸 격자 + 오른쪽 하루 일정이다. 칸 높이를 실제(폰 52px · sm 96px)와 맞춘다 */
 export default function Loading() {
   return (
     <>
-      <HeaderSkeleton />
+      {/* 틀(머리줄)은 진짜를 바로 — 달력 칸만 스켈레톤 */}
+      <Header title="캘린더" />
       <div className="mx-auto flex w-full max-w-[1280px] flex-col gap-3 p-3 sm:p-4">
         <div className="flex items-center gap-2">
           <Skeleton className="h-6 w-6 rounded" />

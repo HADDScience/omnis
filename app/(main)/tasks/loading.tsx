@@ -1,5 +1,5 @@
 import { Skeleton } from "@/components/ui/skeleton"
-import { HeaderSkeleton } from "@/components/ui/page-skeleton"
+import { Header } from "@/components/layout/header"
 
 /**
  * 업무 목록은 칸반 보드다. 세로 카드가 아니라 가로로 늘어선 열을 그린다.
@@ -8,7 +8,8 @@ import { HeaderSkeleton } from "@/components/ui/page-skeleton"
 export default function Loading() {
   return (
     <>
-      <HeaderSkeleton />
+      {/* 틀(머리줄)은 진짜를 바로 — 데이터를 받는 현황 띠 · 보드만 스켈레톤 */}
+      <Header title="업무" />
       <div className="flex items-center gap-2 overflow-hidden border-b px-4 py-1.5">
         <Skeleton className="h-2 w-20 rounded-full sm:w-32" />
         <Skeleton className="h-7 w-20 rounded-md" />
