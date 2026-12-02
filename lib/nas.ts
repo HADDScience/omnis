@@ -180,6 +180,16 @@ function selfIsCollection(xml: string, path: string): boolean {
   return false
 }
 
+/**
+ * 경로의 PROPFIND(Depth 0) 상태 코드 — 207 있음, 404 없음, 그 밖은 NAS 쪽 문제(인증 · 연결).
+ * 색인(lib/nas-index.ts)이 「폴더가 없어졌다」 와 「NAS 가 안 닿는다」 를 가르는 데 쓴다 — 뒤의 것으로 색인을 지우지 않게
+ */
+export async function nasPathStatus(path: string): Promise<number> {
+  const res = await dav("PROPFIND", davUrl(path), undefined, undefined, { Depth: "0" })
+  res.body.resume()
+  return res.status
+}
+
 /** 파일을 그대로 읽어 온다. 옴니스가 중계해 브라우저에 흘려보낸다. */
 export async function readFile(path: string): Promise<DavResponse | null> {
   const res = await dav("GET", davUrl(path))

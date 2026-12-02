@@ -218,6 +218,9 @@ export const TOOL_POLICY = {
   // ─── 묶음 7(#248) 파일 · NAS — lib/tools/defs-files.ts ───
   list_files: R_NO_ASK("내가 볼 수 있는 파일에는 나만 보는 파일 · 단톡방 첨부가 섞여, 여러 사람이 보는 질문 경로의 답에 붙이지 않는다"),
   browse_nas: R,
+  // 이름 찾기 · 내용 읽기 — browse_nas 와 같은 범위(HADD Science 공유폴더 안, 재직 구성원). 질문 경로에서도 멈추지 않게 읽기로 둔다
+  search_nas: R,
+  read_nas_file: R,
   link_nas_file: PW,
 
   // ─── MCP 에만 ───

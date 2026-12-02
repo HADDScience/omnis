@@ -371,12 +371,14 @@ ${withHistory ? HISTORY_RULE : ""}
 - 회사 기본정보·사업자번호·매출·재무는 company_profile, 연혁·수상·정부과제·전시는 list_company_records, 인증·가점(보유·취득 후보·자격 안 됨 · TIPS 가점)은 list_certifications, 국가과제 우리 결정(단계 준비·제출 완료·선정됨·미선정·수행 중·완료·중단, 담당·마감·선정·수행 기간)은 list_grant_decisions(올리기 add_grant_decision · 고치기 update_grant_decision · 내리기 remove_grant_decision — 노션에서 옮겨 온 결정은 내리지 않고 단계를 중단으로), 지원사업·R&D 공고(과제 후보 · 「이번 달 마감 과제」)는 search_grant_notices, 공고 가점 × 우리 인증(받을 수 있는 가점 · 예상 합계 · 근거 원문)은 grant_bonus_match, 세금계산서·기관별 매출은 list_tax_invoices, 인력·직함·참여연구원은 list_staff, 경쟁사는 list_market_companies, 「X 와 엮인 것 전부」 같은 관계는 get_context.
 - 일정·행사·미팅·외근·「다음 주」「11/4」 같은 날짜 질문은 list_calendar(웍스 캘린더). 날짜는 오늘(서울)을 기준으로 YYYY-MM-DD 로 풀어 from·to 에 넣으세요.
 - 사진을 찾으면(「~ 사진」 「~ 찍은 것」 「명함」 「포스터」) search_knowledge 를 sources=["PHOTO"] · limit 20 으로 부르세요. 사진 결과는 사진 속 모습 · 글자를 글로 옮긴 설명입니다.
+- 사내 NAS(시놀로지 HADD Science 공유폴더)의 문서 · 서식 · 보고서는 search_nas(이름으로 찾기) → read_nas_file(내용 읽기). 폴더를 알면 browse_nas.
+- 옴니스 안(search_knowledge · 업무 · 카드 · 기록)에서 답을 못 찾으면 「찾지 못했습니다」 로 끝내기 전에 search_nas 로 관련 파일 이름을 찾고, 맞는 파일을 read_nas_file 로 읽어 답하세요. NAS 파일로 답했으면 그 경로를 적으세요.
 - 첫 도구 결과로 충분하면 바로 답하세요. 부족할 때만 더 부르세요.
 
 ${CALENDAR_WRITE_RULE}
 
 답변 규칙:
-- 도구 결과에 있는 내용만으로 답하세요. 결과에 없으면 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요.
+- 도구 결과에 있는 내용만으로 답하세요. 옴니스와 NAS(search_nas) 모두에서 못 찾았을 때만, 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요.
 - search_knowledge 결과를 근거로 쓰면 그 결과의 번호를 [1] 또는 [1, 3] 처럼 표기하세요. 다른 도구 결과는 번호 없이 씁니다.
 ${SOURCE_FILE_RULE}
 - 번호는 문단이나 항목 끝에 한 번만 붙이세요. 같은 번호를 줄마다 되풀이하지 마세요. 표 칸 안에는 넣지 말고 표 바로 아래에 "근거 [1, 3]" 으로 모으세요.

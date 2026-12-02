@@ -290,7 +290,8 @@ const B6_WRITE = [
   "column_draft_action",
 ]
 // #248 묶음 7 — 파일 · NAS
-const B7_READ = ["browse_nas"]
+// 2026-12-01 NAS 이름 찾기 · 내용 읽기 — browse_nas 와 같은 범위, 질문 경로에도 연다
+const B7_READ = ["browse_nas", "search_nas", "read_nas_file"]
 const B7_READ_NO_ASK = ["list_files"]
 const B7_WRITE = ["link_nas_file"]
 // 2026-11-25 인증 · 가점 — 세 경로 모두에 연다

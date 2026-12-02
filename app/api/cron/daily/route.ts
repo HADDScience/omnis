@@ -11,6 +11,8 @@ import { largeUploadEnabled, runTransferUpkeep } from "@/lib/large-upload/server
 import { runHrUpkeep } from "@/lib/hr/upkeep"
 import { runObjectUpkeep } from "@/lib/objects/consumer"
 import { DEFAULT_TENANT, runForTenant } from "@/lib/tenant"
+import { crawlNas } from "@/lib/nas-index"
+import { IS_DEMO } from "@/lib/demo"
 
 /**
  * 하루 한 번 도는 일을 모두 여기서 차례로 한다 (`vercel.json` 의 crons 는 이것 하나).
@@ -45,6 +47,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "forbidden" }, { status: 401 })
   }
 
+  const startedAt = Date.now()
   const out: Record<string, unknown> = {}
 
   try {
@@ -124,6 +127,24 @@ export async function GET(req: Request) {
   } catch (e) {
     console.error("[cron/daily] 공통 층 변경 처리 실패", e)
     out.objects = { ok: false }
+  }
+
+  if (!IS_DEMO && process.env.SYNOLOGY_WEBDAV_URL) {
+    try {
+      // NAS 이름 색인(search_nas) — 가장 오래전에 연 폴더부터, 남은 시간 안에서 최대 90초. 앞 단계가 오래 걸린 날은 덜 훑고
+      // 다음 날 이어 간다. 처음 채우기는 scripts/nas-index.ts. 하나도 못 열면(NAS 가 안 닿음) 실패로 남긴다
+      const budgetMs = Math.min(90_000, maxDuration * 1000 - 30_000 - (Date.now() - startedAt))
+      if (budgetMs > 5_000) {
+        const r = await crawlNas({ budgetMs })
+        console.log(`[cron/daily] NAS 색인 — 폴더 ${r.dirs}개 · 행 ${r.total} · 안 연 폴더 ${r.pending} · 실패 ${r.failed}`)
+        out.nasIndex = { ok: r.dirs > 0 || r.failed === 0, ...r }
+      } else {
+        out.nasIndex = { ok: true, skipped: "no-time" }
+      }
+    } catch (e) {
+      console.error("[cron/daily] NAS 색인 실패", e)
+      out.nasIndex = { ok: false }
+    }
   }
 
   const ok = Object.values(out).every((v) => (v as { ok: boolean }).ok)
