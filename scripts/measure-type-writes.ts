@@ -8,7 +8,7 @@
  */
 import "dotenv/config"
 import { prisma } from "@/lib/db"
-import { updateQuote, updateShipment } from "@/lib/crm-ops"
+import { updateQuote, updateSampleRequest, updateShipment } from "@/lib/crm-ops"
 
 const TYPE = process.argv[2] ?? ""
 const LABEL = process.argv[3] ?? "run"
@@ -63,6 +63,21 @@ const CASES: Record<string, () => Promise<{ name: string; n: number; p50: number
       }),
     ]
     await prisma.crmShipment.update({ where: { id: sh.id }, data: { note: sh.note } })
+    return out
+  },
+  async sample() {
+    const sp = await prisma.crmSampleRequest.findFirstOrThrow({ orderBy: { createdAt: "asc" }, select: { id: true, note: true, orgId: true } })
+    const out = [
+      await timeIt("CrmSampleRequest updateSampleRequest(화면 PATCH — 비고)", async (i) => {
+        const r = await updateSampleRequest(sp.id, { note: `측정 ${LABEL} ${i}` })
+        if (!r.ok) throw new Error(JSON.stringify(r))
+      }),
+      await timeIt("CrmSampleRequest create + delete", async (i) => {
+        const r = await prisma.crmSampleRequest.create({ data: { code: `MEASURE-${LABEL}-${i}-${Date.now()}`, requestedAt: new Date(), orgId: sp.orgId } })
+        await prisma.crmSampleRequest.delete({ where: { id: r.id } })
+      }),
+    ]
+    await prisma.crmSampleRequest.update({ where: { id: sp.id }, data: { note: sp.note } })
     return out
   },
 }

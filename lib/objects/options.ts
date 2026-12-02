@@ -90,4 +90,14 @@ export const shipmentStatus = defineOptionSet({
   ],
 })
 
-export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus] as const
+/** CrmSampleRequest.status(enum CrmSampleStatus) — 이름표: lib/crm.ts SAMPLE_STATUS_LABEL */
+export const sampleStatus = defineOptionSet({
+  key: "sample_status",
+  label: "샘플 상태",
+  options: [
+    { key: "pending", label: "미발송", legacyValue: "PENDING" },
+    { key: "sent", label: "발송완료", legacyValue: "SENT" },
+  ],
+})
+
+export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus] as const
