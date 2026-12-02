@@ -7,7 +7,8 @@ import { resetArchiveTabs } from "./_actions"
  * PC 띠는 여섯 개 모두: 고정한 탭을 같은 순서로 앞에, 나머지는 옅게 뒤에. 끌어 순서를 바꾸고 메뉴로 고정 / 해제한다.
  * 바꾸면 폰 막대(앞에서부터 칸 수만큼)에 그대로 간다.
  */
-const strip = (page: Page) => page.locator("[data-archive-strip]")
+// 운영 빌드는 앞 화면의 띠를 숨긴 채 남겨 둔다 — 보이는 띠 하나로 좁힌다
+const strip = (page: Page) => page.locator("[data-archive-strip]").filter({ visible: true })
 const stripOrder = (page: Page) => strip(page).locator("[data-archive-strip-tab]").evaluateAll((els) => els.map((e) => `${e.getAttribute("data-archive-strip-tab")}${e.hasAttribute("data-pinned") ? "*" : ""}`))
 
 test.describe("아카이브 고정한 탭(PC 띠 ↔ 폰 막대)", { tag: "@archive" }, () => {
@@ -25,7 +26,7 @@ test.describe("아카이브 고정한 탭(PC 띠 ↔ 폰 막대)", { tag: "@arch
     await expect.poll(() => stripOrder(page)).toEqual(["cards*", "grants*", "certs*", "nas*", "ip", "crm"])
 
     // 작은 메뉴로 고객·견적 고정, 지식 카드 고정 해제
-    await page.locator("[data-archive-pin-menu]").click()
+    await strip(page).locator("[data-archive-pin-menu]").click()
     await page.locator('[data-archive-pin-option="crm"]').click()
     await page.keyboard.press("Escape")
     await expect.poll(() => stripOrder(page)).toEqual(["cards*", "grants*", "certs*", "nas*", "crm*", "ip"])
@@ -56,7 +57,7 @@ test.describe("아카이브 고정한 탭(PC 띠 ↔ 폰 막대)", { tag: "@arch
 
   // 지키는 것: PC 에서 폰 칸 수보다 많이 고정해도 폰은 앞에서부터 칸 수만큼, 폰에서 칸을 바꿔도 PC 에서 더 고정한 탭은 남는다
   test("폰 칸 수보다 많이 고정 — 폰은 앞에서부터, 폰에서 바꿔도 뒤의 고정은 남는다", async ({ page }) => {
-    await page.locator("[data-archive-pin-menu]").click()
+    await strip(page).locator("[data-archive-pin-menu]").click()
     await page.locator('[data-archive-pin-option="ip"]').click()
     await page.keyboard.press("Escape")
     await expect.poll(() => stripOrder(page)).toEqual(["cards*", "grants*", "certs*", "nas*", "ip*", "crm"])
