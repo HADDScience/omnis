@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Archive02Icon,
+  ArrowLeft01Icon,
   BubbleChatIcon,
   Calendar03Icon,
   Task01Icon,
@@ -23,6 +24,9 @@ import { apiUrl } from "@/lib/base-path"
 import { PENDING_HIGHLIGHT_MS, STUCK_RESCUE_MS, rescueAction, rscFailureMessage } from "@/lib/nav-rescue"
 import { flushQueuedReports, reportNavFailure } from "@/lib/report-client-error"
 import { markStalled, noteRscFailure, resetStall, routerStalled, setNavStatus } from "@/lib/nav-status"
+import { activeArchiveKey } from "@/lib/archive-tabs"
+import { useArchiveSlots } from "@/hooks/use-archive-slots"
+import { ArchiveTabs } from "./archive-tab-bar"
 
 /**
  * 채팅 화면(홈)이 들어오기 전에는 채팅 탭이 오른쪽 채팅 패널을 열었다 — 「전체」 팀 채팅이 거기 있다.
@@ -50,8 +54,8 @@ const TABS: readonly Tab[] = [
   { key: "chat", href: "/chat", label: "채팅", match: ["/chat"], onboarding: "ai" },
   { key: "tasks", href: "/tasks", label: "업무", match: ["/tasks"], onboarding: "tasks" },
   { key: "calendar", href: "/calendar", label: "캘린더", match: ["/calendar"], onboarding: "calendar" },
-  // 아카이브 = 회사가 가진 것: 지식 카드 · 시놀로지 NAS · 지식재산권 · 고객·견적
-  { key: "archive", href: "/omnis", label: "아카이브", match: ["/omnis", "/nas", "/crm"], onboarding: "resources" },
+  // 아카이브 = 회사가 가진 것: 지식 카드 · 국가과제 · 인증 · 시놀로지 NAS · 지식재산권 · 고객·견적(lib/archive-tabs.ts)
+  { key: "archive", href: "/omnis", label: "아카이브", match: ["/omnis", "/nas", "/crm", "/ip"], onboarding: "resources" },
 ]
 
 const ICONS = {
@@ -190,6 +194,18 @@ export function FloatingNav() {
 
   useRscFailureReport()
 
+  // ─── 폰 아카이브 막대(토스 증권 탭처럼) — 아카이브에 들어가면 같은 막대가 하위 탭 막대로 모양을 바꾼다 ───
+  // 누른 순간(pending)부터 바꾼다 — 화면 도착을 기다리지 않는다. ← 는 들어오기 전의 탭으로 돌아간다
+  const archiveMode = activeKey === "archive"
+  const { slots: archiveSlots, save: saveArchiveSlots } = useArchiveSlots(!isMdUp)
+  const [backTab, setBackTab] = useState<{ key: string; href: string }>({ key: "chat", href: "/chat" })
+  useEffect(() => {
+    if (routeKey && routeKey !== "archive") {
+      const tab = TABS.find((t) => t.key === routeKey)!
+      setBackTab({ key: tab.key, href: tab.href })
+    }
+  }, [routeKey])
+
   return (
     <>
       {/* PC: 내용이 nav 밑으로 들어가면 위쪽 가장자리를 서서히 흐린다 */}
@@ -230,14 +246,56 @@ export function FloatingNav() {
         aria-label="주 메뉴"
         data-phone-bottom-nav
         className={cn(
-          "fixed inset-x-3 bottom-[calc(var(--safe-bottom)+8px)] z-[var(--z-nav)] flex h-[54px] items-stretch gap-2 transition-transform duration-200 motion-reduce:transition-none md:hidden",
+          "fixed inset-x-3 bottom-[calc(var(--safe-bottom)+8px)] z-[var(--z-nav)] flex h-[54px] items-stretch transition-transform duration-200 motion-reduce:transition-none md:hidden",
           keyboardOpen && "pointer-events-none translate-y-[calc(100%+24px)]"
         )}
+        data-archive-mode={archiveMode ? "" : undefined}
       >
-        <TabCapsule variant="bottom" activeKey={activeKey} onSelect={select} />
+        {/* ← 원 — 아카이브에서만. 왼쪽에서 밀려 나오고(폭 0 → 54px), 캡슐은 그만큼 좁아진다 */}
+        <div
+          aria-hidden={!archiveMode}
+          className={cn(
+            // 보일 때는 자르지 않는다 — 잘라 두면 유리 그림자가 네모로 잘려 원 뒤에 회색 네모가 보였다
+            "flex shrink-0 transition-[width,margin,opacity,transform] duration-[250ms] ease-[cubic-bezier(0.2,0.9,0.3,1)] motion-reduce:transition-none",
+            archiveMode ? "mr-2 w-[54px] translate-x-0 overflow-visible opacity-100" : "mr-0 w-0 -translate-x-6 overflow-hidden opacity-0"
+          )}
+        >
+          <Link
+            href={backTab.href}
+            data-archive-back
+            aria-label={`아카이브에서 나가기 — ${TABS.find((t) => t.key === backTab.key)?.label ?? "채팅"}`}
+            tabIndex={archiveMode ? 0 : -1}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+              tapHaptic()
+              select(backTab.key, backTab.href)
+            }}
+            className={cn(CIRCLE, "size-auto h-full aspect-square")}
+          >
+            <HugeiconsIcon icon={ArrowLeft01Icon} size={24} aria-hidden />
+          </Link>
+        </div>
+        <TabCapsule
+          variant="bottom"
+          activeKey={activeKey}
+          onSelect={select}
+          archive={
+            archiveMode ? (
+              <ArchiveTabs slots={archiveSlots} active={activeArchiveKey(pathname)} onSave={(next) => void saveArchiveSlots(next)} />
+            ) : null
+          }
+        />
         {/* 원의 지름 = 캡슐 높이. nav 높이를 54px 로 고정해야 정사각이 된다 — 높이가 내용으로 정해지면
-            aspect-square 가 폭을 못 잡아 26px 막대가 됐다(2026-10-29 실측) */}
-        <MeAvatarLink className={cn(CIRCLE, "size-auto h-full aspect-square [&>span]:size-8 [&>span]:text-[12px]")} />
+            aspect-square 가 폭을 못 잡아 26px 막대가 됐다(2026-10-29 실측). 아카이브에서는 ← 원에 자리를 내준다 */}
+        <div
+          aria-hidden={archiveMode}
+          className={cn(
+            "flex shrink-0 transition-[width,margin,opacity] duration-[250ms] ease-[cubic-bezier(0.2,0.9,0.3,1)] motion-reduce:transition-none",
+            archiveMode ? "pointer-events-none ml-0 w-0 overflow-hidden opacity-0" : "ml-2 w-[54px] overflow-visible opacity-100"
+          )}
+        >
+          <MeAvatarLink className={cn(CIRCLE, "size-auto h-full aspect-square [&>span]:size-8 [&>span]:text-[12px]")} />
+        </div>
       </nav>
     </>
   )
@@ -298,25 +356,32 @@ function TabCapsule({
   variant,
   activeKey,
   onSelect,
+  archive = null,
 }: {
   variant: "top" | "bottom"
   activeKey: string | null
   /** 탭을 누른 순간 — 도착을 기다리지 않고 알약을 옮긴다 */
   onSelect: (key: string, href: string) => void
+  /**
+   * 폰 아카이브 막대의 칸(archive-tab-bar.tsx) — 주면 같은 캡슐 안에서 주 탭 대신 그린다. 캡슐(유리)은 그대로 있고
+   * 안의 칸만 바뀌어, 새 막대를 덮어씌우지 않고 같은 막대가 모양을 바꾼다
+   */
+  archive?: React.ReactNode
 }) {
   const rightPanel = useRightPanel()
   const capsule = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<string, HTMLElement>())
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null)
 
+  const archiveOn = !!archive
   const measure = useCallback(() => {
-    const el = activeKey ? tabs.current.get(activeKey) : undefined
+    const el = activeKey && !archiveOn ? tabs.current.get(activeKey) : undefined
     if (!el || !capsule.current || el.offsetWidth === 0) {
       setPill(null)
       return
     }
     setPill({ x: el.offsetLeft, w: el.offsetWidth })
-  }, [activeKey])
+  }, [activeKey, archiveOn])
 
   useLayoutEffect(() => {
     measure()
@@ -331,11 +396,19 @@ function TabCapsule({
   return (
     <div
       ref={capsule}
+      data-onboarding={archive ? "resources" : undefined}
       className={cn(
         "glass flex items-stretch rounded-full p-1",
         variant === "top" ? "flex-1" : "min-w-0 flex-1 gap-0.5 overflow-x-auto rounded-[24px] [scrollbar-width:none]"
       )}
     >
+      {archive ? (
+        // 칸 내용만 바뀐다 — 짧게 스며들고(0.2초), 움직임 줄이기에서는 바로
+        <div key="archive" data-archive-tabs className="flex min-w-0 flex-1 items-stretch gap-0.5 animate-in fade-in-0 slide-in-from-left-3 duration-200 motion-reduce:animate-none">
+          {archive}
+        </div>
+      ) : (
+      <>
       {pill && (
         <span
           aria-hidden
@@ -420,6 +493,8 @@ function TabCapsule({
           </Link>
         )
       })}
+      </>
+      )}
     </div>
   )
 }
