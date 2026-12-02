@@ -135,6 +135,11 @@ export function OnboardingProvider({
   )
 }
 
+/** 안내(시연)가 떠 있는가 — 공급자 밖(랜딩 등)에서는 false. 안내 중에는 뒤에 깔린 실제 화면이 API 를 부르지 않게 할 때 쓴다 */
+export function useTouring() {
+  return useContext(Context)?.active ?? false
+}
+
 export function useOnboarding() {
   const context = useContext(Context)
   if (!context)
