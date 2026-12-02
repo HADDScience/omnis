@@ -7,7 +7,7 @@ import { LIST_PATH, findViolations, matches, parsePatterns, reasonIn } from "../
 const PATTERNS: string[] = parsePatterns(readFileSync(LIST_PATH, "utf8"))
 
 test("목록 — 설명 · 빈 줄을 버리고, 경로마다 실제로 있다", () => {
-  assert.ok(PATTERNS.length >= 15)
+  assert.ok(PATTERNS.length >= 14)
   for (const p of PATTERNS) {
     assert.ok(!p.startsWith("#") && !p.includes(" "), p)
     assert.ok(existsSync(p.endsWith("/**") ? p.slice(0, -3) : p), `없는 경로: ${p}`)
@@ -29,8 +29,6 @@ test("화면마다 걸린다", () => {
     "app/(main)/omnis/company/page.tsx",
     "app/api/company/record-proposals/route.ts",
     "components/company/record-proposal-list.tsx",
-    "app/(main)/omnis/proposals/page.tsx",
-    "components/omnis/proposal-list.tsx",
   ]
   assert.deepEqual(findViolations(PATTERNS, hit), hit)
 })

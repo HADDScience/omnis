@@ -300,6 +300,9 @@ const CERT_READ = ["list_certifications", "get_certification"] // 2026-11-28 인
 const GRANT_READ = ["list_grant_decisions", "search_grant_notices", "grant_bonus_match"]
 // 옴니스 코어 P5 — 일반 읽기 셋(MCP · 앱 AI 만, 질문 경로는 P6)
 const CORE_READ_NO_ASK = ["describe_type", "list_objects", "get_object"]
+/** 옴니스 코어 제안(P7) — 옛 이름이 질문 경로에 있어 새 이름은 넣지 않는다 */
+const PROPOSAL_READ_NO_ASK = ["list_proposals"]
+const PROPOSAL_WRITE = ["decide_proposal"]
 // 2026-11-27 첫 화면 「지금 할 일」 제안 — 화면 카드와 같은 것(lib/home-suggestions)
 const HOME_READ = ["home_suggestions"]
 const GRANT_WRITE = [
@@ -342,6 +345,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...GRANT_READ,
       ...HOME_READ,
       ...CORE_READ_NO_ASK,
+      ...PROPOSAL_READ_NO_ASK,
     ])
   )
   assert.deepEqual(
@@ -357,6 +361,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...B6_WRITE,
       ...B7_WRITE,
       ...GRANT_WRITE,
+      ...PROPOSAL_WRITE,
     ])
   )
   assert.deepEqual(

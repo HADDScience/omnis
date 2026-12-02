@@ -515,22 +515,13 @@ async function buildMorePreview(name: string, args: Record<string, unknown>, ctx
       }
     }
     case "decide_record_proposal": {
-      const p = s(args.proposal) ? await prisma.recordProposal.findUnique({ where: { id: s(args.proposal) }, select: { title: true, kind: true, status: true } }) : null
-      const action = s(args.action)
-      const ACTION: Record<string, string> = { accept: "채택", reject: "제외", revert: "되돌리기(만든 연혁을 지움)" }
+      // 옛 이름 — 옴니스 코어 decide_proposal 과 같은 계획(연혁 후보만). 카드도 실행도 같은 계획을 본다
+      const { planDecide } = await import("@/lib/tools/plan-proposals")
+      const p = await planDecide("record")(args, await callerFor(ctx.userId))
       return {
-        title: `연혁 후보 ${ACTION[action] ?? action}`,
-        target: p ? `${p.kind} · ${p.title} (${p.status})` : s(args.proposal) || "(후보 없음)",
-        changes: [
-          { label: "판단", before: p?.status ?? null, after: ACTION[action] ?? action },
-          ...argRows(args, [["title", "제목"], ["occurred_on", "날짜"], ["kind", "종류"], ["grade", "등급"], ["confidential", "대외비"], ["organizer", "주관"]]),
-        ],
-        risk: action === "accept"
-          ? "채택하면 회사 연혁 표에 한 줄이 생겨 지원서 · 과제 서식의 근거로 쓰입니다."
-          : action === "revert"
-            ? "채택 · 자동 등록으로 만든 연혁을 지웁니다."
-            : "후보를 제외합니다. 정확도 집계에 남습니다.",
-        ...(!p ? { problem: "없는 후보입니다 — list_record_proposals 로 id 를 확인하세요" } : !ACTION[action] ? { problem: "action 은 accept · reject · revert 중 하나입니다" } : {}),
+        title: p.title, target: p.target, changes: p.changes, risk: p.risk,
+        ...(p.warning ? { warning: p.warning } : {}),
+        ...(p.problem ? { problem: p.problem } : !p.run ? { problem: "실행할 수 없는 계획입니다" } : {}),
       }
     }
     case "upload_file": {

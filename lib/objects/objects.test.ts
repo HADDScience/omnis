@@ -84,8 +84,8 @@ test("c_ 접두어 — 제품 기본 유형은 못 쓰고, 회사가 만든 유�
 
 // ─── 등록 유형 정의 ───
 
-test("등록 유형 세 개가 정의 규칙을 지난다", () => {
-  assert.deepEqual(OBJECT_TYPES.map((t) => t.key), ["record", "grant_decision", "org"])
+test("등록 유형이 정의 규칙을 지난다", () => {
+  assert.deepEqual(OBJECT_TYPES.map((t) => t.key), ["record", "grant_decision", "org", "card"])
   for (const t of OBJECT_TYPES) assert.deepEqual(checkTypeDef(t, CTX), [], t.key)
 })
 
@@ -193,7 +193,8 @@ test("DMMF — 거부되어야 하는 매핑", () => {
 test("DMMF — 비울 수 없는 칼럼은 빠짐없이 칸이 있거나 기본값이 있다", () => {
   for (const t of OBJECT_TYPES) {
     const model = DM.models.find((m) => m.name === backingModel(t.backing!))!
-    const mapped = new Set(t.fields.map((f) => f.column))
+    // 제안에만 있는 칸이 칼럼을 맡으면(카드 본문 Json) 그 칼럼도 채택 때 채운다
+    const mapped = new Set([...t.fields.map((f) => f.column), ...(t.proposalFields ?? []).map((f) => f.column)])
     const missing = model.fields
       .filter((f) => f.kind !== "object" && f.isRequired && !f.hasDefaultValue && !f.isList && !mapped.has(f.name))
       .filter((f) => f.name !== "id" && f.name !== "updatedAt")
@@ -242,6 +243,7 @@ test("Action — 기존 도구 이름만 쓰고, 그 도구는 쓰기 도구다"
       record: ["save_company_record", "delete_company_record"],
       grant_decision: ["add_grant_decision", "update_grant_decision", "remove_grant_decision"],
       org: ["create_org", "update_org"],
+      card: ["write_omnis_card", "delete_omnis_card"],
     }
   )
 })

@@ -37,7 +37,7 @@ async function main() {
       const r = await proposeFromTask(t.id, { trigger: "experiment" })
       if (r.skipped) skipped[r.skipped] = (skipped[r.skipped] ?? 0) + 1
       created += r.created
-      const pending = await prisma.cardProposal.findMany({ where: { triggerTaskId: t.id, status: "PENDING" }, select: { id: true } })
+      const pending = await prisma.proposal.findMany({ where: { typeKey: "card", triggerRef: `task:${t.id}`, status: "pending" }, select: { id: true } })
       for (const p of pending) { const a = await applyProposal(p.id, { auto: true }); if ("cardId" in a) applied++ }
       if (r.created > 0) console.log(`  [${i}/${tasks.length}] ${t.name} → 제안 ${r.created}`)
     }

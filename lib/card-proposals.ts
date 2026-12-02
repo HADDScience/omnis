@@ -6,9 +6,16 @@
 // 처음부터 자동으로 쓰게 두지 않는다 — 사람이 수락한 기록이 쌓이면 그때 자동으로 넘긴다.
 //
 // 배경·설계: mydocs/plans/2026-09-10-ai-maintained-cards.md
+// 옴니스 코어 P7(mydocs/plans/2026-11-27-ontology-phase1.md §5): 제안은 Proposal(typeKey card) + Evidence 에 남는다.
+// 통합 목록 · 판단은 lib/objects/proposals.ts(화면 /proposals · 도구 list_proposals · decide_proposal)가 이 모듈을 부른다.
 import { prisma } from "@/lib/db"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import type { Prisma } from "@/generated/prisma/client"
+import { cardType } from "@/lib/objects/types/card"
+import type { AutoApplyRule } from "@/lib/objects/define"
+import type { Decision as CoreDecision } from "@/lib/objects/auto-apply"
+import { chatVisibility, messageEvidence, wholeSourceEvidence, type EvidenceDraft } from "@/lib/objects/evidence"
+import { createProposal, findProposal, loadGroupStats, markDecided, migratedLegacyIds, setActor } from "@/lib/objects/proposal-store"
 import { detectKnowledge, draftCardUpdate, type KnowledgeTopic } from "@/lib/ai"
 import { retrieveHybrid, syncEmbeddingsSafe, sectionToText } from "@/lib/embeddings"
 import { migrateContent } from "@/lib/omnis-types"
@@ -21,12 +28,15 @@ import { writeActivity } from "@/lib/api"
 // 한번 켜진 자동 모드가 스스로를 정당화해 영영 꺼지지 않는다.
 // 다만 자동 적용된 것을 사람이 되돌리면 거절로 센다. 그래야 틀리기 시작했을 때 스스로 꺼진다.
 
+// 기준의 정본은 유형 정의(lib/objects/types/card.ts autoApply)다. env 가 있으면 그 값이 이긴다(옛 운영 조정 방법).
+const BASE = cardType.autoApply!
 /** 이만큼 판단이 쌓이기 전에는 자동으로 넘기지 않는다 */
-export const AUTO_APPLY_MIN_DECIDED = Number(process.env.CARD_AUTO_MIN_DECIDED ?? 20)
+export const AUTO_APPLY_MIN_DECIDED = Number(process.env.CARD_AUTO_MIN_DECIDED ?? BASE.minDecided)
 /** 최근 이만큼만 보고 센다. 옛날에 잘했다고 지금도 잘하는 것은 아니다 */
-export const AUTO_APPLY_WINDOW = Number(process.env.CARD_AUTO_WINDOW ?? 50)
+export const AUTO_APPLY_WINDOW = Number(process.env.CARD_AUTO_WINDOW ?? BASE.window)
 /** 이 수락률을 넘으면 자동으로 적용한다 */
-export const AUTO_APPLY_MIN_RATE = Number(process.env.CARD_AUTO_MIN_RATE ?? 0.8)
+export const AUTO_APPLY_MIN_RATE = Number(process.env.CARD_AUTO_MIN_RATE ?? BASE.minRate)
+export const CARD_RULE: AutoApplyRule = { ...BASE, minDecided: AUTO_APPLY_MIN_DECIDED, window: AUTO_APPLY_WINDOW, minRate: AUTO_APPLY_MIN_RATE }
 
 export interface AcceptanceStats {
   /** 사람이 판단한 건수 (수락 + 거절 + 되돌림) */
@@ -51,40 +61,37 @@ export interface AcceptanceStats {
  * 손대지 않은 자동 적용은 표본에 넣지 않는다.
  */
 export async function acceptanceStats(): Promise<AcceptanceStats> {
-  const decidedRows = await prisma.cardProposal.findMany({
-    where: {
-      OR: [
-        { status: { in: ["ACCEPTED", "REJECTED"] } },
-        { status: "AUTO_APPLIED", revertedAt: { not: null } },
-      ],
-    },
-    orderBy: { decidedAt: "desc" },
-    take: AUTO_APPLY_WINDOW,
-    select: { status: true, revertedAt: true },
-  })
-
-  const accepted = decidedRows.filter((r) => r.status === "ACCEPTED" && !r.revertedAt).length
-  const rejected = decidedRows.length - accepted
-  const decided = decidedRows.length
-  const rate = decided > 0 ? accepted / decided : null
-  const auto = decided >= AUTO_APPLY_MIN_DECIDED && rate !== null && rate >= AUTO_APPLY_MIN_RATE
-
-  const [pending, autoApplied] = await Promise.all([
-    prisma.cardProposal.count({ where: { status: "PENDING" } }),
-    prisma.cardProposal.count({ where: { status: "AUTO_APPLIED" } }),
+  const [stats, pending, autoApplied] = await Promise.all([
+    loadGroupStats("card", CARD_RULE, legacyDecisions),
+    prisma.proposal.count({ where: { typeKey: "card", status: "pending" } }),
+    prisma.proposal.count({ where: { typeKey: "card", status: "auto_applied" } }),
   ])
-
+  const s = stats.find((x) => x.group === "")!
   return {
-    decided,
-    accepted,
-    rejected,
-    rate,
-    auto,
-    needMore: Math.max(AUTO_APPLY_MIN_DECIDED - decided, 0),
+    decided: s.decided,
+    accepted: s.matched,
+    rejected: s.decided - s.matched,
+    rate: s.rate,
+    auto: s.auto,
+    needMore: s.needMore,
     pending,
     autoApplied,
     thresholds: { minDecided: AUTO_APPLY_MIN_DECIDED, window: AUTO_APPLY_WINDOW, minRate: AUTO_APPLY_MIN_RATE },
   }
+}
+
+/** 옛 표에 남은 판단(옮기지 않은 것) — 수락률에 더한다 */
+async function legacyDecisions(): Promise<CoreDecision[]> {
+  const [rows, moved] = await Promise.all([
+    prisma.cardProposal.findMany({
+      where: { status: { in: ["ACCEPTED", "REJECTED", "AUTO_APPLIED"] } },
+      select: { id: true, status: true, revertedAt: true, decidedAt: true },
+    }),
+    migratedLegacyIds("card"),
+  ])
+  return rows
+    .filter((r) => !moved.has(r.id))
+    .map((r) => ({ group: "", status: r.status.toLowerCase() as CoreDecision["status"], edited: false, revertedAt: r.revertedAt, decidedAt: r.decidedAt }))
 }
 
 /** 지금 제안을 사람 확인 없이 반영해도 되나 */
@@ -134,7 +141,7 @@ export async function proposeFromTask(
   const trigger = opts.trigger ?? "task_done"
 
   // 쌓인 제안이 너무 많으면 멈춘다. 아무도 안 보는 목록을 더 늘려 봐야 소용없다.
-  const pending = await prisma.cardProposal.count({ where: { status: "PENDING" } })
+  const pending = await prisma.proposal.count({ where: { typeKey: "card", status: "pending" } })
   if (pending >= MAX_PENDING) return { created: 0, skipped: `미처리 제안 ${pending}건` }
 
   const task = await prisma.task.findUnique({
@@ -145,7 +152,7 @@ export async function proposeFromTask(
       messages: {
         // 지식 카드는 전원이 본다 — 참여자 전용 방의 글을 근거로 쓰지 않는다
         where: PUBLIC_MESSAGE_WHERE,
-        select: { id: true, content: true, createdAt: true, author: { select: { name: true } } },
+        select: { id: true, content: true, createdAt: true, author: { select: { name: true } }, room: { select: { id: true, kind: true } } },
         orderBy: { createdAt: "asc" },
         take: 200,
       },
@@ -154,8 +161,11 @@ export async function proposeFromTask(
   if (!task || task.messages.length === 0) return { created: 0, skipped: "대화 없음" }
 
   // 이미 이 업무로 제안을 만들었으면 다시 만들지 않는다 (업무는 여러 번 DONE 이 될 수 있다)
-  const already = await prisma.cardProposal.count({ where: { triggerTaskId: taskId } })
-  if (already > 0) return { created: 0, skipped: "이미 처리한 업무" }
+  const [already, legacy] = await Promise.all([
+    prisma.proposal.count({ where: { typeKey: "card", triggerRef: `task:${taskId}` } }),
+    prisma.cardProposal.count({ where: { triggerTaskId: taskId } }),
+  ])
+  if (already + legacy > 0) return { created: 0, skipped: "이미 처리한 업무" }
 
   const messages = task.messages.map((m) => ({ author: m.author?.name ?? "?", content: m.content }))
   const topics = await detectKnowledge(task.name, messages, opts.userId)
@@ -169,7 +179,7 @@ export async function proposeFromTask(
 
   let created = 0
   for (const topic of topics) {
-    const ok = await proposeOne(topic, evidence, sourceRefs, { trigger, triggerTaskId: task.id, userId: opts.userId })
+    const ok = await proposeOne(topic, evidence, sourceRefs, { trigger, triggerTaskId: task.id, userId: opts.userId, messages: task.messages })
     if (ok) created++
   }
   return { created }
@@ -180,7 +190,7 @@ export async function proposeOne(
   topic: KnowledgeTopic,
   evidence: string,
   sourceRefs: SourceRef[],
-  opts: { trigger: string; triggerTaskId?: string; userId?: string }
+  opts: { trigger: string; triggerTaskId?: string; userId?: string; messages?: { id: string; content: string; room?: { id: string; kind: string } | null }[] }
 ): Promise<boolean> {
   if (sourceRefs.length === 0) return false // 근거 없이는 만들지 않는다
 
@@ -217,28 +227,39 @@ export async function proposeOne(
     sections: draft.sections.map((s) => ({ id: crypto.randomUUID(), type: "text", title: s.title, body: s.body })),
   }
 
-  const proposal = await prisma.cardProposal.create({
-    data: {
-      cardId: target?.id ?? null,
-      categoryId: target ? null : category.id,
-      title: draft.title,
-      content: content as unknown as Prisma.InputJsonValue,
-      reason: draft.reason,
-      sourceRefs: sourceRefs as unknown as Prisma.InputJsonValue,
-      trigger: opts.trigger,
-      triggerTaskId: opts.triggerTaskId ?? null,
-    },
+  // 근거 — 업무 전체 + 모델이 옮긴 구절을 서버가 그 업무 대화에서 찾은 것(못 찾은 구절은 버린다)
+  const evidenceRows: EvidenceDraft[] = sourceRefs.map((r) => wholeSourceEvidence(r.kind === "task" ? "task" : "chat_message", r.id, ["internal"]))
+  for (const q of draft.quotes ?? []) {
+    for (const m of opts.messages ?? []) {
+      const d = messageEvidence(m, chatVisibility(m.room), q)
+      if (d && !evidenceRows.some((e) => e.sourceId === d.sourceId && e.spanStart === d.spanStart)) {
+        evidenceRows.push(d)
+        break
+      }
+    }
+  }
+
+  const proposal = await createProposal({
+    typeKey: "card",
+    op: target ? "update" : "create",
+    objectId: target?.id ?? null,
+    title: draft.title,
+    reason: draft.reason,
+    payload: { title: draft.title, category: target ? null : category.id, content, source_refs: sourceRefs },
+    trigger: opts.trigger,
+    triggerRef: opts.triggerTaskId ? `task:${opts.triggerTaskId}` : null,
+    evidence: evidenceRows,
   })
 
   // 같은 카드에 이전 제안이 떠 있으면 밀어낸다 — 사람이 낡은 것을 수락하지 않게.
   if (target) {
-    await prisma.cardProposal.updateMany({
-      where: { cardId: target.id, status: "PENDING", id: { not: proposal.id } },
-      data: { status: "SUPERSEDED" },
+    await prisma.proposal.updateMany({
+      where: { typeKey: "card", objectId: target.id, status: "pending", id: { not: proposal.id } },
+      data: { status: "superseded", supersededById: proposal.id },
     })
   }
 
-  if (await shouldAutoApply()) {
+  if (!proposal.needsWiden && (await shouldAutoApply())) {
     await applyProposal(proposal.id, { userId: opts.userId, auto: true })
   }
   return true
@@ -269,128 +290,139 @@ async function findTargetCard(topic: KnowledgeTopic) {
 
 // ─── 판단 ───────────────────────────────────────────────────────
 
+/** Proposal.payload — 카드 칸 키(title · category) + 제안에만 있는 칸(content · source_refs) */
+export interface CardPayload {
+  title: string
+  /** 새 카드면 넣을 분류(OmnisCategory.id). 고치기 제안이면 null */
+  category: string | null
+  content: { sections?: { id?: string; type?: string; title?: string; body?: string }[] }
+  source_refs: SourceRef[]
+}
+
+export const cardPayloadOf = (raw: unknown) => (raw ?? {}) as CardPayload
+
 /** 제안을 카드에 반영한다. `auto` 면 사람 판단 없이 반영한 것으로 기록한다 */
 export async function applyProposal(
   proposalId: string,
   opts: { userId?: string; auto?: boolean } = {}
 ): Promise<{ cardId: string } | { error: string }> {
-  const p = await prisma.cardProposal.findUnique({ where: { id: proposalId } })
+  const p = await findProposal("card", proposalId)
   if (!p) return { error: "제안을 찾지 못했습니다" }
-  if (p.status !== "PENDING") return { error: `이미 처리된 제안입니다 (${p.status})` }
+  if (p.status !== "pending") return { error: `이미 처리된 제안입니다 (${p.status})` }
+  const pl = cardPayloadOf(p.payload)
+  const targetId = p.op === "update" ? p.objectId : null
 
-  const content = p.content as Prisma.InputJsonValue
+  const content = pl.content as Prisma.InputJsonValue
   const authorKind = "AI" as const
 
-  const cardId = await prisma.$transaction(async (tx) => {
-    let id: string
-    let version: number
-    if (p.cardId) {
-      const cur = await tx.omnisCard.findUnique({ where: { id: p.cardId }, select: { version: true, sourceRefs: true } })
-      if (!cur) throw new Error("카드가 사라졌습니다")
-      version = cur.version + 1
-      await tx.omnisCard.update({
-        where: { id: p.cardId },
-        data: {
-          title: p.title,
-          content,
-          version,
-          updatedById: opts.userId ?? null,
-          sourceRefs: mergeSourceRefs(cur.sourceRefs, p.sourceRefs as unknown as SourceRef[]) as unknown as Prisma.InputJsonValue,
-          aiUpdatedAt: new Date(),
-        },
-      })
-      id = p.cardId
-    } else {
-      if (!p.categoryId) throw new Error("분류가 없습니다")
-      const createdCard = await tx.omnisCard.create({
-        data: {
-          categoryId: p.categoryId,
-          title: p.title,
-          content,
-          tags: [],
-          updatedById: opts.userId ?? null,
-          sourceRefs: p.sourceRefs as Prisma.InputJsonValue,
-          aiUpdatedAt: new Date(),
-        },
-      })
-      id = createdCard.id
-      version = createdCard.version
-    }
+  let cardId: string
+  try {
+    cardId = await prisma.$transaction(async (tx) => {
+      await setActor(tx, opts.auto ? "ai" : "human")
+      let id: string
+      let version: number
+      if (targetId) {
+        const cur = await tx.omnisCard.findUnique({ where: { id: targetId }, select: { version: true, sourceRefs: true } })
+        if (!cur) throw new Error("카드가 사라졌습니다")
+        version = cur.version + 1
+        await tx.omnisCard.update({
+          where: { id: targetId },
+          data: {
+            title: pl.title,
+            content,
+            version,
+            updatedById: opts.userId ?? null,
+            sourceRefs: mergeSourceRefs(cur.sourceRefs, pl.source_refs ?? []) as unknown as Prisma.InputJsonValue,
+            aiUpdatedAt: new Date(),
+          },
+        })
+        id = targetId
+      } else {
+        if (!pl.category) throw new Error("분류가 없습니다")
+        const createdCard = await tx.omnisCard.create({
+          data: {
+            categoryId: pl.category,
+            title: pl.title,
+            content,
+            tags: [],
+            updatedById: opts.userId ?? null,
+            sourceRefs: (pl.source_refs ?? []) as unknown as Prisma.InputJsonValue,
+            aiUpdatedAt: new Date(),
+          },
+        })
+        id = createdCard.id
+        version = createdCard.version
+      }
 
-    await tx.omnisCardVersion.create({
-      data: { cardId: id, content, version, createdById: opts.userId ?? null, authorKind },
+      await tx.omnisCardVersion.create({
+        data: { cardId: id, content, version, createdById: opts.userId ?? null, authorKind },
+      })
+      await markDecided(tx, p, { status: opts.auto ? "auto_applied" : "accepted", userId: opts.userId, objectId: id })
+      return id
     })
-    await tx.cardProposal.update({
-      where: { id: proposalId },
-      data: {
-        status: opts.auto ? "AUTO_APPLIED" : "ACCEPTED",
-        decidedById: opts.auto ? null : (opts.userId ?? null),
-        decidedAt: new Date(),
-        cardId: id,
-      },
-    })
-    return id
-  })
+  } catch (err) {
+    if (err instanceof Error && (err.message === "카드가 사라졌습니다" || err.message === "분류가 없습니다")) return { error: err.message }
+    throw err
+  }
 
   // 색인·파일은 트랜잭션 밖에서 (실패해도 카드는 남는다)
-  const body = JSON.stringify(p.content, null, 2)
+  const body = JSON.stringify(pl.content, null, 2)
   try {
-    if (p.cardId) saveAndCommit(cardId, p.title, body, opts.auto ? "Omnis AI (자동)" : "Omnis AI")
-    else initCardFile(cardId, p.title, body)
+    if (targetId) saveAndCommit(cardId, pl.title, body, opts.auto ? "Omnis AI (자동)" : "Omnis AI")
+    else initCardFile(cardId, pl.title, body)
   } catch (err) {
     console.error("[card-proposals] git 기록 실패", { cardId, err })
   }
   await syncEmbeddingsSafe("OMNIS_CARD", cardId, opts.userId)
   await writeActivity({
     userId: opts.userId,
-    action: p.cardId ? "omnis.updated" : "omnis.created",
+    action: targetId ? "omnis.updated" : "omnis.created",
     entity: "OMNIS_CARD",
     entityId: cardId,
-    title: `${opts.auto ? "AI 자동 반영" : "AI 제안 수락"}: ${p.title}`,
+    title: `${opts.auto ? "AI 자동 반영" : "AI 제안 수락"}: ${pl.title}`,
   })
   return { cardId }
 }
 
 export async function rejectProposal(proposalId: string, userId?: string): Promise<{ ok: true } | { error: string }> {
-  const p = await prisma.cardProposal.findUnique({ where: { id: proposalId }, select: { status: true } })
+  const p = await findProposal("card", proposalId)
   if (!p) return { error: "제안을 찾지 못했습니다" }
-  if (p.status !== "PENDING") return { error: `이미 처리된 제안입니다 (${p.status})` }
-  await prisma.cardProposal.update({
-    where: { id: proposalId },
-    data: { status: "REJECTED", decidedById: userId ?? null, decidedAt: new Date() },
-  })
+  if (p.status !== "pending") return { error: `이미 처리된 제안입니다 (${p.status})` }
+  await markDecided(prisma, p, { status: "rejected", userId })
   return { ok: true }
 }
 
 /**
- * 자동 반영된 것을 되돌린다. 카드를 직전 판으로 돌리고, 수락률에 거절로 반영한다.
+ * 반영한 것을 되돌린다. 카드를 직전 판으로 돌리고, 수락률에 거절로 반영한다.
  * 이게 자동 모드를 스스로 끄는 장치다.
  */
 export async function revertProposal(proposalId: string, userId?: string): Promise<{ ok: true } | { error: string }> {
-  const p = await prisma.cardProposal.findUnique({ where: { id: proposalId } })
+  const p = await findProposal("card", proposalId)
   if (!p) return { error: "제안을 찾지 못했습니다" }
-  if (p.status !== "AUTO_APPLIED" && p.status !== "ACCEPTED") return { error: "되돌릴 수 있는 제안이 아닙니다" }
+  if (p.status !== "auto_applied" && p.status !== "accepted") return { error: "되돌릴 수 있는 제안이 아닙니다" }
   if (p.revertedAt) return { error: "이미 되돌렸습니다" }
-  if (!p.cardId) return { error: "대상 카드가 없습니다" }
+  const cardId = p.objectId
+  if (!cardId) return { error: "대상 카드가 없습니다" }
 
   const versions = await prisma.omnisCardVersion.findMany({
-    where: { cardId: p.cardId },
+    where: { cardId },
     orderBy: { version: "desc" },
     take: 2,
   })
   const prev = versions[1]
 
   await prisma.$transaction(async (tx) => {
+    await setActor(tx, "human")
     if (prev) {
-      const cur = await tx.omnisCard.findUnique({ where: { id: p.cardId! }, select: { version: true } })
+      const cur = await tx.omnisCard.findUnique({ where: { id: cardId }, select: { version: true } })
       const nextVersion = (cur?.version ?? prev.version) + 1
       await tx.omnisCard.update({
-        where: { id: p.cardId! },
+        where: { id: cardId },
         data: { content: prev.content as Prisma.InputJsonValue, version: nextVersion, updatedById: userId ?? null },
       })
       await tx.omnisCardVersion.create({
         data: {
-          cardId: p.cardId!,
+          cardId,
           content: prev.content as Prisma.InputJsonValue,
           version: nextVersion,
           createdById: userId ?? null,
@@ -398,23 +430,22 @@ export async function revertProposal(proposalId: string, userId?: string): Promi
         },
       })
     } else {
-      // 이 제안이 만든 첫 판이면 카드를 지운다. 제안을 먼저 떼어 둔다 —
-      // 관계가 SetNull 이라 기록은 남지만, 순서를 뒤집으면 지워진 행을 고치려 들어 실패한다.
-      await tx.cardProposal.update({ where: { id: proposalId }, data: { cardId: null } })
-      await tx.omnisCard.delete({ where: { id: p.cardId! } })
+      // 이 제안이 만든 첫 판이면 카드를 지운다. 제안 · 근거에서 대상을 먼저 뗀다
+      await tx.evidence.updateMany({ where: { proposalId }, data: { objectId: null } })
+      await tx.omnisCard.delete({ where: { id: cardId } })
     }
-    await tx.cardProposal.update({
+    await tx.proposal.update({
       where: { id: proposalId },
-      data: { revertedAt: new Date(), decidedById: userId ?? null, decidedAt: new Date() },
+      data: { revertedAt: new Date(), decidedById: userId ?? null, decidedAt: new Date(), ...(prev ? {} : { objectId: null }) },
     })
   })
 
-  if (prev) await syncEmbeddingsSafe("OMNIS_CARD", p.cardId, userId)
+  if (prev) await syncEmbeddingsSafe("OMNIS_CARD", cardId, userId)
   await writeActivity({
     userId,
     action: "omnis.updated",
     entity: "OMNIS_CARD",
-    entityId: p.cardId,
+    entityId: cardId,
     title: `AI 반영 되돌림: ${p.title}`,
   })
   return { ok: true }

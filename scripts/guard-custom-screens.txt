@@ -28,6 +28,4 @@ app/(main)/omnis/company/**
 app/api/company/**
 components/company/**
 
-# AI 제안 — P7 에서 바꾼다(그 PR 은 본문에 까닭을 적는다)
-app/(main)/omnis/proposals/**
-components/omnis/proposal-list.tsx
+# AI 제안은 P7 에서 옴니스 코어 통합 목록(/proposals · components/proposals)이 됐다 — 맞춤 화면이 아니라 목록에서 뺐다

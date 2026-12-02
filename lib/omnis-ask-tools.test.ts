@@ -25,6 +25,8 @@ const WRITE_TOOLS = [
   "link_nas_file",
   // 국가과제(2026-11-25) — 질문 경로에는 미리보기로만
   "update_certification", "add_certification", "update_grant_decision", "add_grant_decision", "remove_grant_decision",
+  // 옴니스 코어 제안 판단(P7)
+  "decide_proposal",
 ]
 
 test("질문 경로에 쓰기 도구가 없다", () => {
@@ -47,8 +49,9 @@ test("웍스 일정 읽기(list_calendar)는 질문 경로 · 에이전트 읽�
 test("MCP 의 도구는 읽기 목록이나 쓰기 목록 중 하나에 있다 — 새 도구가 생기면 어느 쪽인지 정해야 한다", () => {
   // list_rooms — 읽기지만 질문 경로에는 열지 않는다(아래 방 보기 시험)
   // list_room_files — 방 서랍도 같은 까닭으로 질문 경로 밖
-  const known = new Set<string>([...ROUTE_READ_TOOLS, ...WRITE_TOOLS, "search_knowledge", "list_rooms", "list_room_files", "list_my_questions", "ai_budget", "list_feature_requests", "ai_survey_results", "list_applications", "get_interview_pack", "change_application_stage", "update_job_posting", "ip_records", "list_files", "describe_type", "list_objects", "get_object"])
+  const known = new Set<string>([...ROUTE_READ_TOOLS, ...WRITE_TOOLS, "search_knowledge", "list_rooms", "list_room_files", "list_my_questions", "ai_budget", "list_feature_requests", "ai_survey_results", "list_applications", "get_interview_pack", "change_application_stage", "update_job_posting", "ip_records", "list_files", "describe_type", "list_objects", "get_object", "list_proposals"])
   // describe_type · list_objects · get_object — 옴니스 코어 일반 읽기, 질문 경로는 P6
+  // list_proposals — 옴니스 코어 제안 목록(P7). 옛 list_record_proposals · list_card_proposals 가 질문 경로에 있다
   // (list_samples 는 읽기 — ROUTE_READ_TOOLS 에 있다)
   for (const t of OMNIS_TOOLS) assert.ok(known.has(t.name), t.name)
 })

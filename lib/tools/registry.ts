@@ -244,6 +244,12 @@ export const TOOL_POLICY = {
   list_objects: R_NO_ASK(CORE_NOT_ASK),
   get_object: R_NO_ASK(CORE_NOT_ASK),
 
+  // ─── 옴니스 코어 제안(P7) — 유형이 무엇이든 같은 두 도구로. lib/tools/defs-proposals.ts · lib/objects/proposals.ts ───
+  // 옛 이름(list_record_proposals · list_card_proposals · decide_*)은 결정 Q6 (c) 로 그대로 두고 같은 함수를 지난다.
+  // 질문 경로에는 넣지 않는다 — 옛 이름이 이미 질문 경로에 있어 같은 결과의 도구가 둘이 된다
+  list_proposals: R_NO_ASK("옛 list_record_proposals · list_card_proposals 가 질문 경로에 있고 같은 글을 낸다 — 질문 경로 도구 수를 늘리지 않는다"),
+  decide_proposal: { ...PW, ask: false, why: "판단은 사용자가 말했을 때만 — 옛 decide_record_proposal(W)처럼 질문 경로에는 열지 않는다" },
+
   // ─── MCP 에만 ───
   ask_omnis: { mcp: true, agent: false, ask: false, why: "앱 AI · 질문 경로가 곧 옴니스 — 같은 AI 를 다시 부르지 않는다" },
   create_upload_link: { mcp: true, agent: false, ask: false, why: "셸(curl)로 올리는 링크. 앱에서는 입력창에 파일을 붙인다. 링크가 곧 사용자 권한이라 대화 기록에 남기지 않는다" },

@@ -4,11 +4,12 @@
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md
 import type { OptionSetDef, TypeDef } from "./define"
 import { OPTION_SETS } from "./options"
+import { cardType } from "./types/card"
 import { grantDecisionType } from "./types/grant-decision"
 import { orgType } from "./types/org"
 import { recordType } from "./types/record"
 
-export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, orgType]
+export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, orgType, cardType]
 
 /**
  * 등록 예정 유형(계획 §4 의 2순위 · 장부) — ref · 연결이 미리 가리킬 수 있게 키와 기대는 테이블만 둔다.
@@ -17,7 +18,7 @@ export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, 
 export const PLANNED_TYPES: Readonly<Record<string, string>> = {
   task: "public.Task",
   project: "public.Project",
-  card: "public.OmnisCard",
+  card_category: "public.OmnisCategory",
   contact: "public.CrmContact",
   product: "public.CrmProduct",
   quote: "public.CrmQuote",

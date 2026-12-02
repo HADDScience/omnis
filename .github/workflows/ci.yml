@@ -176,6 +176,10 @@ jobs:
       - name: 데모 시드 (모든 표를 비우고 다시 채운다 — 빈 CI DB 라 안전하다)
         run: pnpm run db:seed:demo
 
+      # AI 제안(Proposal)이 유형 행을 외래키로 가리킨다(옴니스 코어 P7)
+      - name: 옴니스 코어 유형 정의
+        run: pnpm run objects:sync -- --apply
+
       - name: e2e 계정 확인
         run: pnpm exec tsx scripts/ensure-e2e-accounts.ts
 

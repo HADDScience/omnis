@@ -60,6 +60,7 @@ const ROWS: Record<string, Row[]> = {
     { id: "o-1", name: "기관 ZQ-ORG", type: "UNIVERSITY", billingOrgId: null },
     { id: "o-2", name: "기관둘 ZQ-ORG2", type: "COMPANY", billingOrgId: "o-1" },
   ],
+  card: [{ id: "c-1", title: "지식카드 ZQ-CARD", categoryId: "cat-1", version: 2, aiUpdatedAt: d("2026-11-30"), updatedById: null }],
   t_ip_secret: [{ id: "s-ip", name: "IP비밀 ZQ-IP" }],
   t_hr_secret: [{ id: "s-hr", name: "지원자 ZQ-HR" }],
   t_admin_secret: [{ id: "s-ad", name: "관리설정 ZQ-ADMIN" }],
@@ -130,7 +131,7 @@ async function everything(viewer: Viewer, store = memoryStore()): Promise<string
   return out.join("\n")
 }
 
-const ALL = ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-IP", "ZQ-HR", "ZQ-ADMIN", "ZQ-ROOM", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-ROOM", "ZQ-EV-PUB", "ZQ-OWNER"]
+const ALL = ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-IP", "ZQ-HR", "ZQ-ADMIN", "ZQ-ROOM", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-ROOM", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD"]
 const has = (text: string, mark: string) => new RegExp(`${mark}(?![-A-Z0-9])`).test(text)
 
 const member = viewerFrom({ userId: "m", active: true, admin: false, ip: false, hr: false, roomIds: [] })
@@ -145,9 +146,9 @@ const CASES: { who: string; viewer: Viewer; sees: string[] }[] = [
   {
     who: "일반 구성원(방 X 비참여 · IP 비구성원 · 채용 담당 아님 · MEMBER)",
     viewer: member,
-    sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER"],
+    sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD"],
   },
-  { who: "방 X 참여자만", viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }), sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-ROOM", "ZQ-EV-ROOM"] },
+  { who: "방 X 참여자만", viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }), sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-ROOM", "ZQ-EV-ROOM", "ZQ-CARD"] },
   { who: "퇴사자(관리자 · IP 였어도)", viewer: viewerFrom({ userId: "r", active: false, admin: true, ip: true, hr: true, roomIds: ["X"] }), sees: [] },
   { who: "외부 자료 생성 경로", viewer: EXTERNAL_VIEWER, sees: ["ZQ-REC-PUB", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-OWNER"] },
 ]
@@ -157,6 +158,7 @@ const TYPE_CASES: Record<string, string> = {
   record: "column — 공개(PUBLIC) · 대외비(INTERNAL) 행, 값 이력, 방 X · 전사 근거",
   grant_decision: "inherit — 전사 행, 담당 연결",
   org: "inherit — 전사 행 둘, 청구처 이웃",
+  card: "fixed [internal] — 재직 구성원만, 외부 자료 경로는 못 본다",
 }
 
 test("등록 유형마다 음성 권한 시험 줄이 있다", () => {

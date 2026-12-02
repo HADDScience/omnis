@@ -82,15 +82,23 @@ const R1 = read("prisma/rollbacks/20261127235000_object_change.down.sql")
 const R3 = read("prisma/rollbacks/20261127235200_embedding_object_columns.down.sql")
 const strip = (s: string) => s.replace(/--.*$/gm, "")
 
+/** 트리거를 거는 마이그레이션 — P4 셋 + 유형을 더할 때마다 하나(P7 card). 되돌리기 파일이 짝으로 있다 */
+const TRIGGER_MIGRATIONS = ["20261127235000_object_change", "20261202120000_object_change_card"].map((name) => ({
+  name,
+  up: strip(read(`prisma/migrations/${name}/migration.sql`)),
+  down: strip(read(`prisma/rollbacks/${name}.down.sql`)),
+}))
+
 test("트리거를 건 표 = 등록 유형이 기대는 표(ChatMessage 는 아직 아니다)", () => {
-  const triggered = [...strip(M1).matchAll(/CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON "(\w+)"/g)].map((m) => m[1]).sort()
+  const triggered = TRIGGER_MIGRATIONS.flatMap((m) => [...m.up.matchAll(/CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON "(\w+)"/g)].map((x) => x[1])).sort()
   const backing = OBJECT_TYPES.map((t) => backingModel(t.backing!)!).sort()
   assert.deepEqual(triggered, backing)
   assert.ok(!triggered.includes("ChatMessage"))
-  for (const t of triggered) {
-    assert.ok(strip(M1).includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON "${t}";`), `${t}: 다시 걸기 전 DROP`)
-    assert.ok(strip(R1).includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON "${t}";`), `${t}: 되돌리기`)
-  }
+  for (const m of TRIGGER_MIGRATIONS)
+    for (const [, t] of m.up.matchAll(/CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON "(\w+)"/g)) {
+      assert.ok(m.up.includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON "${t}";`), `${t}: 다시 걸기 전 DROP`)
+      assert.ok(m.down.includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON "${t}";`), `${t}: 되돌리기`)
+    }
   // 트리거가 기대는 id 칼럼 — 세 모델 모두 문자열 id
   for (const m of backing) {
     const id = Prisma.dmmf.datamodel.models.find((x) => x.name === m)!.fields.find((f) => f.name === "id")!

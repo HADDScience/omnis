@@ -12,8 +12,31 @@ export const recordType = defineType({
   examples: [{ text: "올해 받은 수상 정리해줘" }, { text: "작년에 참가한 전시회 목록", note: "kind = exhibition" }],
   visibilityPolicy: "column",
   aiPropose: true,
-  // lib/record-proposals.ts 의 자동 승인 기준(종류 × 등급별 20건 · 90% · 연속 3건)과 같은 값. 등급 칸은 제안에만 있어 P7 에서 잇는다
-  autoApply: { groupBy: ["kind"], minDecided: 20, minRate: 0.9, streak: 3 },
+  // 옛 lib/record-proposals.ts 의 자동 승인 기준(종류 × 등급별 20건 · 90% · 연속 3건)과 같은 값.
+  // 「주요」 등급과 대외비는 정확도와 관계없이 늘 사람이 본다 — 외부로 나가는 자료가 여기서 갈린다
+  autoApply: {
+    groupBy: ["kind", "grade"],
+    minDecided: 20,
+    minRate: 0.9,
+    streak: 3,
+    humanOnly: [
+      { key: "grade", value: "major" },
+      { key: "confidential", value: true },
+    ],
+  },
+  // 제안에만 있는 칸 — 채택하면 등급은 원문 카테고리(「주요」), 대외비는 제목 접두어 · 비고 · 공개범위(INTERNAL)가 된다
+  proposalFields: [
+    {
+      key: "grade",
+      label: "등급",
+      dataType: "option",
+      options: [
+        { key: "major", label: "기업현황카드 후보" },
+        { key: "general", label: "상세 연혁" },
+      ],
+    },
+    { key: "confidential", label: "대외비", dataType: "bool" },
+  ],
   fields: [
     { key: "title", label: "제목", dataType: "text", frame: "title", column: "title", required: true, filterable: true, aiExtract: true, maxLength: 300 },
     { key: "kind", label: "종류", dataType: "option", optionSetKey: "record_kind", column: "kind", required: true, filterable: true, aiExtract: true },

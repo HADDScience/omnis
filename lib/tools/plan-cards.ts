@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db"
 import type { Caller } from "@/lib/omnis-mcp"
 import { deleteOmnisCard } from "@/lib/omnis-cards"
 import { addBookmark, cardVersionContent, createOmnisCategory, deleteOmnisCategory, listBookmarks, removeBookmark, restoreOmnisCard } from "@/lib/omnis-card-ops"
-import { acceptanceStats, applyProposal, rejectProposal, revertProposal } from "@/lib/card-proposals"
+import { planDecide, proposalsListText } from "./plan-proposals"
 import { getHistory } from "@/lib/omnis-git"
 import { migrateContent } from "@/lib/omnis-types"
 import { sectionToText } from "@/lib/embeddings"
@@ -36,8 +36,6 @@ function contentText(raw: unknown): string {
   }
 }
 
-const PROPOSAL_STATUS: Record<string, string> = { PENDING: "대기", ACCEPTED: "수락", REJECTED: "거절", AUTO_APPLIED: "자동 적용" }
-
 // ─── 읽기 ───
 
 export async function runCardRead(name: CardReadName, args: Record<string, unknown>, caller: Caller): Promise<{ text: string } | { error: string }> {
@@ -58,30 +56,9 @@ export async function runCardRead(name: CardReadName, args: Record<string, unkno
       if (history.length === 0) return { text: `「${card.title}」 버전 이력이 없습니다(이 서버에는 이력 저장소가 없거나 아직 고친 적이 없습니다).` }
       return { text: [`「${card.title}」 버전 ${history.length}개(최근 것부터) — 본문은 hash, 되돌리기는 restore_omnis_card`, ...history.map((h) => `- ${h.date.slice(0, 16)} · ${h.author} · ${h.message} · hash=${h.hash}`)].join("\n") }
     }
-    case "list_card_proposals": {
-      const st = str(args.status) || "PENDING"
-      const where = st === "all" ? {} : st === "decided" ? { status: { in: ["ACCEPTED", "REJECTED", "AUTO_APPLIED"] as ("ACCEPTED" | "REJECTED" | "AUTO_APPLIED")[] } } : { status: "PENDING" as const }
-      const [rows, stats] = await Promise.all([
-        prisma.cardProposal.findMany({
-          where, orderBy: { createdAt: "desc" }, take: 50,
-          include: { card: { select: { title: true } }, category: { select: { name: true } }, triggerTask: { select: { slug: true } }, decidedBy: { select: { name: true } } },
-        }),
-        acceptanceStats(),
-      ])
-      const head = `수락률 ${stats.rate === null ? "-" : `${Math.round(stats.rate * 100)}%`} (판단 ${stats.decided} · 대기 ${stats.pending})${stats.auto ? " · 자동 적용 중" : ""}`
-      if (rows.length === 0) return { text: `${head}\n제안이 없습니다.` }
-      return {
-        text: [
-          head, `제안 ${rows.length}건 — 처리는 decide_card_proposal(proposal)`,
-          ...rows.map((p) => [
-            `- proposal=${p.id}`, PROPOSAL_STATUS[p.status] ?? p.status, kstDate(p.createdAt),
-            p.card ? `고치기 「${p.card.title}」` : `새 카드 「${p.title}」${p.category ? ` [${p.category.name}]` : ""}`,
-            clip(p.reason, 120), p.triggerTask ? `#${p.triggerTask.slug}` : null,
-            p.revertedAt ? "되돌림" : null, p.decidedBy ? `판단 ${p.decidedBy.name}` : null,
-          ].filter(Boolean).join(" · ")),
-        ].join("\n"),
-      }
-    }
+    case "list_card_proposals":
+      // 옛 이름 — 옴니스 코어 list_proposals(type card)와 같은 글(lib/tools/plan-proposals.ts)
+      return proposalsListText(args, caller, "card")
     case "list_bookmarks": {
       const rows = await listBookmarks(caller.userId)
       if (rows.length === 0) return { text: "즐겨찾기한 카드가 없습니다." }
@@ -171,28 +148,6 @@ const planRestore: Planner = async (args, caller) => {
   }
 }
 
-const planProposal: Planner = async (args, caller) => {
-  const action = str(args.action)
-  const ACTION: Record<string, string> = { accept: "수락(카드에 반영)", reject: "거절", revert: "되돌리기(반영 취소)" }
-  const T = `카드 제안 ${ACTION[action] ?? ""}`.trim()
-  if (!ACTION[action]) return blocked("카드 제안", "", "action 은 accept · reject · revert 중 하나입니다")
-  const p = str(args.proposal) ? await prisma.cardProposal.findUnique({ where: { id: str(args.proposal) }, include: { card: { select: { title: true, content: true } }, category: { select: { name: true } } } }) : null
-  if (!p) return blocked(T, str(args.proposal) || "(제안 없음)", "제안을 찾지 못했습니다 — list_card_proposals 의 proposal 을 넣으세요")
-  const target = p.card ? `「${p.card.title}」 고치기` : `새 카드 「${p.title}」${p.category ? ` [${p.category.name}]` : ""}`
-  const changes = action === "accept"
-    ? [{ label: "카드 본문", before: p.card ? clip(contentText(p.card.content).replace(/\s+/g, " "), 400) : null, after: clip(contentText(p.content).replace(/\s+/g, " "), 400) }]
-    : [{ label: "제안", before: PROPOSAL_STATUS[p.status] ?? p.status, after: action === "reject" ? "거절" : "되돌림" }]
-  return {
-    title: T, target, changes,
-    risk: action === "accept" ? "카드가 제안 내용으로 바뀌고(새 카드면 생기고) 수락률에 반영됩니다." : action === "revert" ? "반영된 내용을 원래대로 되돌리고 수락률에는 거절로 셉니다." : "제안을 닫고 수락률에 거절로 셉니다.",
-    ...(action !== "revert" && p.status !== "PENDING" ? { problem: `이미 판단한 제안입니다(${PROPOSAL_STATUS[p.status]})` } : {}),
-    run: async () => {
-      const r = action === "accept" ? await applyProposal(p.id, { userId: caller.userId }) : action === "reject" ? await rejectProposal(p.id, caller.userId) : await revertProposal(p.id, caller.userId)
-      return "error" in r ? { ok: false, error: r.error } : { ok: true, id: p.id, text: `${ACTION[action]} 했습니다.` }
-    },
-  }
-}
-
 const planBookmark: Planner = async (args, caller) => {
   const action = str(args.action)
   if (action !== "add" && action !== "remove") return blocked("즐겨찾기", "", "action 은 add · remove 중 하나입니다")
@@ -216,6 +171,7 @@ export const CARD_PLANNERS: Record<CardWriteName, Planner> = {
   delete_omnis_card: planDeleteCard,
   manage_omnis_category: planCategory,
   restore_omnis_card: planRestore,
-  decide_card_proposal: planProposal,
+  // 옛 이름 — 옴니스 코어 decide_proposal 과 같은 계획(카드 제안만)
+  decide_card_proposal: planDecide("card"),
   manage_bookmarks: planBookmark,
 }

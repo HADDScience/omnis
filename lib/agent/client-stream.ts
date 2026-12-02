@@ -144,6 +144,8 @@ export const TOOL_LABEL: Record<string, string> = {
   manage_omnis_category: "카드 분류",
   restore_omnis_card: "카드 되돌리기",
   decide_card_proposal: "카드 제안 처리",
+  list_proposals: "AI 제안 보는 중",
+  decide_proposal: "AI 제안 처리",
   manage_bookmarks: "즐겨찾기",
   ai_budget: "AI 비용 상한 보는 중",
   list_feature_requests: "기능 요청 보는 중",
