@@ -24,6 +24,7 @@ import { coreSet, selectRouteTools, startQueryEmbed, toolSelectionMode, type Sel
 import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
 import { audienceViewer } from "@/lib/objects/viewer"
 import { currentTenant } from "@/lib/tenant"
+import { WEB_RULE } from "@/lib/agent/prompt"
 
 export const SOURCE_LABEL: Record<EmbeddingSource, string> = {
   OMNIS_CARD: "옴니스 카드",
@@ -385,6 +386,7 @@ ${withHistory ? HISTORY_RULE : ""}
 - 사진을 찾으면(「~ 사진」 「~ 찍은 것」 「명함」 「포스터」) search_knowledge 를 sources=["PHOTO"] · limit 20 으로 부르세요. 사진 결과는 사진 속 모습 · 글자를 글로 옮긴 설명입니다.
 - 사내 NAS(시놀로지 HADD Science 공유폴더)의 문서 · 서식 · 보고서는 search_nas(이름으로 찾기) → read_nas_file(내용 읽기). 폴더를 알면 browse_nas.
 - 옴니스 안(search_knowledge · 업무 · 카드 · 기록)에서 답을 못 찾으면 「찾지 못했습니다」 로 끝내기 전에 search_nas 로 관련 파일 이름을 찾고, 맞는 파일을 read_nas_file 로 읽어 답하세요. NAS 파일로 답했으면 그 경로를 적으세요.
+- 공개 웹 — 사내 자료에 없는 바깥 정보(회사 · 기관 공식 정보, 우편번호, 공고, 뉴스)는 web_search 로 찾고, 맞는 주소를 web_fetch 로 열어 읽으세요. 필요하면 여러 번 검색하고 여러 페이지를 열어도 됩니다.
 - 첫 도구 결과로 충분하면 바로 답하세요. 부족할 때만 더 부르세요.
 
 ${CALENDAR_WRITE_RULE}
@@ -395,6 +397,7 @@ ${factLookupRule("ask")}
 - 도구 결과에 있는 내용만으로 답하세요. 옴니스와 NAS(search_nas) 모두에서 못 찾았을 때만, 추측하지 말고 "관련 내용을 찾지 못했습니다" 라고 답하세요. 사실값 질문은 위 순서대로 다 본 뒤에만 그렇게 답합니다.
 - search_knowledge 결과를 근거로 쓰면 그 결과의 번호를 [1] 또는 [1, 3] 처럼 표기하세요. 다른 도구 결과는 번호 없이 씁니다.
 ${SOURCE_FILE_RULE}
+${WEB_RULE}
 - 번호는 문단이나 항목 끝에 한 번만 붙이세요. 같은 번호를 줄마다 되풀이하지 마세요. 표 칸 안에는 넣지 말고 표 바로 아래에 "근거 [1, 3]" 으로 모으세요.
 - 건수·금액·재고는 도구 결과의 값을 그대로 쓰세요. "전부" 를 물으면 하나도 빠뜨리지 말고 나열하세요.
 - 매출은 확정(결산서)·잠정(세금계산서 합)·계획 중 어느 것인지 밝히고, 단계가 다른 숫자를 더하지 마세요.

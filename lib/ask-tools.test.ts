@@ -15,8 +15,8 @@ test("ASK_TOOL_SELECTION — 기본은 all, core_search 만 켠다", () => {
   assert.equal(toolSelectionMode({ ASK_TOOL_SELECTION: "bogus" }), "all")
 })
 
-test("핵심은 여섯 — 질문 경로 도구 중에서만, 옴니스 코어 일반 읽기는 없다(회귀 시험 결과)", () => {
-  assert.deepEqual([...ASK_CORE_NAMES].sort(), ["company_profile", "get_context", "ip_overview", "list_calendar", "list_tasks", "search_knowledge"])
+test("핵심은 여덟 — 질문 경로 도구 중에서만, 옴니스 코어 일반 읽기는 없다(회귀 시험 결과) · 웹 검색 · 페이지 읽기는 늘 싣는다", () => {
+  assert.deepEqual([...ASK_CORE_NAMES].sort(), ["company_profile", "get_context", "ip_overview", "list_calendar", "list_tasks", "search_knowledge", "web_fetch", "web_search"])
   for (const [name, p] of Object.entries(TOOL_POLICY) as [string, ToolPolicy][])
     if (p.askTier) assert.notEqual(p.ask, false, `${name}: 질문 경로 밖 도구에 askTier`)
   const offered = new Set(ALL.map((t) => t.name))

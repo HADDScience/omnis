@@ -250,6 +250,12 @@ export const TOOL_POLICY = {
   list_proposals: R_NO_ASK("옛 list_record_proposals · list_card_proposals 가 질문 경로에 있고 같은 글을 낸다 — 질문 경로 도구 수를 늘리지 않는다"),
   decide_proposal: { ...PW, ask: false, why: "판단은 사용자가 말했을 때만 — 옛 decide_record_proposal(W)처럼 질문 경로에는 열지 않는다" },
 
+  // ─── 웹 — 공개 웹 검색 · 페이지 읽기(lib/tools/defs-web.ts). 다른 읽기 도구와 같다: 순서 · 권한 예외 없음 ───
+  // 「핵심 + 검색」 에서는 늘 싣는다(CORE) — search_knowledge 처럼 어느 질문에나 쓰이는 도구라, 도구 설명 임베딩 순위로는
+  // 상위 N 에 들지 못했다(로컬 복제본 2026-12-02: 「우편번호」「인터넷에서 찾아봐」「본사 주소」「최신 논문」 에서 28~70위 / 112)
+  web_search: CORE,
+  web_fetch: CORE,
+
   // ─── MCP 에만 ───
   ask_omnis: { mcp: true, agent: false, ask: false, why: "앱 AI · 질문 경로가 곧 옴니스 — 같은 AI 를 다시 부르지 않는다" },
   create_upload_link: { mcp: true, agent: false, ask: false, why: "셸(curl)로 올리는 링크. 앱에서는 입력창에 파일을 붙인다. 링크가 곧 사용자 권한이라 대화 기록에 남기지 않는다" },

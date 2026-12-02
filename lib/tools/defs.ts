@@ -9,5 +9,6 @@ import { FILE_TOOLS } from "./defs-files"
 import { GRANT_TOOLS } from "./defs-grants"
 import { OBJECT_TOOLS } from "./defs-objects"
 import { PROPOSAL_TOOLS } from "./defs-proposals"
+import { WEB_TOOLS } from "./defs-web"
 
-export const EXTRA_TOOLS = [...WORK_TOOLS, ...CRM_MORE_TOOLS, ...CARD_TOOLS, ...ADMIN_TOOLS, ...IP_MORE_TOOLS, ...WEBSITE_TOOLS, ...FILE_TOOLS, ...GRANT_TOOLS, ...OBJECT_TOOLS, ...PROPOSAL_TOOLS] as const
+export const EXTRA_TOOLS = [...WORK_TOOLS, ...CRM_MORE_TOOLS, ...CARD_TOOLS, ...ADMIN_TOOLS, ...IP_MORE_TOOLS, ...WEBSITE_TOOLS, ...FILE_TOOLS, ...GRANT_TOOLS, ...OBJECT_TOOLS, ...PROPOSAL_TOOLS, ...WEB_TOOLS] as const
