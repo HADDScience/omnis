@@ -16,7 +16,7 @@ import { getIpAccess } from "@/lib/ip-data"
 import { retrieveHybrid, type EmbeddingSource } from "@/lib/embeddings"
 import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
 import { viewerForCaller } from "@/lib/objects/viewer"
-import { buildIpOverview, SOURCE_LABEL, type AskSource } from "@/lib/omnis-ask"
+import { buildIpOverview, IP_OVERVIEW_DESCRIPTION, SEARCH_BOUNDARY, SOURCE_LABEL, type AskSource } from "@/lib/omnis-ask"
 import { sourceFactSuffixes } from "@/lib/source-messages"
 import { TASK_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants"
 import { migrateContent } from "@/lib/omnis-types"
@@ -79,7 +79,7 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
   const specs: AgentToolSpec[] = [
     {
       name: "search_knowledge",
-      description: "의미 + 키워드 검색. 질문에 가까운 채팅·업무·지식 카드·주간보고·지식재산권·사진(설명) 조각을 돌려준다. 대화 내용·진행 상황·결정을 물으면 먼저 쓴다.",
+      description: "의미 + 키워드 검색. 질문에 가까운 채팅·업무·지식 카드·주간보고·지식재산권·사진(설명) 조각을 돌려준다. 대화 내용·진행 상황·결정을 물으면 먼저 쓴다." + SEARCH_BOUNDARY,
       schema: {
         type: "object",
         properties: {
@@ -94,7 +94,7 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
     },
     {
       name: "ip_overview",
-      description: "상표·특허 전량 한 줄 요약과 우리 차례로 남은 지식재산권 업무. 상표·특허·출원·등록을 물으면 쓴다.",
+      description: IP_OVERVIEW_DESCRIPTION,
       schema: { type: "object", properties: {} },
       risk: "read",
     },
