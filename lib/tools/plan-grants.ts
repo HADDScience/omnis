@@ -380,7 +380,7 @@ const planUpdateCert: Planner = async (args, caller: Caller) => {
     const name = str(args.owner)
     if (!name) ownerId = null
     else {
-      const users = await prisma.user.findMany({ where: { name, id: { not: "system" } }, select: { id: true, name: true } })
+      const users = await prisma.user.findMany({ where: { name, id: { not: "system" }, isTestAccount: false }, select: { id: true, name: true } })
       if (users.length !== 1) return blocked(T, c.name, users.length ? "같은 이름이 여럿입니다" : `${name} — 구성원 정식 이름(list_members)으로 주세요`)
       ownerId = users[0].id
       ownerName = users[0].name
@@ -579,7 +579,7 @@ const planUpdateDecision: Planner = async (args, caller: Caller) => {
           .filter(Boolean)
       : []
     const users = await prisma.user.findMany({
-      where: { name: { in: names }, isActive: true },
+      where: { name: { in: names }, isActive: true, isTestAccount: false },
       select: { id: true, name: true },
     })
     const missing = names.filter((n) => !users.some((u) => u.name === n))

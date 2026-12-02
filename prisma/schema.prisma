@@ -28,6 +28,9 @@ model User {
   workspaceLayout       Json?
   /// 옴니스 AI 가 쓰기 도구를 다루는 방식 — ASK(매번 묻기, 기본) · AUTO(자동 승인) · READ_ONLY(읽기만). lib/agent/permission-mode.ts
   agentPermissionMode   String    @default("ASK")
+  /// 시험 계정 — 에이전트 측정 · 회귀 질문용(lib/test-accounts.ts). 권한은 구성원과 같고, 목록 · 멘션 · 통계 · 알림 · 회사 AI 월 예산에서 빠진다.
+  /// 비밀번호 · 로그인 코드 · 소셜 로그인은 막고 MCP 토큰으로만 쓴다
+  isTestAccount         Boolean   @default(false)
   createdAt             DateTime  @default(now())
 
   assignedTasks         TaskAssignee[]

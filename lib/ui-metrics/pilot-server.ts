@@ -44,6 +44,7 @@ export async function loadPilotView(filter: PilotFilter, now = new Date()): Prom
       FROM "ChatMessage" m JOIN "ChatRoom" r ON r.id = m."roomId"
       WHERE m."createdAt" >= ${from} AND m.kind = 'NORMAL' AND m."deletedAt" IS NULL AND m."omnisQueryId" IS NULL
         AND m.content NOT LIKE '\\_\\_%' AND r.kind <> 'OMNIS_DM'
+        AND m."authorId" NOT IN (SELECT id FROM "User" WHERE "isTestAccount")
         AND (${userId}::text IS NULL OR m."authorId" = ${userId}::text)
         AND (${roomId}::text IS NULL OR m."roomId" = ${roomId}::text)
       GROUP BY 1, 2`,
@@ -51,12 +52,15 @@ export async function loadPilotView(filter: PilotFilter, now = new Date()): Prom
       SELECT DISTINCT m."authorId" AS "userId", date_trunc('day', m."createdAt" + interval '9 hours') - interval '9 hours' AS day
       FROM "ChatMessage" m
       WHERE m."createdAt" >= ${from} AND m."sourceId" IS NULL AND m."authorId" <> ${SYSTEM_USER_ID} AND m.kind = 'NORMAL'
+        AND m."authorId" NOT IN (SELECT id FROM "User" WHERE "isTestAccount")
         AND (${userId}::text IS NULL OR m."authorId" = ${userId}::text)`,
     prisma.$queryRaw<{ userId: string; at: Date; photo: boolean }[]>`
       SELECT q."userId", q."createdAt" AS at, (q.sources::jsonb @> '[{"source":"PHOTO"}]'::jsonb) AS photo
       FROM "OmnisQuery" q
-      WHERE q."createdAt" >= ${from} AND (${userId}::text IS NULL OR q."userId" = ${userId}::text)`,
-    prisma.user.findMany({ where: { id: { not: SYSTEM_USER_ID } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+      WHERE q."createdAt" >= ${from} AND (${userId}::text IS NULL OR q."userId" = ${userId}::text)
+        AND q."userId" NOT IN (SELECT id FROM "User" WHERE "isTestAccount")`,
+    // 시험 계정(lib/test-accounts.ts)은 사람 고르기에도, 위 집계에도 넣지 않는다
+    prisma.user.findMany({ where: { id: { not: SYSTEM_USER_ID }, isTestAccount: false }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     prisma.chatRoom.findMany({ where: { kind: { not: "OMNIS_DM" } }, select: { id: true, name: true } }),
   ])
 

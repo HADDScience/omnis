@@ -460,7 +460,8 @@ export async function updateGrantDecision(
       return fail(400, "담당자 목록이 올바르지 않습니다")
     const ids = [...new Set(patch.ownerIds as string[])]
     const users = await prisma.user.findMany({
-      where: { id: { in: ids }, isActive: true },
+      // 시험 계정(lib/test-accounts.ts)은 담당자가 될 수 없다
+      where: { id: { in: ids }, isActive: true, isTestAccount: false },
       select: { id: true, name: true },
     })
     if (users.length !== ids.length)

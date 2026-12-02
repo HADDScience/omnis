@@ -6,7 +6,7 @@ import { displayAuthor, EXTERNAL_SPEAKER_SELECT } from "@/lib/external-speaker"
 // 글 한 줄의 모양 — 글 API 와 방 화면이 같은 것을 쓴다. 다르면 방 화면이 준 글과 폴링이 준 글의 칸이 어긋난다
 
 export const MESSAGE_INCLUDE = {
-  author: { select: { id: true, name: true } },
+  author: { select: { id: true, name: true, isTestAccount: true } },
   externalSpeaker: EXTERNAL_SPEAKER_SELECT,
   // TASK_CREATED 메시지가 생성된 업무의 프리뷰 카드를 그릴 수 있도록 핵심 필드 포함
   task: {
@@ -31,7 +31,8 @@ export type MessageRow = Prisma.ChatMessageGetPayload<{ include: typeof MESSAGE_
 export function shapeMessage({ externalSpeaker, ...m }: MessageRow) {
   return {
     ...m,
-    author: displayAuthor(m.author, externalSpeaker),
+    // 시험 계정(lib/test-accounts.ts)의 글은 「시험」 표시를 단다
+    author: (({ isTestAccount, ...a }) => ({ ...displayAuthor(a, externalSpeaker), ...(isTestAccount && !externalSpeaker ? { test: true as const } : {}) }))(m.author),
     content: m.deletedAt ? CHAT_DELETED_TEXT : m.content,
     files: m.deletedAt ? [] : m.files,
     replyTo: m.replyTo

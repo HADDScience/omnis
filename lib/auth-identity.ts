@@ -35,12 +35,13 @@ export async function resolveIdentity(account: SocialAccount): Promise<ResolvedU
         providerAccountId: account.providerAccountId,
       },
     },
-    select: { user: { select: { id: true, name: true, email: true, role: true, isActive: true } } },
+    select: { user: { select: { id: true, name: true, email: true, role: true, isActive: true, isTestAccount: true } } },
   })
 
-  if (!identity || !identity.user.isActive) return null
-  const { isActive: _ignored, ...user } = identity.user
-  return user
+  // 시험 계정은 소셜로 들어오지 못한다 — MCP 토큰으로만 쓴다(lib/test-accounts.ts)
+  if (!identity || !identity.user.isActive || identity.user.isTestAccount) return null
+  const { id, name, email, role } = identity.user
+  return { id, name, email, role }
 }
 
 export type LinkResult =

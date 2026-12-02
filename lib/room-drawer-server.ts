@@ -175,7 +175,8 @@ export async function listDrawerLinks(input: { roomId: string; period: DrawerPer
 export async function listDrawerMembers(roomId: string, kind: string): Promise<DrawerMember[]> {
   const users =
     kind === "COMPANY"
-      ? await prisma.user.findMany({ where: { isActive: true }, orderBy: { name: "asc" }, select: { id: true, name: true, position: true } })
+      ? // 전사방 사람 목록 — 시험 계정(lib/test-accounts.ts)은 뺀다
+        await prisma.user.findMany({ where: { isActive: true, isTestAccount: false }, orderBy: { name: "asc" }, select: { id: true, name: true, position: true } })
       : (await prisma.chatRoomMember.findMany({ where: { roomId }, orderBy: { joinedAt: "asc" }, select: { user: { select: { id: true, name: true, position: true } } } })).map((m) => m.user)
   // 카톡에서 옮긴 방 — 옴니스 계정 없이 글만 남은 사람
   const speakers = await prisma.externalSpeaker.findMany({

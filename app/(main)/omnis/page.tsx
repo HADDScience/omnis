@@ -1,6 +1,7 @@
 import { Header } from "@/components/layout/header"
 import { prisma } from "@/lib/db"
 import { auth } from "@/lib/auth"
+import { NOT_BY_TEST_ACCOUNT } from "@/lib/test-accounts"
 import { HaddDbLanding, type ContextTile } from "@/components/omnis/hadd-db-landing"
 import { compactWon, invoiceRevenue } from "@/lib/company-context"
 import { CreateCardDialog } from "@/components/omnis/create-card-dialog"
@@ -97,7 +98,7 @@ export default async function OmnisPage({ searchParams }: Props) {
         })
       : Promise.resolve([]),
     prisma.activityLog.findMany({
-      where: { entity: { in: ["OMNIS_CARD", "TASK", "OMNIS_QUERY"] } },
+      where: { entity: { in: ["OMNIS_CARD", "TASK", "OMNIS_QUERY"] }, ...NOT_BY_TEST_ACCOUNT },
       orderBy: { createdAt: "desc" },
       take: 8,
       include: { user: { select: { name: true } } },

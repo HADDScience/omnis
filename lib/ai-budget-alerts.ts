@@ -1,6 +1,7 @@
 // 월 상한 80% · 100% 알림 — 개발자(lib/notify-recipients)에게 옴니스 알림 + 메일. 같은 달 같은 단계는 한 번(AppSetting 표시).
 // AI 사용을 남길 때마다 부르되, 한 서버 인스턴스에서 1분에 한 번만 DB 를 본다.
 import { prisma } from "@/lib/db"
+import { companyUsageWhere } from "@/lib/test-accounts"
 import { claimOnce } from "@/lib/app-settings"
 import { dueAlertLevels, kstMonthKey, kstMonthStart, mergeBudget, budgetDefaults } from "@/lib/ai-budget-rules"
 import { readSetting } from "@/lib/app-settings"
@@ -25,7 +26,8 @@ export async function checkBudgetAlertsSoon(): Promise<void> {
 export async function checkBudgetAlerts(now = new Date()): Promise<number[]> {
   const budget = mergeBudget(budgetDefaults(), await readSetting("ai_budget"))
   const month = kstMonthKey(now)
-  const sum = await prisma.aiUsage.aggregate({ where: { createdAt: { gte: kstMonthStart(now) } }, _sum: { costKrw: true } })
+  // 회사 합계 — 시험 계정(lib/test-accounts.ts) 사용은 넣지 않는다
+  const sum = await prisma.aiUsage.aggregate({ where: { createdAt: { gte: kstMonthStart(now) }, ...(await companyUsageWhere()) }, _sum: { costKrw: true } })
   const used = Number(sum._sum.costKrw ?? 0)
   const sentRows = await prisma.appSetting.findMany({ where: { key: { startsWith: `ai_budget_alert:${month}:` } }, select: { key: true } })
   const sent = sentRows.map((r) => Number(r.key.split(":").pop()))

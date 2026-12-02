@@ -419,7 +419,7 @@ export async function searchContext(q: string): Promise<ContextNode[]> {
   const [tasks, projects, users, orgs, cards, records, products, quotes, ips] = await Promise.all([
     prisma.task.findMany({ where: { name: c }, select: taskSel, orderBy: { updatedAt: "desc" }, take: 8 }),
     prisma.project.findMany({ where: { name: c }, select: projSel, orderBy: { updatedAt: "desc" }, take: 5 }),
-    prisma.user.findMany({ where: { name: c }, select: userSel, take: 5 }),
+    prisma.user.findMany({ where: { name: c, isTestAccount: false }, select: userSel, take: 5 }),
     prisma.crmOrg.findMany({ where: { name: c }, select: { id: true, name: true, code: true }, take: 5 }),
     prisma.omnisCard.findMany({ where: { title: c }, select: { id: true, title: true }, take: 5 }),
     prisma.companyRecord.findMany({ where: { title: c }, select: recordSel, orderBy: { startsOn: "desc" }, take: 5 }),

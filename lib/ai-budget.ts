@@ -7,6 +7,7 @@ import {
   budgetDefaults, budgetLeft, budgetRefusal, kstDayKey, kstMonthStart, mergeBudget, runCostBasis, userDailyLimit,
   type BudgetBlock, type BudgetSettings, type RunCostBasis,
 } from "@/lib/ai-budget-rules"
+import { companyUsageWhere, isTestAccount, testAccountDailyKrw, testAccountIds } from "@/lib/test-accounts"
 
 export const BUDGET_KEY = "ai_budget"
 
@@ -18,19 +19,29 @@ export async function saveBudget(b: BudgetSettings, by: string): Promise<void> {
   await writeSetting(BUDGET_KEY, b, by)
 }
 
-/** 이번 달 회사 누적 · 이 사람의 오늘 누적(원) */
+/** 이번 달 회사 누적(시험 계정 빼고) · 이 사람의 오늘 누적(원) */
 export async function spentNow(userId: string, now = new Date()): Promise<{ userTodayKrw: number; monthKrw: number }> {
   const [month, today] = await Promise.all([
-    prisma.aiUsage.aggregate({ where: { createdAt: { gte: kstMonthStart(now) } }, _sum: { costKrw: true } }),
+    prisma.aiUsage.aggregate({ where: { createdAt: { gte: kstMonthStart(now) }, ...(await companyUsageWhere()) }, _sum: { costKrw: true } }),
     prisma.aiUsage.aggregate({ where: { userId, createdAt: { gte: kstDayStart(now) } }, _sum: { costKrw: true } }),
   ])
   return { monthKrw: Number(month._sum.costKrw ?? 0), userTodayKrw: Number(today._sum.costKrw ?? 0) }
 }
 
+/**
+ * 이 사람에게 걸 예산. 시험 계정(lib/test-accounts.ts)은 회사 월 예산에 들어가지 않고(월 상한 없음),
+ * 하루 한도는 OMNIS_TEST_ACCOUNT_DAILY_KRW(기본 20,000원)다
+ */
+export async function budgetFor(userId: string): Promise<BudgetSettings> {
+  const b = await loadBudget()
+  if (!(await isTestAccount(userId))) return b
+  return { ...b, monthlyKrw: Number.POSITIVE_INFINITY, users: { ...b.users, [userId]: testAccountDailyKrw() } }
+}
+
 /** 새 옴니스 실행을 막을 이유(429) — 없으면 null */
 export async function budgetGate(userId: string): Promise<{ status: 429; error: string; budget: BudgetBlock } | null> {
   const [b, used, user] = await Promise.all([
-    loadBudget(),
+    budgetFor(userId),
     spentNow(userId),
     prisma.user.findUnique({ where: { id: userId }, select: { role: true } }),
   ])
@@ -52,11 +63,24 @@ export async function loadRunCostBasis(now = new Date()): Promise<RunCostBasis> 
 }
 
 export interface DayRow { day: string; count: number; krw: number }
-export interface PersonUsage { userId: string | null; name: string; todayKrw: number; limitKrw: number | null; monthKrw: number; monthCount: number; days: DayRow[] }
+export interface PersonUsage {
+  userId: string | null
+  name: string
+  todayKrw: number
+  limitKrw: number | null
+  monthKrw: number
+  monthCount: number
+  days: DayRow[]
+  /** 시험 계정 — 회사 합계에 들어가지 않는다. 화면은 따로 보인다 */
+  test?: boolean
+}
 
 export interface UsageReport {
   month: string
+  /** 회사 합계(시험 계정 빼고) */
   monthKrw: number
+  /** 시험 계정 사용 합계(회사 합계 밖) */
+  testMonthKrw: number
   monthlyKrw: number
   userDailyKrw: number
   people: PersonUsage[]
@@ -75,9 +99,10 @@ export async function usageReport(opts: { userId?: string } = {}, now = new Date
       FROM "AiUsage"
       WHERE "createdAt" >= ${since} AND (${opts.userId ?? null}::text IS NULL OR "userId" = ${opts.userId ?? null}::text)
       GROUP BY 1, 2 ORDER BY 2 DESC`,
-    prisma.aiUsage.aggregate({ where: { createdAt: { gte: since } }, _sum: { costKrw: true } }),
+    prisma.aiUsage.aggregate({ where: { createdAt: { gte: since }, ...(await companyUsageWhere()) }, _sum: { costKrw: true } }),
     loadRunCostBasis(now),
   ])
+  const testIds = new Set(await testAccountIds())
   const ids = [...new Set(rows.map((r) => r.userId).filter((x): x is string => !!x))]
   const names = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
   const people = new Map<string, PersonUsage>()
@@ -88,7 +113,12 @@ export async function usageReport(opts: { userId?: string } = {}, now = new Date
       p = {
         userId: r.userId,
         name: r.userId ? names.get(r.userId) ?? "(없는 계정)" : "(사람 없음 · 자동 작업)",
-        todayKrw: 0, limitKrw: r.userId ? userDailyLimit(b, r.userId) : null, monthKrw: 0, monthCount: 0, days: [],
+        todayKrw: 0,
+        limitKrw: r.userId ? (testIds.has(r.userId) ? testAccountDailyKrw() : userDailyLimit(b, r.userId)) : null,
+        monthKrw: 0,
+        monthCount: 0,
+        days: [],
+        ...(r.userId && testIds.has(r.userId) ? { test: true } : {}),
       }
       people.set(key, p)
     }
@@ -101,6 +131,7 @@ export async function usageReport(opts: { userId?: string } = {}, now = new Date
   return {
     month: kstDayKey(now).slice(0, 7),
     monthKrw: Number(monthTotal._sum.costKrw ?? 0),
+    testMonthKrw: [...people.values()].filter((p) => p.test).reduce((a, p) => a + p.monthKrw, 0),
     monthlyKrw: b.monthlyKrw,
     userDailyKrw: b.userDailyKrw,
     people: [...people.values()].sort((a, b2) => b2.monthKrw - a.monthKrw),
@@ -110,7 +141,7 @@ export async function usageReport(opts: { userId?: string } = {}, now = new Date
 
 /** 이 사람이 지금 더 쓸 수 있는 돈 — 오늘 남은 예산 · 회사 이번 달 남은 예산 중 작은 것(실행 중 상한, lib/ai-budget-rules.ts budgetLeft) */
 export async function budgetLeftFor(userId: string, now = new Date()): Promise<{ krw: number; label: string }> {
-  const [b, used] = await Promise.all([loadBudget(), spentNow(userId, now)])
+  const [b, used] = await Promise.all([budgetFor(userId), spentNow(userId, now)])
   return budgetLeft(used, b, userId)
 }
 
@@ -169,6 +200,8 @@ export interface BigRunRow extends BigRun {
   at: string
   name: string
   thresholdKrw: number
+  /** 시험 계정(lib/test-accounts.ts)의 실행 */
+  test?: boolean
 }
 
 export async function listBigRuns(take = 50): Promise<BigRunRow[]> {
@@ -176,10 +209,10 @@ export async function listBigRuns(take = 50): Promise<BigRunRow[]> {
     where: { entity: BIG_RUN_ENTITY, action: BIG_RUN_ACTION },
     orderBy: { createdAt: "desc" },
     take,
-    include: { user: { select: { name: true } } },
+    include: { user: { select: { name: true, isTestAccount: true } } },
   })
   return rows.map((r) => {
     const m = (r.metadata ?? {}) as unknown as BigRun & { thresholdKrw?: number }
-    return { ...m, id: r.id, at: r.createdAt.toISOString(), name: r.user?.name ?? (r.userId ? "(없는 계정)" : "(자동 작업)"), thresholdKrw: m.thresholdKrw ?? 0 }
+    return { ...m, id: r.id, at: r.createdAt.toISOString(), name: r.user?.name ?? (r.userId ? "(없는 계정)" : "(자동 작업)"), thresholdKrw: m.thresholdKrw ?? 0, ...(r.user?.isTestAccount ? { test: true } : {}) }
   })
 }

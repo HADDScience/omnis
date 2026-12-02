@@ -7,15 +7,32 @@
 // 이미 담당인 퇴사자는 데이터도 화면 이름도 그대로 둔다. 막는 것은 「새로 고르기」 뿐이다.
 // 브라우저에서도 불러온다 — prisma 를 import 하지 않는다.
 
-/** Prisma where 조각. 다른 조건과 펼쳐 쓴다(`OR` 을 쓰지 않아 호출자의 `OR` 과 부딪히지 않는다) */
-export const ACTIVE_MEMBER_WHERE = {
+/**
+ * 권한을 판단할 때의 「재직 계정」 — 시험 계정(lib/test-accounts.ts)도 들어간다. 권한은 일반 구성원과 같아야 해서다.
+ * 목록 · 후보 · 통계 · 알림에는 쓰지 않는다(그건 ACTIVE_MEMBER_WHERE).
+ */
+export const ACTIVE_ACCOUNT_WHERE = {
   isActive: true,
   NOT: { staffProfile: { is: { employment: "FORMER" } } },
 } as const
 
-/** 메모리 판정 — ACTIVE_MEMBER_WHERE 와 같은 기준 */
-export function isActiveMember(user: { isActive: boolean; staffProfile?: { employment: string } | null }): boolean {
+/**
+ * Prisma where 조각. 다른 조건과 펼쳐 쓴다(`OR` 을 쓰지 않아 호출자의 `OR` 과 부딪히지 않는다).
+ * 사람에게 보이는 「구성원」 — 시험 계정은 뺀다(구성원 목록 · 멘션 · 담당자 고르기 · 통계 · 설문 · 알림 받는 사람)
+ */
+export const ACTIVE_MEMBER_WHERE = {
+  ...ACTIVE_ACCOUNT_WHERE,
+  isTestAccount: false,
+} as const
+
+/** 메모리 판정 — ACTIVE_ACCOUNT_WHERE 와 같은 기준(시험 계정 포함, 권한용) */
+export function isActiveAccount(user: { isActive: boolean; staffProfile?: { employment: string } | null }): boolean {
   return user.isActive && user.staffProfile?.employment !== "FORMER"
+}
+
+/** 메모리 판정 — ACTIVE_MEMBER_WHERE 와 같은 기준. isTestAccount 를 고르지 않은 행은 시험 계정이 아닌 것으로 본다 */
+export function isActiveMember(user: { isActive: boolean; isTestAccount?: boolean; staffProfile?: { employment: string } | null }): boolean {
+  return isActiveAccount(user) && user.isTestAccount !== true
 }
 
 /**

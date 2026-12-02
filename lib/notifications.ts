@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db"
 import { sendPushToUser } from "@/lib/push"
+import { actingAsTestAccount, isTestAccount } from "@/lib/test-accounts"
 import { categoryOfType } from "@/lib/notify-rules"
 import { runAfterResponse } from "@/lib/after-response"
 import { recordTaskEvents } from "@/lib/task-events"
@@ -130,6 +131,8 @@ export async function createNotification(
   entityId: string,
   actionType?: NotificationAction
 ) {
+  // 시험 계정(lib/test-accounts.ts)은 알림을 받지 않고, 시험 계정이 한 일은 알림을 만들지 않는다
+  if (actingAsTestAccount() || (await isTestAccount(userId))) return null
   if (actionType) {
     const pending = await prisma.notification.findFirst({
       where: { userId, entityId, actionType, resolvedAt: null },

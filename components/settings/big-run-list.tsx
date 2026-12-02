@@ -31,6 +31,7 @@ export function BigRunList({ rows }: { rows: BigRunRow[] }) {
             >
               <span className="w-28 shrink-0 tabular-nums text-xs text-muted-foreground">{kst(r.at)}</span>
               <span className="w-16 shrink-0 truncate">{r.name}</span>
+              {r.test && <span data-test-account className="shrink-0 rounded-full border px-1.5 text-[10.5px] text-muted-foreground">시험</span>}
               <span className="min-w-0 flex-1 truncate">{r.question}</span>
               <span className="shrink-0 tabular-nums font-medium">{won(r.costKrw)}</span>
             </button>
