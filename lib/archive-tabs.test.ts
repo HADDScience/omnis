@@ -36,12 +36,24 @@ test("지금 탭이 막대에 없으면 마지막 칸에 잠시 보인다 — �
   assert.deepEqual(displaySlots(slots, null), [...slots])
 })
 
-test("시트에는 막대에 없는 탭만, 고르면 지금 탭 칸이 바뀐다", () => {
-  const shown = ["cards", "grants", "certs", "nas"] as const
-  assert.deepEqual(sheetChoices(shown), ["ip", "crm"])
-  assert.deepEqual(replaceSlot(shown, "grants", "crm"), ["cards", "crm", "certs", "nas"])
-  // 지금 탭이 칸에 없으면 마지막 칸
-  assert.deepEqual(replaceSlot(shown, "ip", "crm"), ["cards", "grants", "certs", "crm"])
-  // 이미 있는 탭이면 그대로
-  assert.deepEqual(replaceSlot(shown, "grants", "nas"), [...shown])
+test("시트에는 막대에 없는 탭만", () => {
+  assert.deepEqual(sheetChoices(["cards", "grants", "certs", "nas"]), ["ip", "crm"])
+  assert.deepEqual(sheetChoices(["crm", "grants", "ip", "nas"]), ["cards", "certs"])
+})
+
+test("어느 칸이든 — 지금 탭이 있는 그 칸만 고른 탭으로 바뀌고, 다른 칸과 순서는 그대로", () => {
+  const slots = ["cards", "grants", "certs", "nas"] as const
+  slots.forEach((cur, i) => {
+    for (const pick of sheetChoices(slots)) {
+      const next = replaceSlot(slots, cur, pick)
+      assert.equal(next[i], pick, `${i + 1}번째 칸(${cur}) → ${pick}`)
+      next.forEach((k, j) => j !== i && assert.equal(k, slots[j], `${j + 1}번째 칸은 그대로`))
+      // 바뀐 뒤 보이는 칸도 같다 — 고른 탭이 곧 지금 탭이라 마지막 칸에 끼어드는 것이 없다
+      assert.deepEqual(displaySlots(next, pick), next)
+    }
+  })
+  // 이미 막대에 있는 탭이면 그대로
+  assert.deepEqual(replaceSlot(slots, "grants", "nas"), [...slots])
+  // 지금 탭이 칸에 없으면(주소로 바로 들어와 마지막 칸에 잠시 보이는 탭) 그 마지막 칸
+  assert.deepEqual(replaceSlot(slots, "ip", "crm"), ["cards", "grants", "certs", "crm"])
 })

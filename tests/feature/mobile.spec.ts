@@ -33,6 +33,43 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
     }
   })
 
+  // 지키는 것: 아카이브 막대는 어느 칸이든 바꿀 수 있다 — 지금 탭 칸을 한 번 더 누르면 시트가 오르고, 고르면 그 칸만
+  // 바뀐다(다른 칸 · 순서는 그대로). 막대 · ^v 는 화면 도착을 기다리지 않고 바로 바뀐다(2026-12-02 「마지막 칸만 바뀐다 · 멈춰 있다」)
+  test("아카이브 막대는 어느 칸이든 시트로 바꾸고, 막대는 누른 즉시 바뀐다", async ({ page }) => {
+    await page.request.put("/api/workspace-layout", { data: { layout: {} } })
+    await page.evaluate(() => localStorage.removeItem("omnis.archiveTabs"))
+    await gotoTab(page, "아카이브")
+    const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })
+    const order = () => nav.locator("[data-archive-tabs] [data-archive-tab]").evaluateAll((els) => els.map((e) => e.getAttribute("data-archive-tab")))
+    await expect.poll(order).toEqual(["cards", "grants", "certs", "nas"])
+    const tab = (k: string) => nav.locator(`[data-archive-tab="${k}"]`)
+
+    // 첫째 칸(지식 카드 — 지금 화면): 한 번 더 → 시트 → 지식재산권
+    await expect(tab("cards").locator("[data-archive-unfold]")).toBeVisible()
+    await tab("cards").click()
+    await page.locator('[data-archive-choice="ip"]').click()
+    // 화면 도착 전에 막대가 먼저 바뀐다 — 짧게 본다
+    await expect.poll(order, { timeout: 500 }).toEqual(["ip", "grants", "certs", "nas"])
+    await expect(tab("ip").locator("[data-archive-unfold]")).toBeVisible({ timeout: 500 })
+    await page.waitForURL(/\/ip(\?|$)/)
+
+    // 셋째 칸(인증): 눌러 옮기고 → 한 번 더 → 시트 → 고객·견적. 첫째 · 둘째 · 넷째 칸은 그대로
+    await tab("certs").click()
+    await expect(tab("certs").locator("[data-archive-unfold]")).toBeVisible({ timeout: 500 })
+    await page.waitForURL(/\/omnis\/certs/)
+    await tab("certs").click()
+    await expect(page.locator("[data-archive-choice]")).toHaveCount(2)
+    await page.locator('[data-archive-choice="crm"]').click()
+    await expect.poll(order, { timeout: 500 }).toEqual(["ip", "grants", "crm", "nas"])
+    await page.waitForURL(/\/crm\//)
+    await expect(tab("crm")).toHaveAttribute("aria-current", "page")
+
+    // 사람마다 저장된다
+    const saved = await (await page.request.get("/api/workspace-layout")).json()
+    expect(saved.layout?.archiveTabs).toEqual(["ip", "grants", "crm", "nas"])
+    await page.request.put("/api/workspace-layout", { data: { layout: {} } })
+  })
+
   // 지키는 것: 폰에서도 하단 nav 오른쪽의 마이 원으로 계정 화면에 간다(PC 와 같은 「캡슐 + 내 원」)
   test("마이 동그라미로 계정 화면에 간다", async ({ page }) => {
     const nav = page.getByRole("navigation", { name: "주 메뉴" }).filter({ visible: true })

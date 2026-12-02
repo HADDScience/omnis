@@ -1,9 +1,8 @@
 "use client"
 
-import { useState } from "react"
+import { startTransition, useEffect, useState } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { flushSync } from "react-dom"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { UnfoldMoreIcon } from "@hugeicons/core-free-icons"
 import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
@@ -12,12 +11,15 @@ import { LinkPendingMark } from "@/components/ui/pending-link"
 import { POP, PRESS_SCALE, SHEET_STYLE, SPRING_SOFT, SWAP } from "@/lib/motion-springs"
 import { tapHaptic } from "@/lib/haptics"
 import { cn } from "@/lib/utils"
-import { archiveItem, displaySlots, replaceSlot, sheetChoices, type ArchiveKey } from "@/lib/archive-tabs"
+import { ARCHIVE_ITEMS, archiveItem, displaySlots, replaceSlot, sheetChoices, type ArchiveKey } from "@/lib/archive-tabs"
 
 /**
  * 폰 아래 막대가 아카이브로 들어갔을 때의 칸들(토스 증권 탭처럼 같은 막대가 모양을 바꾼다 — floating-nav.tsx).
  * 칸은 사람마다 고른 하위 탭(hooks/use-archive-slots.ts). 지금 탭에는 ^v(펼쳐 고르기) 표시를 달고,
- * 지금 탭을 한 번 더 누르면 막대에 없는 탭을 고르는 시트가 올라온다 — 고르면 그 칸이 바뀌고 그 화면으로 간다.
+ * 어느 칸이든 지금 탭이면 한 번 더 누를 때 막대에 없는 탭을 고르는 시트가 올라온다 — 고르면 그 칸만 바뀌고 그 화면으로 간다.
+ *
+ * 누르는 순간 반응한다: 막대 칸 · 알약 · ^v 는 누른 탭(pressed)을 기준으로 바로 바뀌고, 이동은 같은 순간 transition 으로 시작한다.
+ * 화면이 도착하기를 기다렸다 바꾸면(예전) 그 사이 지금 탭이 마지막 칸에 잠시 끼어들어 「마지막 칸만 바뀐다 · 멈춰 있다」 로 보였다.
  */
 const MotionLink = motion.create(Link)
 
@@ -41,14 +43,22 @@ export function ArchiveTabs({
     setPressed(null)
   }
   const [sheet, setSheet] = useState(false)
-  const shown = displaySlots(slots, active)
+  // 누른 탭이 곧 지금 탭이다 — 화면 도착을 기다리지 않는다
   const current = pressed ?? active
+  const shown = displaySlots(slots, current)
+
+  // 막대 칸과 시트 후보의 화면을 미리 불러 둔다(운영 빌드에서. dev 는 Next 가 미리 불러오기를 하지 않는다)
+  useEffect(() => {
+    for (const item of ARCHIVE_ITEMS) router.prefetch(item.href)
+  }, [router])
 
   function pick(key: ArchiveKey) {
-    onSave(replaceSlot(slots, active, key))
-    flushSync(() => setSheet(false))
+    // 한 번에: 칸 바꾸기(저장은 뒤에서) · 알약 · ^v 옮기기 · 시트 닫기 시작 — 그리고 같은 순간 이동을 시작한다
+    onSave(replaceSlot(slots, current, key))
     setPressed(key)
-    router.push(archiveItem(key).href)
+    setSheet(false)
+    tapHaptic()
+    startTransition(() => router.push(archiveItem(key).href))
   }
 
   return (
@@ -66,11 +76,11 @@ export function ArchiveTabs({
             whileTap={{ scale: PRESS_SCALE }}
             href={item.href}
             data-archive-tab={key}
-            aria-current={key === active ? "page" : undefined}
-            aria-haspopup={key === active ? "dialog" : undefined}
+            aria-current={key === current ? "page" : undefined}
+            aria-haspopup={key === current ? "dialog" : undefined}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
-              if (key === active) {
+              if (key === current) {
                 // 지금 탭을 다시 누르면 고르기 시트
                 e.preventDefault()
                 setSheet(true)
@@ -87,7 +97,7 @@ export function ArchiveTabs({
             {on && <NavPill />}
             <span className="min-w-0 truncate">{item.label}</span>
             <AnimatePresence initial={false}>
-              {key === active && (
+              {key === current && (
                 <motion.span key="unfold" {...SWAP} className="flex shrink-0">
                   <HugeiconsIcon icon={UnfoldMoreIcon} size={13} aria-hidden data-archive-unfold className="opacity-70" />
                 </motion.span>
