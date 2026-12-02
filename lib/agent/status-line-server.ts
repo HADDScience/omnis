@@ -4,6 +4,7 @@ import { contextWindowFor, modelFor, modelKey } from "@/lib/ai-models"
 import { loadBudget, spentNow } from "@/lib/ai-budget"
 import { userDailyLimit } from "@/lib/ai-budget-rules"
 import { estimateNextContextTokens, type AgentStatus } from "./status-line"
+import { parseAgentPermissionMode } from "./permission-mode"
 
 /**
  * 볼 수 있는 옴니스 방인지 — lib/agent/service.ts ownRoom 과 같은 판정(참여자 · 내가 지운 방이 아님).
@@ -36,10 +37,18 @@ async function contextTokens(roomId: string): Promise<number | null> {
 /** roomId 가 없으면(새 대화) 컨텍스트는 null. 볼 수 없는 방이면 null(404) */
 export async function loadAgentStatus(userId: string, roomId: string | null): Promise<AgentStatus | null> {
   if (roomId && !(await canSeeRoom(roomId, userId))) return null
-  const model = modelKey(modelFor("agent"))
-  const [b, used, tokens] = await Promise.all([loadBudget(), spentNow(userId), roomId ? contextTokens(roomId) : Promise.resolve(null)])
+  const choice = modelFor("agent")
+  const model = modelKey(choice)
+  const [b, used, tokens, user] = await Promise.all([
+    loadBudget(),
+    spentNow(userId),
+    roomId ? contextTokens(roomId) : Promise.resolve(null),
+    prisma.user.findUnique({ where: { id: userId }, select: { agentPermissionMode: true } }),
+  ])
   return {
     model,
+    ...(choice.reasoning ? { reasoning: choice.reasoning } : {}),
+    permissionMode: parseAgentPermissionMode(user?.agentPermissionMode),
     context: { tokens, limit: contextWindowFor(model) },
     budget: { todayKrw: used.userTodayKrw, dailyLimitKrw: userDailyLimit(b, userId), monthKrw: used.monthKrw, monthlyLimitKrw: b.monthlyKrw },
   }

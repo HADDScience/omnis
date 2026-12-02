@@ -45,6 +45,7 @@ export function RoomComposer({
   plus,
   above,
   overlay,
+  toolbar,
   onFiles,
   onKeyIntercept,
   textareaProps,
@@ -81,6 +82,11 @@ export function RoomComposer({
   above?: ReactNode
   /** 입력창 위로 뜨는 것(자동완성 목록) */
   overlay?: ReactNode
+  /**
+   * 입력칸 아래 둘째 줄(옴니스 방의 모델 칩) — 주면 Claude 앱처럼 두 줄이 된다: 위는 입력칸, 아래는 ＋ · 이것 · 보내기.
+   * 없으면 지금처럼 한 줄 알약(사람 · 전사 · 업무 방)
+   */
+  toolbar?: ReactNode
   /** 붙여넣은 · 끌어 놓은 파일. 없으면 받지 않는다 */
   onFiles?: (files: File[]) => void
   /** 보내기보다 먼저 키를 본다(자동완성 목록). true 면 처리한 것이다 */
@@ -110,6 +116,74 @@ export function RoomComposer({
     onSend()
     if (!isTouchTyping()) textareaRef.current?.focus()
   }
+
+  const textareaEl = (
+    <textarea
+      {...textareaProps}
+      ref={textareaRef}
+      value={value}
+      onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
+      onPaste={
+        onFiles
+          ? (e) => {
+              // 붙여넣은 파일(스크린샷 등)
+              const files = Array.from(e.clipboardData?.files ?? [])
+              if (files.length) {
+                e.preventDefault()
+                onFiles(files)
+              }
+            }
+          : undefined
+      }
+      onKeyDown={(e) => {
+        if (onKeyIntercept?.(e)) return
+        // PC 는 Enter 보내기 · Shift+Enter 줄바꿈, 폰은 Enter 가 줄바꿈이고 보내기는 단추로만(lib/enter-to-send.ts)
+        if (enterSends(e, isTouchTyping())) {
+          e.preventDefault()
+          if (canSend) sendAndStay()
+        }
+      }}
+      rows={1}
+      enterKeyHint="enter"
+      autoFocus={autoFocus}
+      disabled={disabled}
+      aria-label={ariaLabel}
+      placeholder={placeholder}
+      className={cn(
+        "max-h-40 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[14px] leading-[22px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:text-[16px] in-data-[messenger]:max-h-48 in-data-[messenger]:min-h-[48px]! in-data-[messenger]:py-[11px]! in-data-[messenger]:text-[17px]! in-data-[messenger]:leading-[26px]! max-md:in-data-[messenger]:min-h-[44px]! max-md:in-data-[messenger]:text-[16px]! max-md:in-data-[messenger]:leading-[22px]!",
+        longPlaceholder && "in-data-[messenger]:placeholder:text-[15px]",
+      )}
+    />
+  )
+  // 답하는 동안은 같은 자리 · 같은 크기의 중지 단추(■) — ChatGPT · Gemini 처럼. 입력칸은 그대로 써 둘 수 있다
+  const sendEl = (
+    busy && onStop ? (
+      <Button
+        size="icon"
+        onClick={onStop}
+        disabled={stopping}
+        aria-label="답변 중지"
+        title="답변 중지"
+        data-agent-stop
+        className={cn("touch-target size-[32px] shrink-0 rounded-full in-data-[messenger]:size-[48px] max-md:in-data-[messenger]:size-[44px]", accent && "ai-rainbow-border")}
+      >
+        {stopping ? <Spinner /> : <span aria-hidden className="size-[10px] rounded-[2px] bg-current in-data-[messenger]:size-[15px]" />}
+      </Button>
+    ) : (
+      <Button
+        size="icon"
+        onClick={sendAndStay}
+        // 누르는 순간 입력칸이 포커스를 잃지 않게 한다 — 폰 키보드가 내려갔다 올라오지 않는다
+        onMouseDown={(e) => e.preventDefault()}
+        disabled={!canSend || disabled}
+        aria-label="보내기"
+        title="보내기 (Enter)"
+        className={cn("touch-target size-[32px] shrink-0 rounded-full in-data-[messenger]:size-[48px] max-md:in-data-[messenger]:size-[44px]", accent && "ai-rainbow-border")}
+      >
+        {busy ? <Spinner /> : <HugeiconsIcon icon={ArrowUp01Icon} size={16} aria-hidden className="in-data-[messenger]:h-[24px]! in-data-[messenger]:w-[24px]!" />}
+      </Button>
+    )
+  )
 
   return (
     <div
@@ -149,6 +223,20 @@ export function RoomComposer({
         {above}
         {/* 한 줄일 때 글자와 단추의 세로 가운데가 같게 — 입력칸 최소 높이 = 단추 높이(PC 32px · 터치 44px · 메신저 48px),
             남는 높이는 위아래 여백으로. 여러 줄로 늘면 단추는 아래에 붙는다(items-end). 2026-10-29 폰에서 글자가 아래로 처졌다 */}
+        {toolbar ? (
+          <div
+            data-composer-pill
+            data-composer-two-row
+            className="flex flex-col rounded-[26px] border bg-card px-1.5 pt-1 pb-1.5 shadow-[0_2px_8px_rgba(0,0,0,0.04)] focus-within:border-border-strong in-data-[messenger]:rounded-[28px]"
+          >
+            <div className="flex px-2.5">{textareaEl}</div>
+            <div className="flex min-w-0 items-center gap-1.5">
+              {plus}
+              <div className="flex min-w-0 flex-1 items-center">{toolbar}</div>
+              {sendEl}
+            </div>
+          </div>
+        ) : (
         <div
           data-composer-pill
           className={cn(
@@ -157,70 +245,10 @@ export function RoomComposer({
           )}
         >
           {plus}
-          <textarea
-            {...textareaProps}
-            ref={textareaRef}
-            value={value}
-            onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
-            onPaste={
-              onFiles
-                ? (e) => {
-                    // 붙여넣은 파일(스크린샷 등)
-                    const files = Array.from(e.clipboardData?.files ?? [])
-                    if (files.length) {
-                      e.preventDefault()
-                      onFiles(files)
-                    }
-                  }
-                : undefined
-            }
-            onKeyDown={(e) => {
-              if (onKeyIntercept?.(e)) return
-              // PC 는 Enter 보내기 · Shift+Enter 줄바꿈, 폰은 Enter 가 줄바꿈이고 보내기는 단추로만(lib/enter-to-send.ts)
-              if (enterSends(e, isTouchTyping())) {
-                e.preventDefault()
-                if (canSend) sendAndStay()
-              }
-            }}
-            rows={1}
-            enterKeyHint="enter"
-            autoFocus={autoFocus}
-            disabled={disabled}
-            aria-label={ariaLabel}
-            placeholder={placeholder}
-            className={cn(
-              "max-h-40 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[14px] leading-[22px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:text-[16px] in-data-[messenger]:max-h-48 in-data-[messenger]:min-h-[48px]! in-data-[messenger]:py-[11px]! in-data-[messenger]:text-[17px]! in-data-[messenger]:leading-[26px]! max-md:in-data-[messenger]:min-h-[44px]! max-md:in-data-[messenger]:text-[16px]! max-md:in-data-[messenger]:leading-[22px]!",
-              longPlaceholder && "in-data-[messenger]:placeholder:text-[15px]",
-            )}
-          />
-          {/* 답하는 동안은 같은 자리 · 같은 크기의 중지 단추(■) — ChatGPT · Gemini 처럼. 입력칸은 그대로 써 둘 수 있다 */}
-          {busy && onStop ? (
-            <Button
-              size="icon"
-              onClick={onStop}
-              disabled={stopping}
-              aria-label="답변 중지"
-              title="답변 중지"
-              data-agent-stop
-              className={cn("touch-target size-[32px] shrink-0 rounded-full in-data-[messenger]:size-[48px] max-md:in-data-[messenger]:size-[44px]", accent && "ai-rainbow-border")}
-            >
-              {stopping ? <Spinner /> : <span aria-hidden className="size-[10px] rounded-[2px] bg-current in-data-[messenger]:size-[15px]" />}
-            </Button>
-          ) : (
-            <Button
-              size="icon"
-              onClick={sendAndStay}
-              // 누르는 순간 입력칸이 포커스를 잃지 않게 한다 — 폰 키보드가 내려갔다 올라오지 않는다
-              onMouseDown={(e) => e.preventDefault()}
-              disabled={!canSend || disabled}
-              aria-label="보내기"
-              title="보내기 (Enter)"
-              className={cn("touch-target size-[32px] shrink-0 rounded-full in-data-[messenger]:size-[48px] max-md:in-data-[messenger]:size-[44px]", accent && "ai-rainbow-border")}
-            >
-              {busy ? <Spinner /> : <HugeiconsIcon icon={ArrowUp01Icon} size={16} aria-hidden className="in-data-[messenger]:h-[24px]! in-data-[messenger]:w-[24px]!" />}
-            </Button>
-          )}
+          {textareaEl}
+          {sendEl}
         </div>
+        )}
         <div
           data-composer-foot
           data-empty={showCount ? undefined : ""}

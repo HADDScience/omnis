@@ -588,6 +588,22 @@ html[data-brand="v2"] {
   }
 }
 
+/* 대화를 받는 동안의 2px 띠(components/messenger/room-loading-bar.tsx) — 왼쪽에서 오른쪽으로 흐른다. 움직임 줄이기에서는 멈춘 띠 */
+@keyframes room-loading {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(300%); }
+}
+.room-loading-bar {
+  animation: room-loading 1.1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .room-loading-bar {
+    animation: none;
+    width: 100%;
+    opacity: 0.45;
+  }
+}
+
 /* 폰 키보드 위에 입력창을 붙인 동안(hooks/use-keyboard-open.ts) — 입력창 아래 빈 줄을 걷는다 */
 html[data-keyboard-docked] [data-composer] {
   padding-bottom: 6px;

@@ -30,7 +30,14 @@ import { useComposerHandoff } from "@/hooks/use-composer-handoff"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { EMPTY_LIVE, foldChunk, liveText, readAgentStream, TOOL_LABEL, type LiveAnswer, type LiveTool } from "@/lib/agent/client-stream"
 import { AgentCard } from "./agent-card"
-import { AgentStatusLine } from "./agent-status-line"
+import { AgentModelChip, AgentStatusLine, AgentStatusSheet, useAgentStatus, type StatusSection } from "./agent-status-line"
+import { OmnisCommandList } from "./omnis-command-list"
+import { matchCommands, moveActive, OMNIS_COMMANDS, type OmnisCommand, type OmnisCommandKey } from "@/lib/omnis-commands"
+import { FeedbackDialog } from "@/components/settings/feedback-dialog"
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
+import { chatPrefs } from "./chat-prefs-client"
+import { useRouter } from "next/navigation"
+import type { FeedbackKind } from "@/lib/feedback"
 import { HomeSuggestionCards } from "./home-suggestions"
 import { ToolTrail } from "./tool-trail"
 import { RoomHeader } from "./room-header"
@@ -157,6 +164,17 @@ export function OmnisRoom({
   /** 비용 상한이면 그 정보 — 관리자는 그 자리에서 올린다(lib/ai-budget-rules BudgetBlock) */
   const [quotaBudget, setQuotaBudget] = useState<BudgetBlock | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const router = useRouter()
+  /** 입력창 안 모델 칩 · 정보 시트(모델 · 컨텍스트 · 사용량 · 권한 모드) */
+  const [sheet, setSheet] = useState<{ open: boolean; focus?: StatusSection }>({ open: false })
+  const [feedback, setFeedback] = useState<{ open: boolean; kind: FeedbackKind }>({ open: false, kind: "idea" })
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  /** / 명령 목록에서 고른 줄 */
+  const [commandActive, setCommandActive] = useState(0)
+  /** 입력창 칸(머리 · 글 칸과 겹쳐 뜨는 폰 유리) — 높이를 재서 글 칸 끝 여백에 넘긴다 */
+  const chromeRoot = useRef<HTMLDivElement>(null)
+  const composerBox = useRef<HTMLDivElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const [mountedAt] = useState(() => Date.now())
   /** 지금 읽고 있는 스트림 수 — 다시 붙기가 겹치지 않게 */
@@ -164,6 +182,24 @@ export function OmnisRoom({
   /** 보내기 잠금 — 상태(pending)는 다음 그리기에야 보여 같은 순간 두 번 누르면 둘 다 지나갔다 */
   const sendingRef = useRef(false)
   const busy = pending !== null || live !== null || deciding !== null || running !== null
+  const { status: agentStatus, setStatus: setAgentStatus } = useAgentStatus(roomId, busy)
+  // 폰 메신저는 입력창 칸이 글 위에 뜬다(전사 · 사람 방과 같은 유리, chat-panel.tsx) — 칸 높이를 재서 글 칸 끝 여백에 넘긴다.
+  // 맨 아래에 붙어 보던 중이면 높이가 바뀌어도 맨 아래를 지킨다
+  useLayoutEffect(() => {
+    const root = chromeRoot.current
+    const composer = composerBox.current
+    if (!root || !composer || !root.closest("[data-messenger]")) return
+    const measure = () => {
+      const list = listRef.current
+      const fromBottom = list ? list.scrollHeight - list.clientHeight - list.scrollTop : 0
+      root.style.setProperty("--room-bottom-h", `${composer.offsetHeight}px`)
+      if (list) list.scrollTop = list.scrollHeight - list.clientHeight - fromBottom
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(composer)
+    return () => observer.disconnect()
+  }, [])
   const userId = useChatUserId()
   const [hasMore, setHasMore] = useState(initialHasMore)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -261,6 +297,9 @@ export function OmnisRoom({
         fromOmnis: m.fromOmnis,
         content: m.content,
         createdAt: m.createdAt,
+        // 방을 여는 동안(cached-room-preview.tsx)도 각주 · 파일 카드를 평소처럼 그리려고 함께 둔다
+        ...(m.sources?.length ? { sources: m.sources } : {}),
+        ...(m.files?.length ? { files: m.files } : {}),
       })),
     })
   }, [roomId, userId, messages])
@@ -646,11 +685,85 @@ export function OmnisRoom({
     return <StoppedNote key={key} />
   }
 
+  // ─── / 명령(lib/omnis-commands.ts) — 옴니스에 이미 있는 기능만 잇는다 ───
+  const available = new Set<OmnisCommandKey>(OMNIS_COMMANDS.map((c) => c.key).filter((k) => (k === "delete" ? !!roomId : true)))
+  const commands = matchCommands(draft, available)
+  const commandIndex = commands?.length ? Math.min(commandActive, commands.length - 1) : 0
+  function runCommand(c: OmnisCommand) {
+    setDraft("")
+    setCommandActive(0)
+    switch (c.key) {
+      case "model":
+        setSheet({ open: true, focus: "model" })
+        break
+      case "mode":
+        setSheet({ open: true, focus: "mode" })
+        break
+      case "usage":
+        setSheet({ open: true, focus: "usage" })
+        break
+      case "feedback":
+        setFeedback({ open: true, kind: "idea" })
+        break
+      case "bug":
+        setFeedback({ open: true, kind: "bug" })
+        break
+      case "new":
+        router.push("/chat/new")
+        break
+      case "delete":
+        setConfirmDelete(true)
+        break
+    }
+  }
+  /** 목록이 열려 있으면 위 · 아래 · Enter · Tab · Esc 를 먼저 받는다 */
+  function commandKeys(e: React.KeyboardEvent<HTMLTextAreaElement>): boolean {
+    if (!commands?.length) return false
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault()
+      setCommandActive(moveActive(commandIndex, e.key === "ArrowDown" ? 1 : -1, commands.length))
+      return true
+    }
+    if ((e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) || e.key === "Tab") {
+      e.preventDefault()
+      runCommand(commands[commandIndex])
+      return true
+    }
+    if (e.key === "Escape") {
+      e.preventDefault()
+      setDraft("")
+      return true
+    }
+    return false
+  }
+  /** 대화 삭제 — 대화 목록의 삭제와 같다(내 목록에서 숨긴다, room-list.tsx removeRoom) */
+  async function deleteRoom() {
+    if (!roomId || deleting) return
+    setDeleting(true)
+    try {
+      await chatPrefs.hide(`room:${roomId}`)
+      setConfirmDelete(false)
+      reloadList()
+      router.push("/chat")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "처리하지 못했습니다")
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     // 온보딩 시연이 이 칸 위에 대본을 그린다(패널 안의 방은 비추지 않는다)
-    <div className="flex min-h-0 flex-1 flex-col" data-onboarding={embedded ? undefined : "omnis-room"}>
+    <div
+      ref={chromeRoot}
+      className="relative flex min-h-0 flex-1 flex-col"
+      data-onboarding={embedded ? undefined : "omnis-room"}
+      // 폰 메신저: 머리 · 입력창 뒤로 글이 지나가는 유리(app/globals.css room-edge-top · room-edge-bottom · data-chat-room-chrome)
+      data-chat-room-chrome={embedded ? undefined : ""}
+    >
       {!embedded && (
         <RoomHeader
+          capsule
           title={shownTitle}
           subtitle={
             isNew
@@ -705,7 +818,10 @@ export function OmnisRoom({
         ref={listRef}
         data-keep-bottom
         // overflow-anchor: none — 앞 글을 붙일 때 보던 자리는 위 useLayoutEffect 가 지킨다. 브라우저의 자동 보정과 겹치면 두 번 밀린다
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]",
+          !embedded && "max-md:in-data-[messenger]:scroll-pt-[56px] max-md:in-data-[messenger]:scroll-pb-[var(--room-bottom-h,0px)]",
+        )}
         onScroll={(e) => {
           const el = e.currentTarget
           const stuck = isStuckToBottom(el)
@@ -715,7 +831,12 @@ export function OmnisRoom({
           if (el.scrollTop < 120) void loadOlder()
         }}
       >
-        <div className={cn("mx-auto flex w-full max-w-[760px] flex-col py-4 in-data-[messenger]:px-4 in-data-[messenger]:py-5", embedded ? "px-3" : "px-3 sm:px-6")}>
+        <div
+          className={cn(
+            "mx-auto flex w-full max-w-[760px] flex-col py-4 in-data-[messenger]:px-4 in-data-[messenger]:py-5",
+            embedded ? "px-3" : "px-3 sm:px-6 max-md:in-data-[messenger]:pt-[calc(56px+8px)] max-md:in-data-[messenger]:pb-[calc(var(--room-bottom-h,0px)+12px)]",
+          )}
+        >
           {isNew && !pending && <OmnisWelcome embedded={!!embedded} personal onPick={send} />}
 
           {hasMore && (
@@ -819,7 +940,7 @@ export function OmnisRoom({
           variant="outline"
           onClick={followBottom}
           data-scroll-bottom
-          className="touch-target absolute bottom-3 left-1/2 -translate-x-1/2 gap-1 rounded-full bg-background/95 text-[12px] shadow-md backdrop-blur in-data-[messenger]:h-11 in-data-[messenger]:px-4 in-data-[messenger]:text-[14.5px]"
+          className="touch-target absolute bottom-3 left-1/2 z-[3] -translate-x-1/2 gap-1 rounded-full bg-background/95 text-[12px] shadow-md backdrop-blur in-data-[messenger]:h-11 in-data-[messenger]:px-4 in-data-[messenger]:text-[14.5px] max-md:in-data-[messenger]:bottom-[calc(var(--room-bottom-h,0px)+12px)]"
         >
           <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden className="in-data-[messenger]:h-[18px]! in-data-[messenger]:w-[18px]!" />
           {unseen ? "새 답" : "맨 아래로"}
@@ -827,30 +948,62 @@ export function OmnisRoom({
       )}
       </div>
 
-      {quotaNotice && (
-        <p role="status" data-agent-quota className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-1 text-center text-[12.5px] text-amber-700 dark:text-amber-300 in-data-[messenger]:text-[14.5px]">
-          {quotaNotice}
-          {quotaBudget?.canRaise && (
-            <RaiseBudgetButton
-              budget={quotaBudget}
-              onRaised={() => { setQuotaNotice(null); setQuotaBudget(null) }}
-            />
-          )}
-        </p>
-      )}
-      <Composer
-        textareaRef={textareaRef}
-        value={draft}
-        onChange={setDraft}
-        onSend={() => send(draft)}
-        busy={busy}
-        onStop={stop}
-        stopping={stopping}
-        autoFocus={isNew}
-        waitingCard={waitingCard}
-        attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
-      />
-      <AgentStatusLine roomId={roomId} busy={busy} />
+      {/* 폰 메신저는 입력창 칸이 글 위에 뜬다(전사 · 사람 방과 같은 유리). 높이는 첨부 · 여러 줄에 따라 변해 재서 글 끝 여백에 넘긴다 */}
+      <div
+        ref={composerBox}
+        data-room-composer-chrome
+        className={cn(
+          "shrink-0",
+          !embedded &&
+            "max-md:in-data-[messenger]:room-edge-bottom max-md:in-data-[messenger]:absolute max-md:in-data-[messenger]:inset-x-0 max-md:in-data-[messenger]:bottom-0 max-md:in-data-[messenger]:z-[2] max-md:in-data-[messenger]:pb-[var(--nav-offset-bottom)] max-md:in-data-[messenger]:[&_[data-composer]]:bg-transparent max-md:in-data-[messenger]:[&_[data-composer]]:border-t-0",
+        )}
+      >
+        {quotaNotice && (
+          <p role="status" data-agent-quota className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-1 text-center text-[12.5px] text-amber-700 dark:text-amber-300 in-data-[messenger]:text-[14.5px]">
+            {quotaNotice}
+            {quotaBudget?.canRaise && (
+              <RaiseBudgetButton
+                budget={quotaBudget}
+                onRaised={() => { setQuotaNotice(null); setQuotaBudget(null) }}
+              />
+            )}
+          </p>
+        )}
+        <Composer
+          textareaRef={textareaRef}
+          value={draft}
+          onChange={setDraft}
+          onSend={() => send(draft)}
+          busy={busy}
+          onStop={stop}
+          stopping={stopping}
+          autoFocus={isNew}
+          waitingCard={waitingCard}
+          attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
+          toolbar={<AgentModelChip status={agentStatus} onOpen={() => setSheet({ open: true })} />}
+          overlay={commands && <OmnisCommandList items={commands} active={commandIndex} onPick={runCommand} onHover={setCommandActive} />}
+          onKeyIntercept={commandKeys}
+        />
+        {/* PC 만 — 폰은 입력창 안 모델 칩과 시트로 본다 */}
+        <AgentStatusLine status={agentStatus} />
+      </div>
+      <AgentStatusSheet open={sheet.open} focus={sheet.focus} onOpenChange={(open) => setSheet((v) => ({ ...v, open }))} status={agentStatus} onStatus={setAgentStatus} />
+      <FeedbackDialog open={feedback.open} onOpenChange={(open) => setFeedback((v) => ({ ...v, open }))} initialKind={feedback.kind} />
+      <AlertDialog open={confirmDelete} onOpenChange={(v) => !deleting && setConfirmDelete(v)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>이 대화를 삭제할까요?</AlertDialogTitle>
+            <AlertDialogDescription>내 목록에서 사라지고 다시 열 수 없어요. 옴니스가 이 대화에서 한 일(업무 변경 등)은 그대로 남습니다.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>취소</AlertDialogCancel>
+            <AlertDialogAction data-omnis-delete-confirm disabled={deleting} onClick={(e) => { e.preventDefault(); void deleteRoom() }} className="bg-destructive text-white hover:bg-destructive/90">
+              {deleting ? <Spinner className="size-3.5" /> : null}
+              삭제
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }
@@ -947,7 +1100,7 @@ function isPeer(m: OmnisRoomMessage, viewerId: string | null | undefined): boole
   return !m.fromOmnis && !!m.author && m.author.id !== "me" && !!viewerId && m.author.id !== viewerId
 }
 
-function PeerMessage({ name, content, iso, fresh = false, files }: { name: string; content: string; iso: string; fresh?: boolean; files?: FileInfo[] }) {
+export function PeerMessage({ name, content, iso, fresh = false, files }: { name: string; content: string; iso: string; fresh?: boolean; files?: FileInfo[] }) {
   return (
     <div data-peer-message className={cn("mt-3 flex flex-col items-start gap-0.5 in-data-[messenger]:mt-5 in-data-[messenger]:gap-1", fresh && MESSAGE_ENTER)}>
       <span className="px-1 text-[11.5px] text-muted-foreground in-data-[messenger]:text-[13.5px]">{name}</span>
@@ -1080,6 +1233,9 @@ export function Composer({
   autoFocus,
   waitingCard,
   attach,
+  toolbar,
+  overlay,
+  onKeyIntercept,
 }: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
   value: string
@@ -1099,6 +1255,11 @@ export function Composer({
     onNas: (entry: { path: string; name: string; size?: number }) => void
     onRemove: (key: string) => void
   }
+  /** 입력칸 아래 둘째 줄(모델 칩) — 주면 두 줄 입력창. 없으면(시연 · 랜딩) 예전 한 줄 */
+  toolbar?: React.ReactNode
+  /** 입력창 위로 뜨는 / 명령 목록 */
+  overlay?: React.ReactNode
+  onKeyIntercept?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean
 }) {
   const items = attach?.items ?? []
   const attachReady = items.length > 0 && items.every((i) => i.status === "done")
@@ -1125,6 +1286,9 @@ export function Composer({
       onFiles={attach?.onFiles}
       above={attach && <AttachChips items={items} onRemove={attach.onRemove} />}
       plus={attach && <ComposerPlus files={{ onFiles: attach.onFiles, onNas: attach.onNas }} />}
+      toolbar={toolbar}
+      overlay={overlay}
+      onKeyIntercept={onKeyIntercept}
     />
   )
 }

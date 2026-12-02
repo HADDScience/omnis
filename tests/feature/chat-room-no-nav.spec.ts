@@ -36,17 +36,10 @@ test.describe("폰", () => {
       await page.locator(PILL).first().waitFor({ timeout: 30_000 })
       await expect(page.locator(`${NAV}:visible`), name).toHaveCount(0)
       await expect(page.locator(BACK).first(), name).toBeVisible()
-      if (name !== "옴니스") {
-        // 입력창 칸 8px 위에 뜬다. 맨 아래까지 칸이 닿으므로 옛 nav 자리가 비지 않는다
-        await expect.poll(() => bottomOf(page), name).toBe(844 - 8)
-      } else {
-        // 옴니스 방은 입력창 바로 아래 상태 줄(#302)이 그 8px 자리를 이어받아 맨 아래까지 닿고, 입력창은 상태 줄 바로 위에 붙는다
-        const status = page.locator("section [data-agent-status]").first()
-        await expect(status, name).toBeVisible()
-        await expect.poll(() => status.evaluate((el) => el.getBoundingClientRect().bottom), name).toBe(844)
-        const statusTop = await status.evaluate((el) => el.getBoundingClientRect().top)
-        expect(Math.abs(statusTop - (await bottomOf(page))), `${name} 상태 줄이 입력창 바로 아래`).toBeLessThanOrEqual(8)
-      }
+      // 입력창 칸 8px 위에 뜬다. 맨 아래까지 칸이 닿으므로 옛 nav 자리가 비지 않는다.
+      // 옴니스 방도 같다 — 폰에서는 입력창 아래에 상태 줄을 두지 않고(2026-12-02) 입력창 안 모델 칩이 정보 시트를 연다
+      await expect.poll(() => bottomOf(page), name).toBe(844 - 8)
+      if (name === "옴니스") await expect(page.locator("section [data-agent-status]:visible"), name).toHaveCount(0)
 
       await page.reload()
       await page.locator(PILL).first().waitFor({ timeout: 30_000 })

@@ -6,7 +6,7 @@ import { MessageList } from "@/components/chat/message-list"
 import { MessageInput } from "@/components/chat/message-input"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
 import { apiUrl, BASE_PATH } from "@/lib/base-path"
-import { BrandLoader } from "@/components/brand/brand-loader"
+import { RoomLoadingBar } from "@/components/messenger/room-loading-bar"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { useRoomListNudge } from "@/hooks/use-room-list-nudge"
 import { createSerialQueue } from "@/lib/serial-queue"
@@ -942,12 +942,7 @@ export function ChatPanel({
         />
         </div>
       )}
-      {syncing && (
-        <p data-room-syncing className="pointer-events-none absolute inset-x-0 top-2 max-md:in-data-[messenger]:top-[calc(64px+var(--room-search-h,0px))] max-md:in-data-[messenger]:z-[2] z-[1] mx-auto flex w-fit items-center gap-1.5 rounded-full border bg-background/90 px-3 py-1 text-[12.5px] text-muted-foreground shadow-sm">
-          <BrandLoader className="size-3.5" size={16} />
-          새 글을 받는 중…
-        </p>
-      )}
+      {syncing && <RoomLoadingBar data-room-syncing label="새 글을 받는 중" className="max-md:in-data-[messenger]:top-[calc(56px+var(--room-search-h,0px))]" />}
       {waitingFirst && visibleMessages.length === 0 ? (
         <div data-room-loading className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
           대화를 불러오는 중…

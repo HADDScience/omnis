@@ -27,6 +27,8 @@ export interface SnapshotLine {
   /** 카톡에서 옮긴 글이면 `kakao:…` · 붙은 첨부 — 첨부를 못 받은 카톡 글을 흐린 칸으로 그릴 때 본다(lib/kakao-placeholder.ts) */
   sourceId?: string | null
   files?: unknown[]
+  /** 옴니스 답의 근거(각주) — 방을 여는 동안에도 평소처럼 그린다(cached-room-preview.tsx). 옛 저장본에는 없다 */
+  sources?: unknown[]
 }
 
 export const SNAPSHOT_MESSAGES = 30
