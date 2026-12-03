@@ -1,3 +1,4 @@
+import { pendingActionWhere } from "@/lib/notification-snooze"
 import { subDays } from "date-fns"
 import { prisma } from "@/lib/db"
 import { assigneeLabel } from "@/lib/task-assignees"
@@ -58,7 +59,7 @@ export async function loadTasksOverview() {
     }),
     // 아직 응답이 없는 액션 알림 = 확인 안 한 업무 / 완료 확인 대기의 원천
     prisma.notification.findMany({
-      where: { actionType: { in: ["accept_task", "confirm_done"] }, resolvedAt: null },
+      where: { ...pendingActionWhere(now), actionType: { in: ["accept_task", "confirm_done"] } },
       select: { entityId: true, actionType: true, createdAt: true },
       orderBy: { createdAt: "asc" },
     }),

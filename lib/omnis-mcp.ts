@@ -111,6 +111,7 @@ import {
   taxInvoicesText,
 } from "@/lib/company-tools"
 import { respondToAction } from "@/lib/notifications"
+import { pendingActionWhere } from "@/lib/notification-snooze"
 import { updateTask, type UpdateTaskInput } from "@/lib/task-update"
 import {
   addChecklistItem,
@@ -481,7 +482,7 @@ export const OMNIS_TOOLS = [
     name: "respond_notification",
     description: [
       "사용자 본인에게 온 액션 알림에 응답한다 — 화면의 알림 버튼과 같은 것.",
-      "업무 수락은 accept, 완료 확인은 confirm_done(업무를 완료로 표시하고 체크리스트를 모두 체크, 지시자에게 알림) 또는 defer(아직).",
+      "업무 수락은 accept, 완료 확인은 confirm_done(업무를 완료로 표시하고 체크리스트를 모두 체크, 지시자에게 알림) 또는 defer(아직 — 마감 다음 평일 아침, 마감이 없거나 지났으면 이틀 뒤 평일 아침에 다시 묻는다).",
       "confirm_done 은 되돌리기 번거로우니 사용자가 완료라고 분명히 말했을 때만. notification 대신 task 를 주면 그 업무에 떠 있는 알림을 찾는다.",
     ].join(" "),
     inputSchema: {
@@ -2387,19 +2388,19 @@ export async function runTool(
 
     case "list_notifications": {
       const limit = clampInt(args.limit, 10, 50)
+      const now = new Date()
       const [pending, recent] = await Promise.all([
         prisma.notification.findMany({
           where: {
             userId: caller.userId,
-            actionType: { not: null },
-            resolvedAt: null,
+            ...pendingActionWhere(now),
           },
           orderBy: { createdAt: "desc" },
         }),
         prisma.notification.findMany({
           where: {
             userId: caller.userId,
-            OR: [{ actionType: null }, { resolvedAt: { not: null } }],
+            OR: [{ actionType: null }, { resolvedAt: { not: null } }, { snoozedUntil: { gt: now } }],
           },
           orderBy: { createdAt: "desc" },
           take: limit,
@@ -2495,7 +2496,7 @@ export async function runTool(
             ? "완료로 표시했습니다. 체크리스트를 모두 체크했습니다."
             : response === "accept"
               ? "업무를 수락했습니다."
-              : "나중으로 미뤘습니다. 알림은 응답한 것으로 닫힙니다.",
+              : "나중으로 미뤘습니다. 업무 마감이 남았으면 마감 다음 평일 아침에, 아니면 이틀 뒤 평일 아침에 다시 응답 대기로 올라옵니다.",
       }
     }
 

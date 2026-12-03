@@ -501,7 +501,7 @@ async function buildMorePreview(name: string, args: Record<string, unknown>, ctx
           ? "업무를 완료로 표시하고 체크리스트를 모두 체크합니다. 지시자에게 알림이 갑니다. 되돌리려면 업무 화면에서 상태를 다시 바꿔야 합니다."
           : response === "accept"
             ? "업무를 수락합니다. 지시자에게 알림이 갑니다."
-            : "알림을 응답한 것으로 닫습니다.",
+            : "업무 마감이 남았으면 마감 다음 평일 아침, 아니면 이틀 뒤 평일 아침에 다시 묻습니다.",
         ...(!RESPONSE_LABEL[response] ? { problem: "response 는 accept · confirm_done · defer 중 하나입니다" }
           : !n ? { problem: "내게 온 응답 대기 알림을 찾지 못했습니다 — list_notifications 로 확인하세요" }
           : n.resolvedAt ? { problem: "이미 응답한 알림입니다" } : {}),

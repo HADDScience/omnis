@@ -1,5 +1,6 @@
 // 첫 화면 「지금 할 일」 제안 — 후보 모으기(코드) · 정책대로 AI 순서 · 저장 · 노출/클릭 기록.
 // 규칙은 rules.ts 에 있다. 화면(/api/home/suggestions)과 도구(home_suggestions)가 같은 함수를 부른다.
+import { pendingActionWhere } from "@/lib/notification-snooze"
 import { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/db"
 import { callGemini } from "@/lib/ai"
@@ -42,7 +43,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
   const [pending, tasks, mentions, grants, hr] = await Promise.all([
     // 1) 응답을 기다리는 알림(업무 수락 · 완료 확인)
     prisma.notification.findMany({
-      where: { userId, actionType: { not: null }, resolvedAt: null },
+      where: { userId, ...pendingActionWhere(now) },
       select: { id: true, type: true, title: true, entityId: true, actionType: true, createdAt: true },
       orderBy: { createdAt: "desc" }, take: 10,
     }),
