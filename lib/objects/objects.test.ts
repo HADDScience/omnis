@@ -85,7 +85,7 @@ test("c_ 접두어 — 제품 기본 유형은 못 쓰고, 회사가 만든 유�
 // ─── 등록 유형 정의 ───
 
 test("등록 유형이 정의 규칙을 지난다", () => {
-  assert.deepEqual(OBJECT_TYPES.map((t) => t.key), ["record", "grant_decision", "org", "card"])
+  assert.deepEqual(OBJECT_TYPES.map((t) => t.key), ["record", "grant_decision", "org", "card", "quote"])
   for (const t of OBJECT_TYPES) assert.deepEqual(checkTypeDef(t, CTX), [], t.key)
 })
 
@@ -244,6 +244,7 @@ test("Action — 기존 도구 이름만 쓰고, 그 도구는 쓰기 도구다"
       grant_decision: ["add_grant_decision", "update_grant_decision", "remove_grant_decision"],
       org: ["create_org", "update_org"],
       card: ["write_omnis_card", "delete_omnis_card"],
+      quote: ["create_quote", "update_quote", "delete_quote"],
     }
   )
 })
