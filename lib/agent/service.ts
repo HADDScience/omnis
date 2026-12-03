@@ -10,6 +10,7 @@ import { buildOmnisHistory, HISTORY_MAX_MESSAGES } from "@/lib/omnis-history"
 import { roomNameFrom, type OmnisRoomMessage } from "@/lib/omnis-room"
 import type { AskSource } from "@/lib/omnis-ask"
 import { modelFor, modelKey } from "@/lib/ai-models"
+import { RUNNING_STALE_MS } from "./running-rules"
 import { agentQuota, kstDayStart, quotaEnabled, quotaRefusal } from "./quota"
 import { budgetGate } from "@/lib/ai-budget"
 import type { BudgetBlock } from "@/lib/ai-budget-rules"
@@ -79,9 +80,6 @@ export interface AgentRoomState {
   /** 공유 세션에서 남이 연 실행이 돌고 있으면 그 사람 이름. 남의 스트림에는 붙지 않는다(reattach 는 본인만) */
   busyBy: string | null
 }
-
-/** 돌고 있다고 보는 시간. 이보다 오래 RUNNING 이면 죽은 실행으로 보고 새 글을 받는다 */
-const RUNNING_STALE_MS = 5 * 60 * 1000
 
 /**
  * 내가 참여한 옴니스 방 — 내 세션, 또는 내가 든 사람 방에서 연 공유 세션(참여자를 그 방과 같게 둔다, lib/omnis-mention.ts).
