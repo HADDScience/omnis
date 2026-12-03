@@ -11,6 +11,33 @@ import { resetArchiveTabs } from "./_actions"
 const strip = (page: Page) => page.locator("[data-archive-strip]").filter({ visible: true })
 const stripOrder = (page: Page) => strip(page).locator("[data-archive-strip-tab]").evaluateAll((els) => els.map((e) => `${e.getAttribute("data-archive-strip-tab")}${e.hasAttribute("data-pinned") ? "*" : ""}`))
 
+/**
+ * 고정한 탭 하나를 다른 탭 앞으로 끈다(motion Reorder). 프레임마다 쉬어 가며 움직이고, 끌기로 잡히지 않았으면 다시 끈다 —
+ * 빠른 CI 에서 한 번에 움직이면 끌기 문턱을 넘기 전에 놓여 순서가 그대로였다(2026-12-02 #325 CI)
+ */
+async function dragBefore(page: Page, key: string, before: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const from = await strip(page).locator(`[data-archive-pinned="${key}"]`).boundingBox()
+    const to = await strip(page).locator(`[data-archive-pinned="${before}"]`).boundingBox()
+    const y = from!.y + from!.height / 2
+    const x0 = from!.x + from!.width / 2
+    const x1 = to!.x + 4
+    await page.mouse.move(x0, y)
+    await page.mouse.down()
+    await page.mouse.move(x0 - 6, y)
+    await page.waitForTimeout(50)
+    for (let i = 1; i <= 20; i++) {
+      await page.mouse.move(x0 + ((x1 - x0) * i) / 20, y)
+      await page.waitForTimeout(16)
+    }
+    await page.waitForTimeout(100)
+    await page.mouse.up()
+    const order = await stripOrder(page)
+    if (order.indexOf(`${key}*`) < order.indexOf(`${before}*`)) return
+    await page.waitForTimeout(300)
+  }
+}
+
 test.describe("아카이브 고정한 탭(PC 띠 ↔ 폰 막대)", { tag: "@archive" }, () => {
   test.beforeEach(async ({ page }) => {
     await login(page, "팀장")
@@ -36,12 +63,7 @@ test.describe("아카이브 고정한 탭(PC 띠 ↔ 폰 막대)", { tag: "@arch
     await expect.poll(() => stripOrder(page)).toEqual(["grants*", "certs*", "nas*", "crm*", "cards", "ip"])
 
     // 고객·견적을 맨 앞으로 끈다
-    const from = await strip(page).locator('[data-archive-pinned="crm"]').boundingBox()
-    const to = await strip(page).locator('[data-archive-pinned="grants"]').boundingBox()
-    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2)
-    await page.mouse.down()
-    for (let i = 1; i <= 12; i++) await page.mouse.move(from!.x + from!.width / 2 - ((from!.x - to!.x + 10) * i) / 12, from!.y + from!.height / 2)
-    await page.mouse.up()
+    await dragBefore(page, "crm", "grants")
     await expect.poll(() => stripOrder(page)).toEqual(["crm*", "grants*", "certs*", "nas*", "cards", "ip"])
     await expect.poll(async () => (await (await page.request.get("/api/workspace-layout")).json()).layout?.archiveTabs, { timeout: 30_000 }).toEqual(["crm", "grants", "certs", "nas"])
     // 끈 뒤에도 지금 화면 그대로(끌기는 이동이 아니다)
