@@ -177,6 +177,12 @@ test.describe("채팅 목록 옴니스 방 아이콘 @chat", () => {
         for (const id of [ids.soloRun, ids.sharedRun]) await expect(ring(page, id)).toHaveCount(1, { timeout: 8000 })
         for (const id of [ids.solo, ids.shared]) await expect(ring(page, id)).toHaveCount(0)
         expect(await page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(dark)
+        // 얼굴 뒤의 테두리가 비치지 않는다 — 불투명한 바탕을 깐다
+        const back = await row(page, ids.sharedRun).locator("[data-omnis-faces] > :nth-child(2)").evaluate((el) => {
+          const c = getComputedStyle(el).backgroundColor
+          return { same: c === getComputedStyle(document.body).backgroundColor, clear: c === "rgba(0, 0, 0, 0)" || c.includes("/") }
+        })
+        expect(back).toEqual({ same: true, clear: false })
         const a = (await row(page, ids.solo).boundingBox())!
         const b = (await row(page, ids.sharedRun).boundingBox())!
         const shot = await page.screenshot({ clip: { x: a.x, y: a.y, width: Math.min(a.width, 420), height: b.y + b.height - a.y } })

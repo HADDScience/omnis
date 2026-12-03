@@ -801,7 +801,10 @@ function OmnisRoomIcon({ running, face }: { running: boolean; face?: string }) {
           <HugeiconsIcon icon={BubbleChatSparkIcon} size={18} />
         </span>
       </span>
-      <AuthorAvatar name={face} size={34} className={cn(FACE_AVATAR, "right-0 bottom-0 ring-2 ring-background")} />
+      {/* 어두운 화면의 얼굴색은 반투명이다 — 뒤의 테두리가 비치지 않게 바탕을 깐다 */}
+      <span className={cn(FACE_AVATAR, "right-0 bottom-0 flex size-[34px] rounded-full bg-background ring-2 ring-background")}>
+        <AuthorAvatar name={face} size={34} className="rounded-[inherit] max-md:in-data-[messenger]:size-[31px] max-md:in-data-[messenger]:text-[11px]" />
+      </span>
     </span>
   )
 }
