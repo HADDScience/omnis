@@ -22,7 +22,7 @@ import { TASK_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants"
 import { migrateContent } from "@/lib/omnis-types"
 import { sectionToText } from "@/lib/embeddings"
 import type { Caller } from "@/lib/omnis-mcp"
-import { AGENT_READ_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
+import { AGENT_READ_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, legacyDescription, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
 import { format } from "date-fns"
 import { ko } from "date-fns/locale"
 
@@ -66,6 +66,9 @@ const AGENT_DESCRIPTIONS: Record<string, string> = {
     "내 주간보고 본문을 초안으로 저장한다. markdown 에 본문 전체(완료 · 진행 · 다음 주 계획 …)를 쓴다 — 먼저 list_weekly_reports · list_tasks(mine=true)로 이번 주 업무를 확인한다. " +
     "초안 카드에 본문이 보이고 사용자가 [저장] 하면 이번 주(report 를 주면 그 주차) 보고서 본문이 바뀐다. submit=true 는 사용자가 제출까지 하라고 분명히 했을 때만.",
 }
+
+/** 앱 AI 에 열린 도구 이름 전부 — 옛 도구 표시(legacyDescription)는 대신 쓸 도구가 여기 있을 때만 */
+const AGENT_NAMES: ReadonlySet<string> = new Set([...AGENT_READ_NAMES, ...AGENT_WRITE_NAMES])
 
 const WRITE_SUFFIX = " — 쓰기 도구다. 부르면 바로 실행되지 않고 사용자에게 확인 카드가 뜬다. 사용자가 확인한 뒤에만 실행된다."
 
@@ -111,7 +114,7 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
     const write = isWriteTool(name)
     specs.push({
       name,
-      description: write ? `${AGENT_DESCRIPTIONS[name] ?? t.description}${WRITE_SUFFIX}` : t.description,
+      description: write ? `${AGENT_DESCRIPTIONS[name] ?? t.description}${WRITE_SUFFIX}` : legacyDescription(name, t.description, AGENT_NAMES),
       schema: { type: "object", properties: schema.properties ?? {}, ...(schema.required?.length ? { required: schema.required } : {}) },
       risk: write ? "write" : "read",
     })

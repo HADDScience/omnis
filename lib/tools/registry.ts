@@ -47,9 +47,17 @@ export interface ToolPolicy {
    * ask 가 false 인 도구에는 쓰지 않는다(시험이 막는다). 계획 §7-3
    */
   askTier?: "core"
+  /**
+   * 옛 도구 — 같은 목록을 내는 일반 도구 이름(옴니스 코어 P9 「CRM 목록 묶기」). 이름은 지우지 않는다(결정 Q6 (c)).
+   * 그 일반 도구가 함께 열린 곳(MCP · 앱 AI)에서만 설명 앞에 LEGACY_PREFIX 를 붙인다 — 질문 경로 · 작업용 컴퓨터에는
+   * 일반 도구가 없어 설명을 그대로 둔다(legacyDescription)
+   */
+  replacedBy?: "list_objects"
 }
 
 const R = { mcp: true, agent: "read", ask: "read" } as const satisfies ToolPolicy
+/** 옛 CRM 목록(P9 「CRM 목록 묶기」) — list_objects(type quote · sample · shipment)가 같은 대상을 낸다. 질문 경로에는 list_objects 가 없어 그대로 연다 */
+const LEGACY_LIST = { ...R, replacedBy: "list_objects" } as const satisfies ToolPolicy
 /** 옴니스 코어 일반 읽기를 질문 경로에 넣지 않는 까닭(P6 회귀 시험) */
 const CORE_NOT_ASK = "옴니스 코어 일반 읽기 — 회귀 시험에서 질문 경로 첫 도구 선택을 낫게 하지 못해(전용 도구만과 같음) 질문 경로에는 넣지 않는다. MCP · 앱 AI 에서 쓴다"
 /** 읽기 + 질문 경로 핵심(늘 싣는다) */
@@ -78,14 +86,14 @@ export const TOOL_POLICY = {
   // CRM 제품 · 재고 — record_sample 의 product_id 를 여기서 고른다
   list_products: R,
   // CRM 샘플요청 목록 — update_sample · delete_sample 의 sample_id 를 여기서 고른다
-  list_samples: R,
+  list_samples: LEGACY_LIST,
   // 견적 · 받을 돈 목록 — update_quote · delete_quote 의 quote_id, record_payment 의 invoice_id
-  list_quotes: R,
+  list_quotes: LEGACY_LIST,
   list_receivables: R,
   // 생산 기록 목록 — update_production · delete_production 의 production_id
   list_productions: R,
   // 출고 목록 — update_shipment · delete_shipment 의 shipment_id
-  list_shipments: R,
+  list_shipments: LEGACY_LIST,
   list_omnis_cards: R,
   get_omnis_card: R,
   list_weekly_reports: R,
@@ -292,4 +300,16 @@ export const IP_WRITE_NAMES: readonly string[] = names((p) => !!p.ip && p.agent 
 
 export function toolPolicy(name: string): ToolPolicy | undefined {
   return (TOOL_POLICY as Record<string, ToolPolicy>)[name]
+}
+
+/** 옛 도구 설명 앞에 붙는 말 — 계획(omnis-core-p9 §0 4번) 그대로 */
+export const LEGACY_PREFIX = (replacement: string) => `(옛 도구 — ${replacement} 를 쓰세요) `
+
+/**
+ * 이 도구 목록(available)에서 보일 설명. 옛 도구이고 대신 쓸 일반 도구가 같은 목록에 있을 때만 LEGACY_PREFIX 를 붙인다 —
+ * 없는 도구를 쓰라고 하지 않게(질문 경로 · 작업용 컴퓨터 토큰)
+ */
+export function legacyDescription(name: string, description: string, available: ReadonlySet<string>): string {
+  const to = toolPolicy(name)?.replacedBy
+  return to && available.has(to) ? `${LEGACY_PREFIX(to)}${description}` : description
 }

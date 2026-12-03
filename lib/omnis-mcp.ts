@@ -76,7 +76,7 @@ import type { Prisma } from "@/generated/prisma/client"
 import { createNotification } from "@/lib/notifications"
 import { getIpAccess, type IpMembership } from "@/lib/ip-data"
 import { persistMentions } from "@/lib/mentions"
-import { TOOL_POLICY } from "@/lib/tools/registry"
+import { TOOL_POLICY, legacyDescription } from "@/lib/tools/registry"
 import { quoteTotals, QUOTE_STATUS_LABEL } from "@/lib/crm"
 import {
   findOrgsLoose,
@@ -208,7 +208,13 @@ const WORKBENCH_TOOL_SET = new Set(WORKBENCH_MCP_TOOLS)
 
 /** 이 사람(토큰)에게 보일 도구 목록 — 작업용 컴퓨터 토큰이면 허용 목록만 */
 export function toolsFor(caller: Caller) {
-  return caller.scope === "workbench" ? TOOLS.filter((t) => WORKBENCH_TOOL_SET.has(t.name)) : TOOLS
+  const open = caller.scope === "workbench" ? TOOLS.filter((t) => WORKBENCH_TOOL_SET.has(t.name)) : TOOLS
+  // 옛 도구(레지스트리 replacedBy)는 대신 쓸 일반 도구가 이 목록에 있을 때만 설명 앞에 표시한다
+  const names = new Set<string>(open.map((t) => t.name))
+  return open.map((t) => {
+    const description = legacyDescription(t.name, t.description, names)
+    return description === t.description ? t : { ...t, description }
+  })
 }
 
 // ─── 지침 ───────────────────────────────────────────────────────────

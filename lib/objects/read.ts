@@ -303,10 +303,41 @@ function listFields(def: TypeDef, want: unknown): FieldDef[] {
   return [...frame, ...extra.filter((f) => !frame.includes(f) && f.frame !== "title")]
 }
 
-function line(def: TypeDef, row: Row, fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>): string {
+/**
+ * ref 칸 값 → 보일 글. 등록한 유형이면 그 대상도 canSee 를 지나야 「[유형:id] 제목」 으로 보이고, 못 보면 null(칸째 뺀다).
+ * 등록 전 유형(PLANNED_TYPES)은 「유형:id」 만. cache 는 한 번 부를 때 같은 대상을 다시 읽지 않게(목록 50줄이 같은 기관을 가리킬 때)
+ */
+async function refShown(ctx: ReadCtx, f: FieldDef, refId: string, cache?: Map<string, string | null>): Promise<string | null> {
+  const key = `${f.refTypeKey}:${refId}`
+  if (cache?.has(key)) return cache.get(key)!
+  const refDef = typesOf(ctx).find((x) => x.key === f.refTypeKey)
+  let shown: string | null
+  if (!refDef) shown = key
+  else if (!canSeeType(ctx.viewer, refDef)) shown = null
+  else {
+    const n = await ctx.store.get(refDef, refId)
+    shown = n && canSeeRow(ctx.viewer, refDef, n) ? `[${key}] ${String(n[titleField(refDef).column!] ?? "")}` : null
+  }
+  cache?.set(key, shown)
+  return shown
+}
+
+async function line(ctx: ReadCtx, def: TypeDef, row: Row, fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>, cache: Map<string, string | null>): Promise<string> {
   const t = titleField(def)
-  const bits = fields.map((f) => [f, showValue(f, row[f.column!], sets)] as const).filter(([, v]) => v !== null).map(([f, v]) => `${f.key}: ${v}`)
+  const bits: string[] = []
+  for (const f of fields) {
+    const raw = row[f.column!]
+    const v = f.dataType === "ref" ? (raw ? await refShown(ctx, f, String(raw), cache) : null) : showValue(f, raw, sets)
+    if (v !== null) bits.push(`${f.key}: ${v}`)
+  }
   return `- [${String(row.id)}] ${String(row[t.column!] ?? "(제목 없음)")}${bits.length ? ` · ${bits.join(" · ")}` : ""}`
+}
+
+async function linesOf(ctx: ReadCtx, def: TypeDef, rows: Row[], fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>): Promise<string[]> {
+  const cache = new Map<string, string | null>()
+  const out: string[] = []
+  for (const r of rows) out.push(await line(ctx, def, r, fields, sets, cache))
+  return out
 }
 
 export async function listObjects(args: Record<string, unknown>, ctx: ReadCtx): Promise<ReadResult> {
@@ -337,7 +368,7 @@ export async function listObjects(args: Record<string, unknown>, ctx: ReadCtx): 
   return {
     text: [
       `${def.label}(${def.key}) ${skip + 1}–${skip + shown.length}번째${sortNote} — 한 건 전체는 get_object(type: "${def.key}", id)`,
-      ...shown.map((r) => line(def, r, fields, sets)),
+      ...(await linesOf(ctx, def, shown, fields, sets)),
       ...(more ? [`다음 쪽: cursor "${skip + limit}"`] : []),
     ].join("\n"),
   }
@@ -379,16 +410,8 @@ export async function getObject(args: Record<string, unknown>, ctx: ReadCtx): Pr
   // 이웃 — ref 칸이 가리키는 대상. 등록한 유형이면 그 대상도 canSee 를 지나야 보인다. 못 보면 칸째 뺀다
   const refs = def.fields.filter((f) => f.dataType === "ref" && f.column && row[f.column])
   for (const f of refs) {
-    const refId = String(row[f.column!])
-    const refDef = typesOf(ctx).find((x) => x.key === f.refTypeKey)
-    if (!refDef) {
-      out.push(`${f.key} · ${f.label}: ${f.refTypeKey}:${refId}`)
-      continue
-    }
-    if (!canSeeType(ctx.viewer, refDef)) continue
-    const n = await ctx.store.get(refDef, refId)
-    if (!n || !canSeeRow(ctx.viewer, refDef, n)) continue
-    out.push(`${f.key} · ${f.label}: [${refDef.key}:${refId}] ${String(n[titleField(refDef).column!] ?? "")}`)
+    const v = await refShown(ctx, f, String(row[f.column!]))
+    if (v !== null) out.push(`${f.key} · ${f.label}: ${v}`)
   }
 
   if (include.includes("links"))
