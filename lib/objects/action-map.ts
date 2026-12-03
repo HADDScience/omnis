@@ -50,6 +50,7 @@ export const ACTION_ARGS: Readonly<Record<string, Readonly<Record<string, Action
     create: { fields: ORG_FIELDS },
     update: { id: ORG, fields: { ...ORG_FIELDS, billing_org: { arg: "billing_org", refColumn: "code" } }, extra: ["note_add", "evidence"] },
   },
+  contact: { create: { fields: { org: ORG, job_title: "title", ...same("name", "note") }, extra: ["phone", "email"] } },
   card: {
     // category 는 칸으로는 분류 id 지만 도구는 분류 이름을 받는다 — 이름 그대로 넘긴다
     save: { id: "card", fields: same("title"), extra: ["category", "markdown", "append", "tags"] },
