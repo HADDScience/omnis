@@ -8,7 +8,7 @@
  */
 import "dotenv/config"
 import { prisma } from "@/lib/db"
-import { updateQuote, updateSampleRequest, updateShipment } from "@/lib/crm-ops"
+import { createContact, updateQuote, updateSampleRequest, updateShipment } from "@/lib/crm-ops"
 
 const TYPE = process.argv[2] ?? ""
 const LABEL = process.argv[3] ?? "run"
@@ -78,6 +78,22 @@ const CASES: Record<string, () => Promise<{ name: string; n: number; p50: number
       }),
     ]
     await prisma.crmSampleRequest.update({ where: { id: sp.id }, data: { note: sp.note } })
+    return out
+  },
+  async contact() {
+    // 연락처는 화면 · 도구 모두 만들기만 있다 — 만들기 경로(createContact) + 지우기, 그리고 칼럼 하나 고치기(원시)
+    const ct = await prisma.crmContact.findFirstOrThrow({ orderBy: { code: "asc" }, select: { id: true, note: true, orgId: true } })
+    const out = [
+      await timeIt("CrmContact createContact(화면 POST) + delete", async (i) => {
+        const r = await createContact({ orgId: ct.orgId, name: `측정 ${LABEL} ${i}` })
+        if (!r.ok) throw new Error(JSON.stringify(r))
+        await prisma.crmContact.delete({ where: { id: r.value.id } })
+      }),
+      await timeIt("CrmContact update(메모)", async (i) => {
+        await prisma.crmContact.update({ where: { id: ct.id }, data: { note: `측정 ${LABEL} ${i}` } })
+      }),
+    ]
+    await prisma.crmContact.update({ where: { id: ct.id }, data: { note: ct.note } })
     return out
   },
 }
