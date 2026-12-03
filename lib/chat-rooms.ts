@@ -15,7 +15,7 @@ import { EXTERNAL_SPEAKER_SELECT, externalSpeakerLabel } from "@/lib/external-sp
 import { attachmentPreview, filterRooms, hiddenFromList, normalizeQuery, parseRoomKey, READ_BASELINE_KEY, roomKeyOf, type ChatFolderView } from "@/lib/chat-list"
 import { ensureReadBaseline, listFolders } from "@/lib/chat-prefs"
 import { sharedLabel } from "@/lib/omnis-session-share-rules"
-import { groupFaceNames, peopleRoomTitle } from "@/lib/chat-people-rules"
+import { groupFaceNames, omnisFaceNames, peopleRoomTitle } from "@/lib/chat-people-rules"
 import { kakaoMissingAttachment, missingAttachmentLabel } from "@/lib/kakao-placeholder"
 import { attachAwareText, visibleBody } from "@/lib/attachment-text"
 
@@ -77,7 +77,7 @@ export interface RoomListItem {
   muted: boolean
   /** 단톡방만 — 나를 포함한 지금 참여자 수. 기기에 저장해 둔 옛 목록에는 없다 */
   memberCount?: number
-  /** 단톡방만 — 목록 사진에 겹쳐 그릴 참여자 이름 최대 둘(나 빼고). 이 방 참여자에게만 간다 */
+  /** 목록 사진에 겹쳐 그릴 참여자 이름(나 빼고) — 단톡방은 최대 둘, 여럿이 쓰는 옴니스 방은 하나. 이 방 참여자에게만 간다 */
   faceNames?: string[]
   /** 옴니스 세션만 — 방에 공유된 세션이면 그 방 이름(보는 사람 기준), 사람 공유로 받았으면 「주인님」. 목록에 「공유됨 · …」 */
   sharedFrom?: string
@@ -278,9 +278,8 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
         // 사람 공유로 받은 세션은 「공유됨 · 주인님」 — 주인은 인계로 바뀔 수 있다(lib/omnis-session-share.ts)
         createdById: true,
         createdBy: { select: { name: true } },
-        // 1:1 이름(상대 이름) · 단톡방 겹친 사진과 인원 수. 방마다 묻지 않고 이 질의 하나로 읽는다
+        // 1:1 이름(상대 이름) · 단톡방과 여럿이 쓰는 옴니스 방의 겹친 사진 · 단톡방 인원 수. 방마다 묻지 않고 이 질의 하나로 읽는다
         members: {
-          where: { room: { kind: { in: ["DM", "GROUP"] } } },
           orderBy: [{ joinedAt: "asc" }, { userId: "asc" }],
           select: { user: { select: { id: true, name: true } } },
         },
@@ -328,7 +327,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
       favorite: false,
       muted: false,
       ...(r.kind === "GROUP" ? { memberCount: people.length, faceNames: groupFaceNames(people, userId) } : {}),
-      ...(r.kind === "OMNIS_DM" ? sharedFromOf(r, userId) : {}),
+      ...(r.kind === "OMNIS_DM" ? { ...sharedFromOf(r, userId), ...omnisFaceNames(people, userId, r.createdById) } : {}),
     }
     if (hiddenFromList(item, hidden.get(item.key) ?? null)) continue
     if (r.kind === "OMNIS_DM") omnis.push(item)

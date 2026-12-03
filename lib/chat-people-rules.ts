@@ -78,6 +78,13 @@ export function groupFaceNames(members: { id: string; name: string }[], me: stri
   return members.filter((m) => m.id !== me).slice(0, 2).map((m) => m.name)
 }
 
+/** 여럿이 쓰는 옴니스 방의 목록 사진에 겹쳐 그릴 사람 하나 — 방 주인이 먼저, 내가 주인이면 먼저 들어온 사람. 혼자 쓰는 방은 없다 */
+export function omnisFaceNames(members: { id: string; name: string }[], me: string, ownerId: string | null): { faceNames?: string[] } {
+  const others = members.filter((m) => m.id !== me)
+  const face = others.find((m) => m.id === ownerId) ?? others[0]
+  return face ? { faceNames: [face.name] } : {}
+}
+
 /**
  * 글에서 알림을 보낼 사람 — `@이름` 이 **그 방 참여자**일 때만. 나 자신은 빼고, 이름이 겹치면 긴 이름부터 맞춘다
  * (「@김철수」 를 「김철」 로 잘못 잡지 않게). 방 밖 사람은 이름이 맞아도 받지 않는다 — 방 내용이 알림으로 새지 않게

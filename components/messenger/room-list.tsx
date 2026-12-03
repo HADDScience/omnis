@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { toast } from "sonner"
@@ -33,6 +33,7 @@ import { LinkPendingMark } from "@/components/ui/pending-link"
 import { NotificationBell } from "@/components/layout/notification-bell"
 import { NAV_DESKTOP_QUERY } from "@/components/layout/floating-nav"
 import { useMediaQuery } from "@/hooks/use-media-query"
+import { useRunningRooms } from "@/hooks/use-running-rooms"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -288,6 +289,7 @@ export function RoomList({ version, userId }: { version: number; userId: string 
   const folders = useMemo(() => data?.folders ?? [], [data])
   const rooms = useMemo(() => flatten(data), [data])
   usePublishUnreadRooms(rooms)
+  const runningRooms = useRunningRooms(listRef, (data?.omnis.length ?? 0) > 0, version)
 
   const toggleFavorite = useCallback(
     async (room: RoomListItem) => {
@@ -527,7 +529,7 @@ export function RoomList({ version, userId }: { version: number; userId: string 
                 }
               />
             ) : (
-              <>
+              <RunningRooms.Provider value={runningRooms}>
                 {openRooms.map(renderRow)}
                 {taskGroups.map((g, i) => (
                   <TaskStatusGroup
@@ -542,7 +544,7 @@ export function RoomList({ version, userId }: { version: number; userId: string 
                     {g.rooms.map(renderRow)}
                   </TaskStatusGroup>
                 ))}
-              </>
+              </RunningRooms.Provider>
             )}
           </div>
         </div>
@@ -771,21 +773,50 @@ const ROW =
   "touch-target flex min-w-0 flex-1 items-center gap-3.5 max-md:gap-[13px] rounded-xl max-md:rounded-none px-3 max-md:px-[16px] py-[18px] max-md:py-[9.5px] text-left transition-colors focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
 const ROW_ACTIVE = "bg-muted hover:bg-muted"
 
-function RoomIcon({ className, children }: { className?: string; children: ReactNode }) {
+function RoomIcon({ className, running, children }: { className?: string; running?: boolean; children: ReactNode }) {
   return (
-    <span aria-hidden className={cn("flex size-[52px] max-md:size-[47px] shrink-0 items-center justify-center rounded-full max-md:rounded-[17px]", className)}>
+    <span aria-hidden data-omnis-running={running || undefined} className={cn("flex size-[52px] max-md:size-[47px] shrink-0 items-center justify-center rounded-full max-md:rounded-[17px]", className)}>
       {children}
     </span>
   )
 }
 
-function kindIcon(kind: RoomListItem["kind"]) {
-  if (kind === "OMNIS_DM")
+/** 지금 옴니스가 실행 중인 방 id. 목록 밖(랜딩 시연)에서는 비어 있다 — 멈춘 모양 */
+const RunningRooms = createContext<ReadonlySet<string>>(new Set())
+
+/** 겹친 아이콘의 앞 얼굴. 어두운 화면의 얼굴색은 반투명이다 — 뒤 그림이 비치지 않게 바탕을 깐다 */
+function FrontFace({ name }: { name: string }) {
+  return (
+    <span className={cn(FACE_AVATAR, "right-0 bottom-0 flex size-[34px] rounded-full bg-background ring-2 ring-background")}>
+      <AuthorAvatar name={name} size={34} className="rounded-[inherit] max-md:in-data-[messenger]:size-[31px] max-md:in-data-[messenger]:text-[11px]" />
+    </span>
+  )
+}
+
+/** 옴니스 방 아이콘 — 실행 중일 때만 무지개 테두리. 여럿이 쓰는 방은 단톡방 자리에 옴니스 아이콘과 사람 하나를 겹친다 */
+function OmnisRoomIcon({ running, face }: { running: boolean; face?: string }) {
+  // 굵기는 정수 px — 공용 1.5px 은 브라우저가 px 에 맞추며 왼쪽 · 위 2px, 오른쪽 · 아래 1px 로 갈린다
+  const ring = running && "ai-rainbow-border before:p-[2px]!"
+  if (!face)
     return (
-      <RoomIcon className="ai-rainbow-border bg-primary/10 text-primary">
+      <RoomIcon className={cn("bg-primary/10 text-primary", ring)} running={running}>
         <HugeiconsIcon icon={BubbleChatSparkIcon} size={26} />
       </RoomIcon>
     )
+  return (
+    <span aria-hidden data-omnis-faces data-omnis-running={running || undefined} className="relative size-[52px] shrink-0 max-md:size-[47px]">
+      {/* 자리는 바깥, 테두리는 안쪽 — .ai-rainbow-border 가 position 을 relative 로 잡는다 */}
+      <span className={cn(FACE_AVATAR, "top-0 left-0 size-[34px] rounded-full bg-background")}>
+        <span className={cn("flex size-full items-center justify-center rounded-[inherit] bg-primary/10 text-primary", ring)}>
+          <HugeiconsIcon icon={BubbleChatSparkIcon} size={18} />
+        </span>
+      </span>
+      <FrontFace name={face} />
+    </span>
+  )
+}
+
+function kindIcon(kind: RoomListItem["kind"]) {
   if (kind === "COMPANY")
     return (
       <RoomIcon className="bg-sky-500/10 text-sky-700 dark:text-sky-300">
@@ -808,17 +839,18 @@ function kindIcon(kind: RoomListItem["kind"]) {
 const ROW_AVATAR = "max-md:in-data-[messenger]:size-[47px] max-md:in-data-[messenger]:rounded-[17px] max-md:in-data-[messenger]:text-[16px]"
 const FACE_AVATAR = "absolute max-md:in-data-[messenger]:size-[31px] max-md:in-data-[messenger]:rounded-[11px] max-md:in-data-[messenger]:text-[11px]"
 
-/** 목록 한 줄 머리 — 사람끼리 1:1 은 상대 아바타(이름 색 · 두 글자), 단톡방은 참여자 둘을 겹쳐서, 나머지는 방 종류 아이콘 */
-function roomIcon(room: RoomListItem) {
+/** 목록 한 줄 머리 — 사람끼리 1:1 은 상대 아바타(이름 색 · 두 글자), 단톡방은 참여자 둘을 겹쳐서, 옴니스 방은 OmnisRoomIcon, 나머지는 방 종류 아이콘 */
+function roomIcon(room: RoomListItem, running: boolean) {
   if (room.kind === "DM") return <AuthorAvatar name={room.name} size={52} className={ROW_AVATAR} />
   const [first, second] = room.faceNames ?? []
+  if (room.kind === "OMNIS_DM") return <OmnisRoomIcon running={running} face={first} />
   // 다른 참여자가 다 나간 방 · 저장해 둔 옛 목록은 이름이 없다 — 방 종류 아이콘으로 둔다
   if (!first) return kindIcon(room.kind)
   if (!second) return <AuthorAvatar name={first} size={52} className={ROW_AVATAR} />
   return (
     <span aria-hidden data-group-faces className="relative size-[52px] shrink-0 max-md:size-[47px]">
       <AuthorAvatar name={first} size={34} className={cn(FACE_AVATAR, "top-0 left-0")} />
-      <AuthorAvatar name={second} size={34} className={cn(FACE_AVATAR, "right-0 bottom-0 ring-2 ring-background")} />
+      <FrontFace name={second} />
     </span>
   )
 }
@@ -997,9 +1029,10 @@ function RoomRow({
 /** draft: 이 방에 남은 임시저장 글 — 있으면 마지막 글 대신 보인다 */
 function RoomRowContent({ room, draft }: { room: RoomListItem; draft?: string }) {
   const unread = room.unread > 0
+  const running = useContext(RunningRooms).has(room.id)
   return (
     <>
-      {roomIcon(room)}
+      {roomIcon(room, running)}
       <span className="min-w-0 flex-1">
         <span className="flex items-baseline gap-2">
           {/* 이름이 길어도 인원 수는 잘리지 않는다 — 이름만 줄임표가 된다 */}

@@ -102,6 +102,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "chat/rooms/[roomId]/ask POST": system(AGENT),
   "chat/rooms GET": ["list_rooms"],
   "chat/rooms POST": system(AGENT),
+  "chat/rooms/running GET": system("채팅 목록의 실행 중 표시 — 화면이 몇 초마다 묻는 상태값"),
   "chat/search GET": ["list_chat", "search_knowledge"],
   "chat/self-room POST": ["post_message"],
   "chat/task-rooms/[taskId] GET": ["get_task"],

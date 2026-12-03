@@ -9,14 +9,15 @@ import { agentQuota, kstDayStart, quotaEnabled, quotaRefusal } from "./quota"
 import { budgetGate } from "@/lib/ai-budget"
 import type { BudgetBlock } from "@/lib/ai-budget-rules"
 import { historyWithAttachmentNames, questionWithAttachments, type ReadAttachment } from "./attachments"
+import { RUNNING_STALE_MS, runningCutoff } from "./running-rules"
 import { batchQuestion, holdReasonFor } from "./queue-rules"
 
 export type Fail = { ok: false; status: number; error: string; budget?: BudgetBlock; /** 실행이 돌고 있어서 — 큐에 넣을 수 있다 */ running?: true }
 export type Db = Prisma.TransactionClient | typeof prisma
 
-/** 돌고 있다고 보는 시간. 이보다 오래 RUNNING 이면 죽은 실행으로 보고 새 글을 받는다 */
-export const RUNNING_STALE_MS = 5 * 60 * 1000
-export const freshRunning = () => ({ status: "RUNNING" as const, updatedAt: { gt: new Date(Date.now() - RUNNING_STALE_MS) } })
+// 기준값은 running-rules 한 곳 — 채팅 목록의 테두리와 큐가 같은 「도는 중」 을 본다
+export { RUNNING_STALE_MS }
+export const freshRunning = () => ({ status: "RUNNING" as const, updatedAt: { gt: runningCutoff() } })
 
 /** 사람 → 방 순서로만 잠근다(서로 기다리며 멈추지 않게) */
 export async function lockUser(tx: Prisma.TransactionClient, userId: string) {

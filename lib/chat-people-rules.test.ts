@@ -3,7 +3,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { defaultGroupName, dmKeyOf, groupFaceNames, isSelfDmKey, SELF_ROOM_TITLE, selfDmKeyOf, mentionedMembers, peopleRoomTitle, planPeopleRoom, PEOPLE_PICK_MAX, PEOPLE_ROOM_NAME_MAX } from "./chat-people-rules"
+import { defaultGroupName, dmKeyOf, groupFaceNames, omnisFaceNames, isSelfDmKey, SELF_ROOM_TITLE, selfDmKeyOf, mentionedMembers, peopleRoomTitle, planPeopleRoom, PEOPLE_PICK_MAX, PEOPLE_ROOM_NAME_MAX } from "./chat-people-rules"
 
 const active = new Set(["me", "a", "b", "c"])
 
@@ -83,4 +83,14 @@ test("groupFaceNames — 나를 빼고 들어온 순으로 둘만", () => {
   // 나만 남았거나 한 명만 남은 방은 그만큼만 — 없는 이름을 만들지 않는다
   assert.deepEqual(groupFaceNames(members.slice(0, 2), "me"), ["갑"])
   assert.deepEqual(groupFaceNames(members.slice(0, 1), "me"), [])
+})
+
+test("여럿이 쓰는 옴니스 방의 얼굴 — 주인이 먼저, 내가 주인이면 먼저 들어온 사람, 혼자면 없다", () => {
+  const me = { id: "me", name: "나" }
+  const a = { id: "a", name: "가" }
+  const b = { id: "b", name: "나나" }
+  assert.deepEqual(omnisFaceNames([a, me, b], "me", "b"), { faceNames: ["나나"] })
+  assert.deepEqual(omnisFaceNames([me, a, b], "me", "me"), { faceNames: ["가"] })
+  assert.deepEqual(omnisFaceNames([me], "me", "me"), {})
+  assert.deepEqual(omnisFaceNames([me, a], "me", null), { faceNames: ["가"] })
 })
