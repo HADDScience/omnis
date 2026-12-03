@@ -58,7 +58,7 @@ export function RoomComposer({
   canSend: boolean
   /** 보내는 중 · 답하는 중 — 보내기 자리가 도는 표시가 된다. 입력칸은 그대로 써 둘 수 있다 */
   busy?: boolean
-  /** 답하는 동안 보내기 자리를 「답변 중지」 로 바꾼다(옴니스 방) */
+  /** 답하는 동안 「답변 중지」 를 보인다. 쓴 글이 있으면 보내기도 옆에 선다(옴니스 방) */
   onStop?: () => void
   /** 중지를 눌러 서버가 멈추기를 기다리는 중 */
   stopping?: boolean
@@ -198,7 +198,7 @@ export function RoomComposer({
           />
           {beforeSend}
           {/* 답하는 동안은 같은 자리 · 같은 크기의 중지 단추(■) — ChatGPT · Gemini 처럼. 입력칸은 그대로 써 둘 수 있다 */}
-          {busy && onStop ? (
+          {busy && onStop && (
             <Button
               size="icon"
               onClick={onStop}
@@ -210,7 +210,9 @@ export function RoomComposer({
             >
               {stopping ? <Spinner /> : <span aria-hidden className="size-[10px] rounded-[2px] bg-current in-data-[messenger]:size-[15px]" />}
             </Button>
-          ) : (
+          )}
+          {/* 답하는 중에도 쓴 글이 있으면 보내기가 중지 옆에 선다 — 그 글은 큐로 간다 */}
+          {(!(busy && onStop) || canSend) && (
             <Button
               size="icon"
               onClick={sendAndStay}
@@ -221,7 +223,7 @@ export function RoomComposer({
               title="보내기 (Enter)"
               className={cn("touch-target size-[32px] shrink-0 rounded-full in-data-[messenger]:size-[48px] max-md:in-data-[messenger]:size-[44px]", accent && "ai-rainbow-border")}
             >
-              {busy ? <Spinner /> : <HugeiconsIcon icon={ArrowUp01Icon} size={16} aria-hidden className="in-data-[messenger]:h-[24px]! in-data-[messenger]:w-[24px]!" />}
+              {busy && !onStop ? <Spinner /> : <HugeiconsIcon icon={ArrowUp01Icon} size={16} aria-hidden className="in-data-[messenger]:h-[24px]! in-data-[messenger]:w-[24px]!" />}
             </Button>
           )}
         </div>

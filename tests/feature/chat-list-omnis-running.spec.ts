@@ -167,6 +167,117 @@ test.describe("채팅 목록 옴니스 방 아이콘 @chat", () => {
     await ctx.close()
   })
 
+  // 입력 큐(#333)와 같이 — 쌓인 글이 이어서 나가는 동안 켜져 있고, 멈춤 · 오류 · 예산 초과 · 승인 대기면 꺼진다
+  async function queueRoom(browser: Browser) {
+    const me = user.get("팀장")!
+    await prisma.agentRun.updateMany({ where: { userId: me, status: "RUNNING" }, data: { status: "DONE" } })
+    const room = await prisma.chatRoom.create({ data: { name: `큐 테두리 ${Date.now()}`, kind: "OMNIS_DM", createdById: me, lastMessageAt: new Date(Date.now() + 120_000), members: { create: [{ userId: me }] } } })
+    const { ctx, page } = await open(browser, "팀장")
+    // 개발 서버는 라우트를 처음 부를 때 컴파일한다 — 재는 시간에 섞이지 않게
+    await page.request.post(`/api/agent/rooms/${randomUUID()}`, { data: { content: "준비", clientId: randomUUID() }, timeout: 120_000 })
+    await page.request.post(`/api/agent/rooms/${randomUUID()}/queue`, { data: { content: "준비", clientId: randomUUID() }, timeout: 120_000 })
+    await row(page, room.id).waitFor({ timeout: 30_000 })
+    const send = (content: string) => page.request.post(`/api/agent/rooms/${room.id}`, { data: { content, clientId: randomUUID() }, timeout: 60_000 })
+    const runs = async () => (await prisma.agentRun.findMany({ where: { roomId: room.id }, orderBy: { createdAt: "asc" } })).map((r) => r.status)
+    const queued = async () => (await prisma.agentQueueItem.findMany({ where: { roomId: room.id }, orderBy: { seq: "asc" } })).map((i) => [i.status, i.heldReason])
+    const running = async () => ((await (await page.request.get("/api/chat/rooms/running")).json()).rooms as string[]).includes(room.id)
+    const done = async () => {
+      await prisma.aiUsage.deleteMany({ where: { roomId: room.id } })
+      await prisma.agentQueueItem.deleteMany({ where: { roomId: room.id } })
+      await prisma.agentRun.deleteMany({ where: { roomId: room.id } })
+      await prisma.chatMessage.deleteMany({ where: { roomId: room.id } })
+      await prisma.chatRoom.delete({ where: { id: room.id } })
+      await ctx.close()
+    }
+    return { room, page, send, runs, queued, running, done }
+  }
+
+  // 지키는 것: 앞 답이 끝나고 쌓인 글이 이어서 나가는 사이에 테두리가 한 번도 꺼지지 않고, 다 끝나면 꺼진다
+  test("큐 — 이어서 나가는 동안 켜져 있고 다 끝나면 꺼진다", async ({ browser }) => {
+    test.setTimeout(240_000)
+    const q = await queueRoom(browser)
+    const first = q.send("첫 질문 [[wait 8000]]")
+    await expect(ring(q.page, q.room.id)).toHaveCount(1, { timeout: 30_000 })
+    expect((await q.send("이어서 물을 것 [[wait 8000]]")).status()).toBe(202)
+    // 화면은 0.1초마다, 서버 답은 쉬지 않고 보며 둘째 실행이 다 돌 때까지 꺼진 때를 센다
+    await q.page.evaluate((id) => {
+      const w = window as unknown as { offs: number; timer: ReturnType<typeof setInterval> }
+      w.offs = 0
+      w.timer = setInterval(() => { if (!document.querySelector(`a[href="/chat/${id}"] [data-omnis-running]`)) w.offs++ }, 100)
+    }, q.room.id)
+    let off = 0
+    let asked = 0
+    for (;;) {
+      const on = await q.running()
+      const now = await q.runs()
+      if (now.length === 2 && now[1] !== "RUNNING") break
+      asked++
+      if (!on) off++
+    }
+    const offs = await q.page.evaluate(() => {
+      const w = window as unknown as { offs: number; timer: ReturnType<typeof setInterval> }
+      clearInterval(w.timer)
+      return w.offs
+    })
+    await first
+    expect(asked).toBeGreaterThan(20)
+    expect({ off, offs }).toEqual({ off: 0, offs: 0 })
+    expect(await q.runs()).toEqual(["DONE", "DONE"])
+    await expect(ring(q.page, q.room.id)).toHaveCount(0, { timeout: 8000 })
+    await q.done()
+  })
+
+  // 지키는 것: 멈춤 · 오류 · 예산 초과로 끝나면 글이 쌓여 있어도 테두리는 꺼져 있다
+  const ends = [
+    { status: "STOPPED", text: "멈출 질문 [[wait 12000]]" },
+    { status: "FAILED", text: "오류 낼 질문 [[wait 5000]] [[fail]]" },
+    { status: "LIMIT", text: "예산을 다 쓸 질문 [[wait 5000]] [[out 1000000]] [[list_members {}]]" },
+  ]
+  for (const end of ends)
+    test(`큐 — ${end.status} 로 끝나면 글이 쌓여 있어도 꺼진다`, async ({ browser }) => {
+      test.setTimeout(180_000)
+      const q = await queueRoom(browser)
+      const first = q.send(end.text)
+      await expect(ring(q.page, q.room.id)).toHaveCount(1, { timeout: 30_000 })
+      expect((await q.send("뒤에 물을 것")).status()).toBe(202)
+      if (end.status === "STOPPED") {
+        const run = await prisma.agentRun.findFirstOrThrow({ where: { roomId: q.room.id } })
+        expect((await q.page.request.post(`/api/agent/runs/${run.id}/stop`)).ok()).toBe(true)
+      }
+      await expect.poll(q.runs, { timeout: 90_000 }).toEqual([end.status])
+      expect(await q.running()).toBe(false)
+      await expect(ring(q.page, q.room.id)).toHaveCount(0, { timeout: 8000 })
+      expect(await q.queued()).toEqual([["WAITING", end.status]])
+      await first.catch(() => {})
+      await q.done()
+    })
+
+  // 지키는 것: 넘겨받을 글이 남았어도 — 승인 대기 · 멈춰 둔 글 · 끝난 지 오래된 실행 · 다른 방 때문에 기다리는 글이면 켜지 않는다
+  test("큐 — 기다리기만 하는 글로는 켜지지 않는다", async ({ browser }) => {
+    const me = user.get("팀장")!
+    const q = await queueRoom(browser)
+    const run = await startRun(q.room.id, "팀장")
+    const item = await prisma.agentQueueItem.create({ data: { roomId: q.room.id, userId: me, clientId: randomUUID(), content: "기다리는 글", fileIds: [] } })
+    expect(await q.running()).toBe(true)
+    await setStatus(run, "AWAITING_APPROVAL")
+    expect(await q.running()).toBe(false)
+    // 막 끝났다 — 큐가 넘겨받는 사이
+    await setStatus(run, "DONE")
+    expect(await q.running()).toBe(true)
+    await prisma.agentQueueItem.update({ where: { id: item.id }, data: { heldReason: "LIMIT" } })
+    expect(await q.running()).toBe(false)
+    await prisma.agentQueueItem.update({ where: { id: item.id }, data: { heldReason: null } })
+    await prisma.$executeRaw`UPDATE "AgentRun" SET "updatedAt" = "updatedAt" - interval '1 minute' WHERE id = ${run}`
+    expect(await q.running()).toBe(false)
+    // 다른 방에서 답을 받는 중이라 못 가는 글
+    await setStatus(run, "RUNNING")
+    await setStatus(run, "DONE")
+    expect(await q.running()).toBe(true)
+    await startRun(ids.solo, "팀장")
+    expect(await q.running()).toBe(false)
+    await q.done()
+  })
+
   // 지키는 것: 폰 · PC × 밝음 · 어두움에서 네 모양이 다 그려진다(캡처를 보고서에 남긴다)
   for (const phone of [true, false])
     for (const dark of [false, true])

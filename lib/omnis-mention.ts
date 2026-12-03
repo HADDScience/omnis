@@ -48,6 +48,8 @@ export async function callOmnisFromRoom(input: {
     await postNotice(room.id, sessionNotice({ kind: "refused", error: r.error }), null)
     return { refused: r.error }
   }
+  // clientId 없이 열었으니 큐로 가지 않는다
+  if ("queued" in r) return { sessionId: r.roomId }
   // 아무도 이 스트림을 읽지 않는다 — 실행은 Workflow 가 끝까지 돌리고, 답은 세션 방에 남는다
   void r.stream.cancel().catch(() => {})
   return { sessionId: r.roomId }

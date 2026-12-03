@@ -6,6 +6,10 @@ export const RUNNING_STALE_MS = 5 * 60 * 1000
 /** 이 시각 뒤에 갱신된 RUNNING 만 살아 있다 */
 export const runningCutoff = (now: number = Date.now()) => new Date(now - RUNNING_STALE_MS)
 
+/** 답이 끝난 뒤 이만큼은 큐(queue.ts)가 쌓인 글을 넘겨받는 중으로 본다 — 푸시 · 첨부 읽기가 끼어 몇 초 걸릴 수 있다 */
+export const HANDOVER_MS = 15_000
+export const handoverCutoff = (now: number = Date.now()) => new Date(now - HANDOVER_MS)
+
 /** 채팅 목록이 실행 중인 방을 다시 묻는 간격 */
 export const RUNNING_POLL_MS = 3_000
 

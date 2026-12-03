@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { AskOmnisRoomSchema, AttachFileIdsSchema, CreateOmnisRoomSchema } from "@/lib/schemas/chat-room"
+import { AskOmnisRoomSchema, AttachFileIdsSchema, ChatClientIdSchema, CreateOmnisRoomSchema } from "@/lib/schemas/chat-room"
 
 // 에이전트 API 입력 — 화면(components/messenger/omnis-room.tsx)과 라우트(app/api/agent/**)가 같은 규칙을 쓴다
 
@@ -7,11 +7,15 @@ import { AskOmnisRoomSchema, AttachFileIdsSchema, CreateOmnisRoomSchema } from "
 export const AgentFileIdsSchema = AttachFileIdsSchema
 
 /** 새 대화 · 방에 묻기는 2단계와 같은 글 규칙 + 첨부 */
-export const StartAgentRoomSchema = CreateOmnisRoomSchema.extend({ fileIds: AgentFileIdsSchema.optional() })
+export const StartAgentRoomSchema = CreateOmnisRoomSchema.extend({ fileIds: AgentFileIdsSchema.optional(), clientId: ChatClientIdSchema.optional() })
 export const AgentTurnSchema = z.union([
-  AskOmnisRoomSchema.options[0].extend({ fileIds: AgentFileIdsSchema.optional() }),
+  AskOmnisRoomSchema.options[0].extend({ fileIds: AgentFileIdsSchema.optional(), clientId: ChatClientIdSchema.optional() }),
   AskOmnisRoomSchema.options[1],
 ])
+
+/** 입력 큐에 넣기 · 고치기 */
+export const AgentEnqueueSchema = CreateOmnisRoomSchema.extend({ fileIds: AgentFileIdsSchema.optional(), clientId: ChatClientIdSchema })
+export const AgentQueueEditSchema = CreateOmnisRoomSchema
 
 /** 확인 카드 — planHash 는 화면이 받은 카드의 해시. 서버의 것과 다르면 승인하지 않는다 */
 export const DecideAgentStepSchema = z.object({
