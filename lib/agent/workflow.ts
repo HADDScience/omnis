@@ -11,7 +11,7 @@ import { getWorkflowMetadata, getWritable } from "workflow"
 import { OmnisLanguageModel } from "./model"
 import { limitReason, spentWith, usageOf, wrapUpFor, wrapUpNote } from "./limits"
 import { RUN_STOPPED_RESULT } from "./stop-stream"
-import { closeAgentStream, loadAgentContext, runAgentReadTool, runAgentWriteTool, saveAgentPass } from "./steps"
+import { closeAgentStream, drainAgentQueue, loadAgentContext, runAgentReadTool, runAgentWriteTool, saveAgentPass } from "./steps"
 
 /**
  * 누를 카드 없이 곧바로 이어 가는 일(막힌 제안 · 자동 승인한 쓰기)이 끝없이 돌지 않게.
@@ -29,6 +29,7 @@ export async function omnisAgentWorkflow(runId: string) {
   for (let pass = 0; pass < MAX_PASSES; pass++) {
     const ctx = await loadAgentContext(runId)
     if (!ctx.ok) {
+      await drainAgentQueue(runId)
       await closeAgentStream()
       return { status: "SKIPPED", reason: ctx.reason }
     }
@@ -86,6 +87,8 @@ export async function omnisAgentWorkflow(runId: string) {
     status = saved.status
     if (!saved.autoContinue) break
   }
+  // 스트림을 닫기 전에 — 화면이 끝을 알고 방을 다시 읽을 때 다음 턴이 이미 돌고 있게
+  await drainAgentQueue(runId)
   await closeAgentStream()
   return { status }
 }

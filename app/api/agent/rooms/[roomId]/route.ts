@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { AgentTurnSchema } from "@/lib/schemas/agent"
-import { loadAgentRoom, loadAgentRoomOlder, startAgentTurn } from "@/lib/agent/service"
+import { loadAgentRoom, loadAgentRoomOlder, loadQueueState, startAgentTurn } from "@/lib/agent/service"
 import { agentDisabled, agentStream } from "@/lib/agent/http"
 
 export const runtime = "nodejs"
@@ -40,5 +40,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ roo
   const { roomId } = await params
   const r = await startAgentTurn({ roomId, userId: session.user.id, ...parsed.data })
   if (!r.ok) return NextResponse.json({ error: r.error, ...(r.budget ? { budget: r.budget } : {}) }, { status: r.status })
+  // 답하는 중이라 큐에 넣었다(clientId 를 보낸 화면만)
+  if ("queued" in r) return NextResponse.json({ queued: true, roomId: r.roomId, ...(await loadQueueState(r.roomId, session.user.id)) }, { status: 202 })
   return agentStream(r.stream, r.headers)
 }

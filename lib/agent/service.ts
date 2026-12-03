@@ -6,13 +6,10 @@ import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow"
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
-import { buildOmnisHistory, HISTORY_MAX_MESSAGES } from "@/lib/omnis-history"
 import { roomNameFrom, type OmnisRoomMessage } from "@/lib/omnis-room"
 import type { AskSource } from "@/lib/omnis-ask"
-import { modelFor, modelKey } from "@/lib/ai-models"
-import { agentQuota, kstDayStart, quotaEnabled, quotaRefusal } from "./quota"
-import { budgetGate } from "@/lib/ai-budget"
-import type { BudgetBlock } from "@/lib/ai-budget-rules"
+import { createRun, finishRun, freshRunning, limitRefusal, lockRoom, lockUser, runningRefusal, RUNNING_STALE_MS, type Fail, type RunQuestion } from "./open-run"
+import { afterEnqueue, checkQueueFiles, insertQueueItem, listQueue, seenClientId, watchIfWaiting, type QueueItem } from "./queue"
 import { omnisAgentWorkflow } from "./workflow"
 import { approvalResponses } from "./messages"
 import { checkDecision, type StepStatus } from "./approval"
@@ -21,13 +18,10 @@ import type { WritePreview } from "./tools"
 import { toolTrail, type ToolUse } from "./tool-trail"
 import { stopRun } from "./stop"
 import { AGENT_STOP_NAMESPACE } from "./stop-stream"
-import { checkAttachable } from "@/lib/file-access"
-import { IS_DEMO } from "@/lib/demo"
-import { historyWithAttachmentNames, questionWithAttachments } from "./attachments"
 import { readAttachment } from "./attachments-server"
 import { peopleRoomTitle } from "@/lib/chat-people-rules"
 
-export type Fail = { ok: false; status: number; error: string; budget?: BudgetBlock }
+export type { Fail } from "./open-run"
 
 /** 확인 카드 — 화면이 그리는 모양 */
 export interface AgentCard {
@@ -78,10 +72,9 @@ export interface AgentRoomState {
   stopped: Record<string, string | null>
   /** 공유 세션에서 남이 연 실행이 돌고 있으면 그 사람 이름. 남의 스트림에는 붙지 않는다(reattach 는 본인만) */
   busyBy: string | null
+  /** 아직 보내지 않은 글(입력 큐) — 누가 쌓았든 다 보인다 */
+  queue: QueueItem[]
 }
-
-/** 돌고 있다고 보는 시간. 이보다 오래 RUNNING 이면 죽은 실행으로 보고 새 글을 받는다 */
-const RUNNING_STALE_MS = 5 * 60 * 1000
 
 /**
  * 내가 참여한 옴니스 방 — 내 세션, 또는 내가 든 사람 방에서 연 공유 세션(참여자를 그 방과 같게 둔다, lib/omnis-mention.ts).
@@ -198,6 +191,7 @@ export async function loadAgentRoom(roomId: string, userId: string): Promise<Age
       : null,
     prisma.chatRoomMember.update({ where: { roomId_userId: { roomId, userId } }, data: { lastReadAt: new Date() } }),
   ])
+  const queue = await listQueue(roomId)
   const live = active && (active.status !== "RUNNING" || Date.now() - active.updatedAt.getTime() < RUNNING_STALE_MS) ? active : null
   const requesterIds = [...new Set(steps.map((s) => s.run.userId))]
   const names = requesterIds.length
@@ -212,7 +206,22 @@ export async function loadAgentRoom(roomId: string, userId: string): Promise<Age
     hasMore: page.hasMore,
     stopped: page.stopped,
     busyBy: others ? ((await prisma.user.findUnique({ where: { id: others.userId }, select: { name: true } }))?.name ?? "다른 분") : null,
+    queue,
   }
+}
+
+/** 내가 참여한 옴니스 방인가 — 큐 API 가 본다 */
+export async function isOmnisRoomMember(roomId: string, userId: string): Promise<boolean> {
+  return !!(await ownRoom(roomId, userId))
+}
+
+/** 큐와 도는 실행만 — 화면이 몇 초마다 읽는다(글은 싣지 않는다) */
+export async function loadQueueState(roomId: string, userId: string) {
+  const [queue, active] = await Promise.all([
+    listQueue(roomId),
+    prisma.agentRun.findFirst({ where: { roomId, userId, ...freshRunning() }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } }),
+  ])
+  return { queue, activeRun: active }
 }
 
 /** 위로 올릴 때 — before 보다 앞의 글 한 페이지 */
@@ -233,6 +242,13 @@ export interface Started {
   headers: Record<string, string>
 }
 
+/** 바로 묻지 않고 큐에 넣었다(또는 같은 글을 이미 받았다) — 화면은 방 · 큐를 다시 읽는다 */
+export interface Queued {
+  ok: true
+  queued: true
+  roomId: string
+}
+
 /** 트랜잭션 안에서 첨부를 잡지 못했다 — 그사이 다른 글에 붙었다. 질문 글까지 되돌린다 */
 class AttachRace extends Error {}
 
@@ -242,23 +258,27 @@ class AttachRace extends Error {}
  */
 async function attachmentsFor(input: { roomId: string; userId: string; retryOf?: string; fileIds?: string[] }) {
   const select = { id: true, name: true, path: true, size: true, mimeType: true, privateToUserId: true, messageId: true, taskId: true } as const
-  let rows: { id: string; name: string; path: string; size: number; mimeType: string }[]
+  let rows: { id: string; name: string; path: string; size: number; mimeType: string; messageId: string | null }[]
   if (input.retryOf) {
-    rows = await prisma.file.findMany({
-      where: { messageId: input.retryOf, message: { roomId: input.roomId, authorId: input.userId } },
-      select, orderBy: { createdAt: "asc" },
-    })
+    const targets = await prisma.$transaction((tx) => retryTargets(tx, { roomId: input.roomId, userId: input.userId, retryOf: input.retryOf! }))
+    rows = await prisma.file.findMany({ where: { messageId: { in: targets.map((t) => t.id) } }, select, orderBy: { createdAt: "asc" } })
   } else {
     const ids = input.fileIds ?? []
-    if (ids.length === 0) return { ok: true as const, ids, read: [] }
-    // 데모는 파일 저장을 쓰지 않는다(lib/demo.ts) — 올릴 수 없으니 붙일 것도 없다
-    if (IS_DEMO) return { ok: false as const, status: 400, error: "시연용 데모에서는 파일을 붙일 수 없습니다" }
+    if (ids.length === 0) return { ok: true as const, ids, files: [] }
+    const bad = await checkQueueFiles(ids, input.userId)
+    if (bad) return bad
     const found = await prisma.file.findMany({ where: { id: { in: ids } }, select })
-    const check = checkAttachable(ids, found, input.userId)
-    if (!check.ok) return check
     rows = ids.map((id) => found.find((f) => f.id === id)!)
   }
-  return { ok: true as const, ids: rows.map((r) => r.id), read: await Promise.all(rows.map(readAttachment)) }
+  return { ok: true as const, ids: rows.map((r) => r.id), files: await Promise.all(rows.map(async (r) => ({ name: r.name, messageId: r.messageId, read: await readAttachment(r) }))) }
+}
+
+/** 다시 묻기 — 그 글이 큐에서 여럿을 묶어 보낸 것이면 함께 묶인 글까지 */
+async function retryTargets(tx: Prisma.TransactionClient, input: { roomId: string; userId: string; retryOf: string }) {
+  const item = await tx.agentQueueItem.findUnique({ where: { messageId: input.retryOf }, select: { runId: true } })
+  const mates = item?.runId ? await tx.agentQueueItem.findMany({ where: { runId: item.runId }, select: { messageId: true } }) : []
+  const ids = [...new Set([input.retryOf, ...mates.flatMap((m) => m.messageId ?? [])])]
+  return tx.chatMessage.findMany({ where: { id: { in: ids }, roomId: input.roomId, authorId: input.userId, deletedAt: null }, orderBy: { createdAt: "asc" } })
 }
 
 /**
@@ -266,47 +286,65 @@ async function attachmentsFor(input: { roomId: string; userId: string; retryOf?:
  * fileIds 는 질문에 붙일 파일(POST /api/files scope=private 로 올린 것) — 질문 글에 붙이고, 모델은 이미지 · 본문을 읽는다.
  * 확인을 기다리던 앞 실행이 있으면 버린다(카드는 EXPIRED) — 새 글이 오면 앞의 제안은 낡은 것이다.
  * 다만 그 글이 「네, 진행해 줘」「취소」 처럼 짧은 확정이면 버리지 않고 카드를 누른 것과 같이 정한다(decideByChat).
+ * clientId 가 있으면 — 실행이 돌고 있거나 앞에 쌓인 글이 있을 때 거절하지 않고 큐에 넣고(Queued), 같은 글을 두 번 받지 않는다
  */
 export async function startAgentTurn(input: {
-  roomId: string; userId: string; content?: string; retryOf?: string; fileIds?: string[]
+  roomId: string; userId: string; content?: string; retryOf?: string; fileIds?: string[]; clientId?: string
   /** 사람 방의 @옴니스 로 연 첫 실행 — 끝나면 그 방에 안내 한 줄(lib/omnis-mention-notice.ts) */
   notifyOrigin?: boolean
-}): Promise<Started | Fail> {
+}): Promise<Started | Queued | Fail> {
   const { roomId, userId } = input
   if (!(await ownRoom(roomId, userId))) return { ok: false, status: 404, error: "대화를 찾을 수 없습니다" }
   if (!input.retryOf && !input.content) return { ok: false, status: 400, error: "보낼 내용이 없습니다" }
+  const clientId = input.retryOf ? undefined : input.clientId
+  if (clientId) {
+    const seen = await seenClientId(prisma, clientId, userId)
+    if (seen === "foreign") return { ok: false, status: 409, error: "잘못된 clientId 입니다" }
+    if (seen) return { ok: true, queued: true, roomId: seen.roomId }
+  }
   const attach = await attachmentsFor(input)
   if (!attach.ok) return { ok: false, status: attach.status, error: attach.error }
   if (input.content && !input.retryOf && attach.ids.length === 0) {
-    const decided = await decideByChat({ roomId, userId, content: input.content })
+    const decided = await decideByChat({ roomId, userId, content: input.content, clientId })
     if (decided) return decided
   }
 
   // 받을지 정하고(돌고 있는 실행 · 하루 상한) 질문 글 · 실행을 만드는 것까지 한 트랜잭션 — 사람마다 잠근다.
   // 잠그지 않으면 같은 사람이 연달아 보낸 두 요청이 둘 다 「돌고 있는 실행 없음」 을 보고 동시에 실행을 연다
   const gate = await prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agent-run:${userId}`}))`
-    const refused = await admissionRefusal(tx, userId, roomId)
-    if (refused) return refused
+    await lockUser(tx, userId)
     // 공유 세션은 여러 사람이 묻는다 — 방마다도 잠그고, 남이 연 실행이 돌고 있으면 받지 않는다(한 방에 실행은 하나).
     // 잠금 순서는 늘 사람 → 방이라 서로 기다리며 멈추지 않는다
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`agent-room:${roomId}`}))`
-    const busy = await tx.agentRun.findFirst({
-      where: { roomId, userId: { not: userId }, status: "RUNNING", updatedAt: { gt: new Date(Date.now() - RUNNING_STALE_MS) } },
-      select: { id: true },
-    })
-    if (busy) return { ok: false as const, status: 409, error: "옴니스가 아직 다른 분의 글에 답하는 중입니다. 끝난 뒤 보내 주세요" }
+    await lockRoom(tx, roomId)
+    let refused = await runningRefusal(tx, userId, roomId)
+    if (!refused && (await tx.agentRun.findFirst({ where: { roomId, userId: { not: userId }, ...freshRunning() }, select: { id: true } }))) {
+      refused = { ok: false, status: 409, running: true, error: "옴니스가 아직 다른 분의 글에 답하는 중입니다. 끝난 뒤 보내 주세요" }
+    }
+    if (clientId) {
+      // 턴이 막 끝나 곧 나갈 글이 앞에 있으면 그 뒤에 선다. 승인 대기 중에 새로 쓴 글은 예전대로 앞 제안을 버리고 바로 간다
+      const ahead = !refused
+        && (await tx.agentQueueItem.count({ where: { roomId, status: "WAITING", heldReason: null } })) > 0
+        && (await tx.agentRun.count({ where: { roomId, status: "AWAITING_APPROVAL" } })) === 0
+      if (refused?.running || ahead) {
+        return (await insertQueueItem(tx, { roomId, userId, clientId, content: input.content!, fileIds: attach.ids })) ?? ({ ok: true, queued: true, roomId } satisfies Queued)
+      }
+    }
+    refused ??= await limitRefusal(tx, userId)
+    if (refused) return refused
 
+    let questions: RunQuestion[]
     let question: { id: string; content: string; createdAt: Date; authorId: string }
     if (input.retryOf) {
-      const target = await tx.chatMessage.findFirst({ where: { id: input.retryOf, roomId, authorId: userId, deletedAt: null } })
+      const targets = await retryTargets(tx, { roomId, userId, retryOf: input.retryOf })
+      const target = targets.find((t) => t.id === input.retryOf)
       if (!target) return { ok: false as const, status: 404, error: "다시 물을 글을 찾을 수 없습니다" }
       const answered = await tx.chatMessage.count({ where: { roomId, authorId: SYSTEM_USER_ID, createdAt: { gt: target.createdAt } } })
       if (answered > 0) return { ok: false as const, status: 409, error: "이미 답을 받은 글입니다" }
       question = target
+      questions = targets.map((t) => ({ message: t, files: attach.files.filter((f) => f.messageId === t.id) }))
     } else {
       const now = new Date()
-      question = await tx.chatMessage.create({ data: { roomId, authorId: userId, content: input.content!, createdAt: now } })
+      question = await tx.chatMessage.create({ data: { roomId, authorId: userId, content: input.content!, createdAt: now, clientId } })
       await tx.chatRoom.update({ where: { id: roomId }, data: { lastMessageAt: now } })
       if (attach.ids.length) {
         // 위에서 본 뒤 그사이 다른 글에 붙었으면 잡지 못한다 — 질문 글까지 되돌린다
@@ -316,6 +354,7 @@ export async function startAgentTurn(input: {
         })
         if (claimed.count !== attach.ids.length) throw new AttachRace()
       }
+      questions = [{ message: question, files: attach.files }]
     }
 
     // 확인을 기다리던 앞 실행은 버린다
@@ -325,35 +364,19 @@ export async function startAgentTurn(input: {
       await tx.agentRun.updateMany({ where: { id: { in: stale.map((r) => r.id) } }, data: { status: "CANCELLED" } })
     }
 
-    const before = await tx.chatMessage.findMany({
-      where: { roomId, deletedAt: null, createdAt: { lt: question.createdAt } },
-      orderBy: { createdAt: "desc" },
-      take: HISTORY_MAX_MESSAGES * 2,
-      select: { content: true, authorId: true, files: { select: { name: true } } },
-    })
-    // 앞 질문의 첨부는 이름만 문맥에 남긴다 — 이미지 · 본문을 질문마다 다시 보내면 입력 토큰이 쌓인다
-    const history = buildOmnisHistory(
-      before.reverse().map((m) => ({ fromOmnis: m.authorId === SYSTEM_USER_ID, content: historyWithAttachmentNames(m.content, m.files.map((f) => f.name)) })),
-    )
-    // 이번 질문 — 첨부가 있으면 본문(비밀은 가리고 길이는 잘라) · 이미지를 함께(lib/agent/attachments.ts)
-    const asked = questionWithAttachments(question.content, attach.read)
-    const messages: ModelMessage[] = [
-      ...history.map((t) => ({ role: t.role === "model" ? ("assistant" as const) : ("user" as const), content: t.text })),
-      asked.images.length ? { role: "user", content: [{ type: "text", text: asked.text }, ...asked.images] } : { role: "user", content: asked.text },
-    ]
-    const run = await tx.agentRun.create({
-      data: {
-        roomId, userId, questionMessageId: question.id, model: modelKey(modelFor("agent")),
-        messages: messages as unknown as Prisma.InputJsonValue,
-        notifyOrigin: input.notifyOrigin === true,
-      },
-    })
+    const run = await createRun(tx, { roomId, userId, questions, notifyOrigin: input.notifyOrigin })
     return { ok: true as const, run, question }
   }).catch((err) => {
     if (err instanceof AttachRace) return { ok: false as const, status: 409, error: "이미 다른 글에 붙은 파일입니다 — 다시 올려 주세요" }
+    // 같은 clientId 가 다른 길로 먼저 저장됐다
+    if (clientId && (err as { code?: string }).code === "P2002") return { ok: true, queued: true, roomId } satisfies Queued
     throw err
   })
   if (!gate.ok) return gate
+  if (!("run" in gate) || !gate.run) {
+    await afterEnqueue(roomId, userId)
+    return { ok: true, queued: true, roomId }
+  }
   const { run, question } = gate
 
   const wf = await start(omnisAgentWorkflow, [run.id])
@@ -366,37 +389,6 @@ export async function startAgentTurn(input: {
   }
 }
 
-/**
- * 새 실행을 받지 않을 이유. 없으면 null.
- * - 같은 사람이 돌고 있는 실행이 있으면 409 — 방이 달라도. 연달아 보낸 요청이 모델을 겹쳐 부르지 않게(앞 실행은 그대로 끝까지 간다)
- * - 사람별 하루 · 회사 월 비용 상한(lib/ai-budget)에 닿았으면 429 + budget(관리자면 올리기 단추)
- * - 데모 하루 상한(lib/agent/quota.ts)에 닿았으면 429. 환경변수가 없으면 DB 를 읽지 않는다
- */
-async function admissionRefusal(db: Prisma.TransactionClient | typeof prisma, userId: string, roomId: string | null): Promise<Fail | null> {
-  const running = await db.agentRun.findFirst({
-    where: { userId, status: "RUNNING", updatedAt: { gt: new Date(Date.now() - RUNNING_STALE_MS) } },
-    select: { roomId: true },
-  })
-  if (running) {
-    return {
-      ok: false, status: 409,
-      error: running.roomId === roomId ? "옴니스가 아직 앞의 글에 답하는 중입니다" : "다른 대화에서 옴니스가 아직 답하는 중이에요. 끝난 뒤 보내 주세요",
-    }
-  }
-  // 사람별 하루 · 회사 월 상한(lib/ai-budget) — 갑자기 끊지 않는다: 이미 시작한 실행 · 확인 카드는 그대로, 새 실행만 받지 않는다
-  const budget = await budgetGate(userId)
-  if (budget) return { ok: false, status: budget.status, error: budget.error, budget: budget.budget }
-  const quota = agentQuota()
-  if (!quotaEnabled(quota)) return null
-  const since = kstDayStart()
-  const [spent, runs] = await Promise.all([
-    quota.dailyKrw === null ? null : db.aiUsage.aggregate({ where: { createdAt: { gte: since } }, _sum: { costKrw: true } }),
-    quota.userDailyRuns === null ? 0 : db.agentRun.count({ where: { userId, createdAt: { gte: since } } }),
-  ])
-  const refusal = quotaRefusal({ usedKrw: Number(spent?._sum.costKrw ?? 0), userRuns: runs }, quota)
-  return refusal ? { ok: false, status: refusal.status, error: refusal.error } : null
-}
-
 /** 사람 방의 @옴니스 로 여는 세션 — 그 방 참여자 모두가 참여자다(lib/omnis-mention.ts) */
 export interface SessionFrom {
   roomId: string
@@ -407,17 +399,22 @@ export interface SessionFrom {
 }
 
 /** 새 대화 — 첫 글과 함께 방을 만들고 바로 연다. 빈 방은 만들지 않는다. origin 이 있으면 그 방에서 연 공유 세션이다 */
-export async function startAgentRoom(userId: string, content: string, fileIds: string[] = [], opts: { origin?: SessionFrom } = {}): Promise<(Started & { roomId: string }) | Fail> {
+export async function startAgentRoom(userId: string, content: string, fileIds: string[] = [], opts: { origin?: SessionFrom; clientId?: string } = {}): Promise<(Started & { roomId: string }) | Queued | Fail> {
   const origin = opts.origin
-  // 받지 않을 요청이면 방부터 만들지 않는다(잠금 없이 먼저 본다 — 경합은 startAgentTurn 이 다시 막는다)
-  const early = await admissionRefusal(prisma, userId, null)
+  const { clientId } = opts
+  if (clientId) {
+    const seen = await seenClientId(prisma, clientId, userId)
+    if (seen === "foreign") return { ok: false, status: 409, error: "잘못된 clientId 입니다" }
+    if (seen) return { ok: true, queued: true, roomId: seen.roomId }
+  }
+  // 받지 않을 요청이면 방부터 만들지 않는다(잠금 없이 먼저 본다 — 경합은 startAgentTurn 이 다시 막는다).
+  // 다른 대화에서 답을 받는 중이어도 clientId 가 있으면 방을 만들고 그 글을 큐에 넣는다
+  const early = (clientId ? null : await runningRefusal(prisma, userId, null)) ?? (await limitRefusal(prisma, userId))
   if (early) return early
   if (fileIds.length) {
     // 붙일 수 없는 파일이면 방부터 만들지 않는다(같은 판정을 startAgentTurn 이 트랜잭션 안에서 다시 한다)
-    if (IS_DEMO) return { ok: false, status: 400, error: "시연용 데모에서는 파일을 붙일 수 없습니다" }
-    const found = await prisma.file.findMany({ where: { id: { in: fileIds } }, select: { id: true, privateToUserId: true, messageId: true, taskId: true } })
-    const check = checkAttachable(fileIds, found, userId)
-    if (!check.ok) return check
+    const bad = await checkQueueFiles(fileIds, userId)
+    if (bad) return bad
   }
   const now = new Date()
   const memberIds = origin ? [...new Set([userId, ...origin.memberIds])] : [userId]
@@ -431,11 +428,18 @@ export async function startAgentRoom(userId: string, content: string, fileIds: s
     select: { id: true },
   })
   if (origin?.beforeStart) await origin.beforeStart(room.id)
-  const r = await startAgentTurn({ roomId: room.id, userId, content, fileIds, notifyOrigin: !!origin })
+  const r = await startAgentTurn({ roomId: room.id, userId, content, fileIds, clientId, notifyOrigin: !!origin })
   if (!r.ok) {
     // 경합으로 막혔으면 빈 방을 남기지 않는다(글이 없을 때만 — 참여자 행은 cascade)
     if ((await prisma.chatMessage.count({ where: { roomId: room.id } })) === 0) await prisma.chatRoom.delete({ where: { id: room.id } })
     return r
+  }
+  if ("queued" in r) {
+    // 같은 글이 다른 방에서 먼저 저장됐다(두 번 보내기) — 방금 만든 빈 방은 지운다
+    const seen = clientId ? await seenClientId(prisma, clientId, userId) : null
+    if (!seen || seen === "foreign" || seen.roomId === room.id) return { ok: true, queued: true, roomId: room.id }
+    await prisma.chatRoom.delete({ where: { id: room.id } })
+    return { ok: true, queued: true, roomId: seen.roomId }
   }
   return { ...r, roomId: room.id, headers: { ...r.headers, "x-room-id": room.id } }
 }
@@ -446,7 +450,7 @@ export async function startAgentRoom(userId: string, content: string, fileIds: s
  */
 export async function decideAgentStep(input: { stepId: string; userId: string; decision: "approve" | "reject"; planHash: string }):
   Promise<{ ok: true; card: AgentCard; continued: { stream: ReadableStream; headers: Record<string, string> } | null } | Fail> {
-  const step = await prisma.agentStep.findUnique({ where: { id: input.stepId }, include: { run: { select: { id: true, userId: true, status: true, messages: true } } } })
+  const step = await prisma.agentStep.findUnique({ where: { id: input.stepId }, include: { run: { select: { id: true, userId: true, roomId: true, status: true, messages: true } } } })
   const check = checkDecision(
     step ? { ...step, status: step.status as StepStatus } : null,
     { userId: input.userId, ownerId: step?.run.userId ?? "", decision: input.decision, planHash: input.planHash }
@@ -486,6 +490,7 @@ export async function decideAgentStep(input: { stepId: string; userId: string; d
 
   const wf = await start(omnisAgentWorkflow, [runId])
   await prisma.agentRun.update({ where: { id: runId }, data: { workflowRunId: wf.runId } })
+  await watchIfWaiting(step!.run.roomId)
   const r = streamResponse(wf.runId, wf.readable, { "x-agent-run-id": runId })
   return { ok: true, card, continued: { stream: r.stream, headers: r.headers } }
 }
@@ -496,7 +501,7 @@ export async function decideAgentStep(input: { stepId: string; userId: string; d
  * 결정은 카드마다 decideAgentStep 으로 — 요청자 · planHash · PENDING 조건부 갱신 · 비밀 차단을 버튼과 똑같이 거친다.
  * 마지막 카드가 정해지면 같은 실행이 이어 가고, 그 스트림을 이 글의 답으로 돌려준다.
  */
-async function decideByChat(input: { roomId: string; userId: string; content: string }): Promise<Started | Fail | null> {
+async function decideByChat(input: { roomId: string; userId: string; content: string; clientId?: string }): Promise<Started | Fail | null> {
   const decision = chatDecision(input.content)
   if (!decision) return null
   const run = await prisma.agentRun.findFirst({
@@ -513,7 +518,7 @@ async function decideByChat(input: { roomId: string; userId: string; content: st
 
   const now = new Date()
   const [question] = await prisma.$transaction([
-    prisma.chatMessage.create({ data: { roomId: input.roomId, authorId: input.userId, content: input.content, createdAt: now } }),
+    prisma.chatMessage.create({ data: { roomId: input.roomId, authorId: input.userId, content: input.content, createdAt: now, clientId: input.clientId } }),
     prisma.chatRoom.update({ where: { id: input.roomId }, data: { lastMessageAt: now } }),
   ])
   let continued: { stream: ReadableStream; headers: Record<string, string> } | null = null
@@ -553,8 +558,13 @@ const STOP_WAIT_MS = 10_000
 export async function stopAgentRun(runId: string, userId: string) {
   return stopRun(runId, userId, {
     findRun: (id, uid) => prisma.agentRun.findFirst({ where: { id, userId: uid }, select: { status: true, workflowRunId: true } }),
-    stopIfRunning: async (id, uid) =>
-      (await prisma.agentRun.updateMany({ where: { id, userId: uid, status: "RUNNING" }, data: { status: "STOPPED" } })).count,
+    // 멈춤과 함께 이 방에 쌓아 둔 글도 멈춘다 — 사용자가 보내기를 눌러야 간다(입력 큐)
+    stopIfRunning: async (id, uid) => {
+      const run = await prisma.agentRun.findFirst({ where: { id, userId: uid }, select: { roomId: true } })
+      if (!run) return 0
+      return finishRun({ userId: uid, roomId: run.roomId }, "STOPPED", (tx) =>
+        tx.agentRun.updateMany({ where: { id, userId: uid, status: "RUNNING" }, data: { status: "STOPPED" } }))
+    },
     signal: async (workflowRunId) => {
       const wf = getRun(workflowRunId)
       try {

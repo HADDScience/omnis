@@ -41,6 +41,20 @@ export function scriptedToolCall(prompt: CallOptions["prompt"]): { toolName: str
   return { toolName: m[1], input: m[2] }
 }
 
+/** 시험 답 늦추기 — 글에 `[[wait 3000]]` 이 있으면 그만큼(최대 15초) 있다가 답한다. 「답하는 중」 을 e2e 가 만든다 */
+export function scriptedWait(text: string): number {
+  const ms = [...text.matchAll(/\[\[wait (\d+)\]\]/g)].map((m) => Number(m[1]))
+  return Math.min(15_000, Math.max(0, ...ms))
+}
+
+function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!ms || signal?.aborted) return Promise.resolve()
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms)
+    signal?.addEventListener("abort", () => { clearTimeout(t); resolve() }, { once: true })
+  })
+}
+
 const USAGE = {
   inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
   outputTokens: { total: 0, text: 0, reasoning: 0 },
@@ -57,6 +71,7 @@ export function fakeAgentModel(spec: { vendor: string; model: string }): V4 {
       return { content: [{ type: "text", text: fakeAnswer(lastUserText(options.prompt)) }], finishReason: STOP, usage: USAGE, warnings: [] }
     },
     async doStream(options: CallOptions) {
+      await waitFor(scriptedWait(lastUserText(options.prompt)), options.abortSignal)
       const call = scriptedToolCall(options.prompt)
       if (call) {
         const parts: StreamPart[] = [

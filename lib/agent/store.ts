@@ -7,6 +7,7 @@ import { prisma } from "@/lib/db"
 import { checkBudgetAlertsSoon } from "@/lib/ai-budget-alerts"
 import type { Prisma } from "@/generated/prisma/client"
 import { writeActivity } from "@/lib/api"
+import { finishRun, runQuestionText } from "./open-run"
 import { getSystemUserId } from "@/lib/system-user"
 import { modelFor, modelKey, type AgentLimits, type ModelChoice } from "@/lib/ai-models"
 import { agentLimitsFor } from "./budget-limits"
@@ -172,10 +173,10 @@ async function saveStopped(
   await prisma.agentStep.updateMany({ where: { runId: run.id, status: { in: ["PENDING", "APPROVED"] } }, data: { status: "EXPIRED" } })
   let stoppedMessageId: string | null = null
   if (lastText) {
-    const question = await prisma.chatMessage.findUnique({ where: { id: run.questionMessageId }, select: { content: true } })
+    const question = await runQuestionText(run)
     const sources = (run.sources as AskSource[]) ?? []
     const saved = await prisma.omnisQuery.create({
-      data: { userId: run.userId, question: question?.content ?? "", answer: lastText, sources: sources as unknown as Prisma.InputJsonValue },
+      data: { userId: run.userId, question, answer: lastText, sources: sources as unknown as Prisma.InputJsonValue },
     })
     stoppedMessageId = await postOmnisMessage(run.roomId, lastText, saved.id)
   }
@@ -185,9 +186,8 @@ async function saveStopped(
 }
 
 /** 상태를 RUNNING 에서만 바꾼다. 그사이 사용자가 멈췄으면(STOPPED) false */
-async function moveFromRunning(runId: string, data: Prisma.AgentRunUpdateManyMutationInput): Promise<boolean> {
-  const moved = await prisma.agentRun.updateMany({ where: { id: runId, status: "RUNNING" }, data })
-  return moved.count === 1
+async function moveFromRunning(run: { id: string; roomId: string; userId: string }, data: Prisma.AgentRunUpdateManyMutationInput): Promise<boolean> {
+  return (await finishRun(run, String(data.status ?? "RUNNING"), (tx) => tx.agentRun.updateMany({ where: { id: run.id, status: "RUNNING" }, data }))) === 1
 }
 
 /**
@@ -231,7 +231,8 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
   if (run.status === "STOPPED") return saveStopped(run, base, lastText)
 
   if (pass.error) {
-    await prisma.agentRun.update({ where: { id: runId }, data: { ...base, status: "FAILED", error: pass.error.slice(0, 2000) } })
+    const error = pass.error.slice(0, 2000)
+    await finishRun(run, "FAILED", (tx) => tx.agentRun.updateMany({ where: { id: runId }, data: { ...base, status: "FAILED", error } }))
     await endRun(run, "FAILED")
     return { autoContinue: false, status: "FAILED" }
   }
@@ -279,7 +280,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
     const reason = noPending ? limitReason(spent, await agentLimitsFor(run.userId, spent.krw)) : null
     const target = !noPending ? "AWAITING_APPROVAL" : reason ? "LIMIT" : "RUNNING"
     const claimed = await moveFromRunning(
-      runId,
+      run,
       noPending ? { ...base, messages: nextMessages as unknown as Prisma.InputJsonValue, status: target } : { ...base, status: target },
     )
     if (!claimed) return saveStopped(run, base, lastText)
@@ -304,7 +305,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
   const last = pass.steps.at(-1)
   const reason = limitReason(spent, await agentLimitsFor(run.userId, spent.krw))
   if (last?.finishReason === "tool-calls" && reason) {
-    await prisma.agentRun.update({ where: { id: runId }, data: { ...base, status: "LIMIT" } })
+    await finishRun(run, "LIMIT", (tx) => tx.agentRun.updateMany({ where: { id: runId }, data: { ...base, status: "LIMIT" } }))
     await postOmnisMessage(run.roomId, [lastText, limitMessage(reason, spent)].filter(Boolean).join("\n\n"))
     await dispatchAgentPushSafe({ roomId: run.roomId, userId: run.userId, kind: "limit", text: lastText || limitMessage(reason, spent) })
     await endRun(run, "LIMIT")
@@ -317,7 +318,7 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
   const promise = writePromise(lastText)
   if (promise && !calledWriteTool(messages, (n) => isWriteTool(n) || isOutputTool(n))) {
     if (!alreadyNudged(messages) && !pass.lastPass && !reason) {
-      if (!(await moveFromRunning(runId, { ...base, messages: [...messages, writePromiseNudge(promise)] as unknown as Prisma.InputJsonValue }))) {
+      if (!(await moveFromRunning(run, { ...base, messages: [...messages, writePromiseNudge(promise)] as unknown as Prisma.InputJsonValue }))) {
         return saveStopped(run, base, lastText)
       }
       return { autoContinue: true, status: "RUNNING" }
@@ -325,13 +326,13 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
     note = `\n\n${NOTHING_WRITTEN_NOTE}`
   }
 
-  const question = await prisma.chatMessage.findUnique({ where: { id: run.questionMessageId }, select: { content: true } })
+  const question = await runQuestionText(run)
   const answer = (lastText || "관련 내용을 찾지 못했습니다.") + note
   const sources = (run.sources as unknown as AskSource[]) ?? []
   const saved = await prisma.omnisQuery.create({
-    data: { userId: run.userId, question: question?.content ?? "", answer, sources: sources as unknown as Prisma.InputJsonValue },
+    data: { userId: run.userId, question, answer, sources: sources as unknown as Prisma.InputJsonValue },
   })
-  await writeActivity({ userId: run.userId, action: "omnis.asked", entity: "OMNIS_QUERY", entityId: saved.id, title: `질문: ${question?.content ?? ""}` })
+  await writeActivity({ userId: run.userId, action: "omnis.asked", entity: "OMNIS_QUERY", entityId: saved.id, title: `질문: ${question}` })
   await postOmnisMessage(run.roomId, answer, saved.id)
   await prisma.agentRun.update({ where: { id: runId }, data: { ...base, status: "DONE" } })
   await dispatchAgentPushSafe({ roomId: run.roomId, userId: run.userId, kind: "answer", text: answer })
