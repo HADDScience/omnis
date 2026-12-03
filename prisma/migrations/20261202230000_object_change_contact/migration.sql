@@ -1,0 +1,11 @@
+-- 옴니스 코어 P9 (2026-12-03) — 연락처(CrmContact)를 유형 contact 로 등록하며 변경 트리거를 건다.
+-- 등록 유형의 표에는 P4 와 같은 트리거가 걸려 있어야 한다(lib/objects/change.test.ts 가 대조한다).
+-- 트리거 함수 omnis_capture_change() 는 P4(20261127235000_object_change)가 만든 것을 그대로 쓴다.
+--
+-- 다시 돌려도 같은 결과가 되게 쓴다(지우고 다시 건다). 이름은 처음부터 최종 이름이다 — 바꾸지 않는다.
+-- 되돌리기: prisma/rollbacks/20261202230000_object_change_contact.down.sql
+SET lock_timeout = '5s';
+
+DROP TRIGGER IF EXISTS "omnis_capture_change" ON "CrmContact";
+CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON "CrmContact"
+  FOR EACH ROW EXECUTE FUNCTION omnis_capture_change();

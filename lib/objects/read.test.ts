@@ -60,9 +60,10 @@ const ROWS: Record<string, Row[]> = {
     { id: "o-1", name: "기관 ZQ-ORG", type: "UNIVERSITY", billingOrgId: null },
     { id: "o-2", name: "기관둘 ZQ-ORG2", type: "COMPANY", billingOrgId: "o-1" },
   ],
-  quote: [{ id: "q-1", code: "HADD-ZQ-QUOTE", quotedAt: d("2026-11-20"), orgId: "o-1", contactId: null, status: "SENT", discountAmount: 0, vatRate: 10, taxInvoicedAt: null, note: null }],
+  quote: [{ id: "q-1", code: "HADD-ZQ-QUOTE", quotedAt: d("2026-11-20"), orgId: "o-1", contactId: "ct-1", status: "SENT", discountAmount: 0, vatRate: 10, taxInvoicedAt: null, note: null }],
   shipment: [{ id: "sh-1", code: "SH-ZQ-SHIP", shippedAt: d("2026-11-22"), kind: "SALE", orgId: "o-1", productId: "pr-1", quantity: 2, status: "SHIPPING", quoteId: null, sampleRequestId: null, concentrationPct: null, volumeMl: null, note: null }],
   sample: [{ id: "sp-1", code: "HADD-ZQ-SAMPLE", requestedAt: d("2026-11-21"), orgId: "o-1", contactId: null, productId: null, request: "샘플 요청", referral: "학회", status: "PENDING", sentAt: null, concentrationPct: null, volumeMl: null, note: null }],
+  contact: [{ id: "ct-1", code: "CT-ZQ", name: "담당자 ZQ-CONTACT", orgId: "o-1", title: "교수", note: null }],
   card: [{ id: "c-1", title: "지식카드 ZQ-CARD", categoryId: "cat-1", version: 2, aiUpdatedAt: d("2026-11-30"), updatedById: null }],
   t_ip_secret: [{ id: "s-ip", name: "IP비밀 ZQ-IP" }],
   t_hr_secret: [{ id: "s-hr", name: "지원자 ZQ-HR" }],
@@ -134,7 +135,7 @@ async function everything(viewer: Viewer, store = memoryStore()): Promise<string
   return out.join("\n")
 }
 
-const ALL = ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-IP", "ZQ-HR", "ZQ-ADMIN", "ZQ-ROOM", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-ROOM", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE"]
+const ALL = ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-IP", "ZQ-HR", "ZQ-ADMIN", "ZQ-ROOM", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-ROOM", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE", "ZQ-CONTACT"]
 const has = (text: string, mark: string) => new RegExp(`${mark}(?![-A-Z0-9])`).test(text)
 
 const member = viewerFrom({ userId: "m", active: true, admin: false, ip: false, hr: false, roomIds: [] })
@@ -149,9 +150,9 @@ const CASES: { who: string; viewer: Viewer; sees: string[] }[] = [
   {
     who: "일반 구성원(방 X 비참여 · IP 비구성원 · 채용 담당 아님 · MEMBER)",
     viewer: member,
-    sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE"],
+    sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE", "ZQ-CONTACT"],
   },
-  { who: "방 X 참여자만", viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }), sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-ROOM", "ZQ-EV-ROOM", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE"] },
+  { who: "방 X 참여자만", viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }), sees: ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-ROOM", "ZQ-EV-ROOM", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE", "ZQ-CONTACT"] },
   { who: "퇴사자(관리자 · IP 였어도)", viewer: viewerFrom({ userId: "r", active: false, admin: true, ip: true, hr: true, roomIds: ["X"] }), sees: [] },
   { who: "외부 자료 생성 경로", viewer: EXTERNAL_VIEWER, sees: ["ZQ-REC-PUB", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-LINK", "ZQ-OWNER", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE"] },
 ]
@@ -165,6 +166,7 @@ const TYPE_CASES: Record<string, string> = {
   quote: "inherit — 전사 행(기관 o-1 을 가리킨다)",
   shipment: "inherit — 전사 행(기관 o-1 을 가리킨다)",
   sample: "inherit — 전사 행(기관 o-1 을 가리킨다)",
+  contact: "fixed [internal] — 재직 구성원만. 외부 자료 경로는 견적(q-1)의 담당 연락처 이웃으로도 이름을 못 본다",
 }
 
 test("등록 유형마다 음성 권한 시험 줄이 있다", () => {

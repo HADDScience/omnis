@@ -5,6 +5,7 @@
 import type { OptionSetDef, TypeDef } from "./define"
 import { OPTION_SETS } from "./options"
 import { cardType } from "./types/card"
+import { contactType } from "./types/contact"
 import { grantDecisionType } from "./types/grant-decision"
 import { orgType } from "./types/org"
 import { quoteType } from "./types/quote"
@@ -12,7 +13,7 @@ import { recordType } from "./types/record"
 import { sampleType } from "./types/sample"
 import { shipmentType } from "./types/shipment"
 
-export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, orgType, cardType, quoteType, shipmentType, sampleType]
+export const OBJECT_TYPES: readonly TypeDef[] = [recordType, grantDecisionType, orgType, cardType, quoteType, shipmentType, sampleType, contactType]
 
 /**
  * 등록 예정 유형(계획 §4 의 2순위 · 장부) — ref · 연결이 미리 가리킬 수 있게 키와 기대는 테이블만 둔다.
@@ -22,7 +23,6 @@ export const PLANNED_TYPES: Readonly<Record<string, string>> = {
   task: "public.Task",
   project: "public.Project",
   card_category: "public.OmnisCategory",
-  contact: "public.CrmContact",
   product: "public.CrmProduct",
   certification: "public.CompanyCertification",
   grant_notice: "public.GrantNotice",
