@@ -7,7 +7,7 @@ import { start } from "workflow/api"
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
 import { checkAttachable } from "@/lib/file-access"
-import { IS_DEMO } from "@/lib/demo"
+import { demoStorageBlocked } from "@/lib/demo"
 import { agentOffReason } from "./http"
 import { readAttachment } from "./attachments-server"
 import { createRun, freshRunning, limitRefusal, lockRoom, lockUser, type Fail, type RunQuestion } from "./open-run"
@@ -71,7 +71,7 @@ export async function insertQueueItem(
 
 export async function checkQueueFiles(fileIds: string[], userId: string): Promise<Fail | null> {
   if (fileIds.length === 0) return null
-  if (IS_DEMO) return { ok: false, status: 400, error: "시연용 데모에서는 파일을 붙일 수 없습니다" }
+  if (demoStorageBlocked()) return { ok: false, status: 400, error: "시연용 데모에서는 파일을 붙일 수 없습니다" }
   const found = await prisma.file.findMany({ where: { id: { in: fileIds } }, select: { id: true, privateToUserId: true, messageId: true, taskId: true } })
   const check = checkAttachable(fileIds, found, userId)
   return check.ok ? null : check
@@ -90,15 +90,15 @@ export async function enqueue(input: { roomId: string; userId: string; clientId:
     return insertQueueItem(tx, input)
   })
   if (refused) return refused
-  await afterEnqueue(input.roomId, input.userId)
+  await afterEnqueue(input.roomId, input.userId, input.clientId)
   return null
 }
 
-/** 넣은 뒤 — 지금 보낼 수 있으면 보내고, 남으면 지킴이를 세운다 */
-export async function afterEnqueue(roomId: string, userId: string) {
+/** 넣은 뒤 — 지금 보낼 수 있으면 보내고, 남으면 지킴이를 세운다. 맨 앞 글을 넣은 쪽이 세운다(수를 세면 동시에 넣은 둘이 서로 미룬다) */
+export async function afterEnqueue(roomId: string, userId: string, clientId?: string) {
   await drainRoom(roomId)
-  const left = await prisma.agentQueueItem.count({ where: { roomId, userId, status: "WAITING", heldReason: null } })
-  if (left === 1) await watchQueue(roomId, userId)
+  const first = await prisma.agentQueueItem.findFirst({ where: { roomId, userId, status: "WAITING", heldReason: null }, orderBy: { seq: "asc" }, select: { clientId: true } })
+  if (first && first.clientId === clientId) await watchQueue(roomId, userId)
 }
 
 export async function watchQueue(roomId: string, userId: string) {

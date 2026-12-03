@@ -1,5 +1,5 @@
 -- 옴니스 방 입력 큐(2026-12-03). 새 표 하나만 더한다 — 기존 표는 건드리지 않는다.
--- 되돌리기: prisma/rollbacks/20261203100000_agent_queue.down.sql
+-- 되돌리기: prisma/rollbacks/20261203120000_agent_queue.down.sql
 CREATE TYPE "AgentQueueStatus" AS ENUM ('WAITING', 'SENT', 'REMOVED');
 
 CREATE TABLE "AgentQueueItem" (

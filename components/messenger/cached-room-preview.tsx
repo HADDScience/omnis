@@ -18,7 +18,7 @@ import { tidyBody } from "@/lib/chat-layout"
 import { kakaoMissingAttachment, missingAttachmentRest } from "@/lib/kakao-placeholder"
 import { MissingAttachmentInline } from "@/components/chat/missing-attachment"
 import { RobotText } from "@/components/chat/robot-text"
-import { IS_DEMO } from "@/lib/demo"
+import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import type { RoomList, RoomListItem } from "@/lib/chat-rooms"
 import { cn } from "@/lib/utils"
 import { useChatUserId, useRoomSurfaceReady } from "./messenger-context"
@@ -322,7 +322,7 @@ function EntryComposer({
       placeholder={PLACEHOLDER[kind]}
       // 방 화면 입력창의 자리와 같게 — 메뉴는 방 화면에서 연다(옴니스는 데모에 ＋ 가 없다)
       plus={
-        omnis && IS_DEMO ? undefined : (
+        omnis && IS_DEMO && !E2E_ATTACH ? undefined : (
           <span aria-hidden className="flex size-[48px] max-md:size-[44px] shrink-0 items-center justify-center rounded-full text-muted-foreground/50">
             <HugeiconsIcon icon={PlusSignIcon} size={26} />
           </span>

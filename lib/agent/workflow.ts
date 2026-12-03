@@ -76,7 +76,12 @@ export async function omnisAgentWorkflow(runId: string) {
       stopWhen: ({ steps }) =>
         steps.some((s) => s.toolResults.some((r) => r.output === RUN_STOPPED_RESULT)) ||
         limitReason(spentWith(ctx.spent, ctx.modelKey, steps.map((s) => usageOf(s.usage))), ctx.limits) !== null,
-    })
+    }).catch((err: unknown) => ({ thrown: String(err instanceof Error ? err.message : err) }))
+    // 모델 호출이 오류를 던졌다(벤더 장애 등) — 실패로 적지 않으면 화면이 5분 동안 「답하는 중」 이고, 쌓인 글이 멈추지 않는다
+    if ("thrown" in result) {
+      status = (await saveAgentPass(runId, { messages: ctx.messages, steps: [], lastPass: false, error: result.thrown })).status
+      break
+    }
 
     const saved = await saveAgentPass(runId, {
       messages: result.messages,

@@ -50,7 +50,7 @@ import { useOmnisAttachments } from "./omnis-attach"
 import { QueuePanel, useOmnisQueue, type QueueState } from "./omnis-queue"
 import type { QueueItem } from "@/lib/agent/queue"
 import { visibleBody } from "@/lib/attachment-text"
-import { IS_DEMO } from "@/lib/demo"
+import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { noteUiSend } from "@/lib/ui-metrics/client"
 
 const EXAMPLES = [
@@ -1105,7 +1105,7 @@ export function OmnisRoom({
           stopping={stopping}
           autoFocus={isNew}
           waitingCard={waitingCard}
-          attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
+          attach={IS_DEMO && !E2E_ATTACH ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
           beforeSend={<AgentContextButton status={agentStatus} onOpen={() => setSheet({ open: true })} />}
           // 늘 그린다 — 목록이 비면 팝업이 스프링으로 닫히는 움직임을 보여야 해서(목록 안의 AnimatePresence)
           overlay={<OmnisCommandList items={commands ?? []} active={commandIndex} onPick={runCommand} onHover={setCommandActive} />}

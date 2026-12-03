@@ -47,6 +47,14 @@ export function scriptedWait(text: string): number {
   return Math.min(15_000, Math.max(0, ...ms))
 }
 
+/** 시험 오류 — 글에 `[[fail]]` 이 있으면 모델이 오류를 낸다 */
+export const scriptedFail = (text: string) => text.includes("[[fail]]")
+
+/** 시험 사용량 — 글에 `[[out 1000000]]` 이 있으면 그만큼 출력 토큰을 쓴 것으로 친다(예산 상한을 e2e 가 만든다) */
+export function scriptedOutput(text: string): number {
+  return Number(/\[\[out (\d+)\]\]/.exec(text)?.[1] ?? 0)
+}
+
 function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
   if (!ms || signal?.aborted) return Promise.resolve()
   return new Promise((resolve) => {
@@ -55,10 +63,10 @@ function waitFor(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
-const USAGE = {
+const usage = (out = 0) => ({
   inputTokens: { total: 0, noCache: 0, cacheRead: 0, cacheWrite: 0 },
-  outputTokens: { total: 0, text: 0, reasoning: 0 },
-}
+  outputTokens: { total: out, text: out, reasoning: 0 },
+})
 const STOP = { unified: "stop" as const, raw: "stop" }
 
 export function fakeAgentModel(spec: { vendor: string; model: string }): V4 {
@@ -68,16 +76,19 @@ export function fakeAgentModel(spec: { vendor: string; model: string }): V4 {
     modelId: spec.model,
     supportedUrls: {},
     async doGenerate(options: CallOptions) {
-      return { content: [{ type: "text", text: fakeAnswer(lastUserText(options.prompt)) }], finishReason: STOP, usage: USAGE, warnings: [] }
+      return { content: [{ type: "text", text: fakeAnswer(lastUserText(options.prompt)) }], finishReason: STOP, usage: usage(), warnings: [] }
     },
     async doStream(options: CallOptions) {
-      await waitFor(scriptedWait(lastUserText(options.prompt)), options.abortSignal)
+      const asked = lastUserText(options.prompt)
+      await waitFor(scriptedWait(asked), options.abortSignal)
+      if (scriptedFail(asked)) throw new Error("시험 오류")
+      const out = scriptedOutput(asked)
       const call = scriptedToolCall(options.prompt)
       if (call) {
         const parts: StreamPart[] = [
           { type: "stream-start", warnings: [] },
           { type: "tool-call", toolCallId: `fake-${Date.now()}`, toolName: call.toolName, input: call.input },
-          { type: "finish", usage: USAGE, finishReason: { unified: "tool-calls", raw: "tool_calls" } },
+          { type: "finish", usage: usage(out), finishReason: { unified: "tool-calls", raw: "tool_calls" } },
         ]
         return {
           stream: new ReadableStream<StreamPart>({
@@ -94,7 +105,7 @@ export function fakeAgentModel(spec: { vendor: string; model: string }): V4 {
         { type: "text-start", id: "t" },
         { type: "text-delta", id: "t", delta: text },
         { type: "text-end", id: "t" },
-        { type: "finish", usage: USAGE, finishReason: STOP },
+        { type: "finish", usage: usage(out), finishReason: STOP },
       ]
       return {
         stream: new ReadableStream<StreamPart>({

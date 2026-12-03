@@ -374,7 +374,7 @@ export async function startAgentTurn(input: {
   })
   if (!gate.ok) return gate
   if (!("run" in gate) || !gate.run) {
-    await afterEnqueue(roomId, userId)
+    await afterEnqueue(roomId, userId, clientId)
     return { ok: true, queued: true, roomId }
   }
   const { run, question } = gate
