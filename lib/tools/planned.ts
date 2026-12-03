@@ -14,7 +14,8 @@ export interface PlanChange {
   after: string
 }
 
-export type RunResult = { ok: true; text: string; id?: string } | { ok: false; error: string }
+/** bare — 바뀐 줄을 덧붙이지 않는다(감싼 도구의 글에 이미 있다, run_action) */
+export type RunResult = { ok: true; text: string; id?: string; bare?: boolean } | { ok: false; error: string }
 
 export interface WritePlan {
   title: string
@@ -53,6 +54,7 @@ export async function runPlanned(planner: Planner, args: Record<string, unknown>
   }
   const r = await plan.run()
   if (!r.ok) return { error: r.error }
+  if (r.bare) return { text: r.text }
   return { text: [r.text, ...plan.changes.map((c) => `- ${c.label}: ${c.before !== null ? `${c.before} → ${c.after}` : c.after}`)].join("\n") }
 }
 

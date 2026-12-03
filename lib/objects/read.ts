@@ -6,7 +6,8 @@
 // - 못 보는 것과 없는 것은 같은 말로 답한다. 가린 개수도 말하지 않는다 — 있다는 사실도 새면 안 된다.
 // - 데이터는 ObjectStore 로 읽는다. 운영은 lib/objects/store.ts(prisma), 시험은 메모리 저장소.
 // - 값은 옴니스 코어 말로 돌려준다: 칸 키 · 선택지 키(이름표를 괄호로). 기존 값(GRANT 등)은 보이지 않는다.
-import type { FieldDef, OptionSetDef, TypeDef } from "./define"
+import { argsOf, inputKeys } from "./action-map"
+import type { FieldDef, OptionSetDef, ActionDef, TypeDef } from "./define"
 import { DATA_TYPE_LABEL } from "./define"
 import { OBJECT_TYPES, OPTION_SET_MAP } from "./index"
 import { canSee, canSeeRow, canSeeType, historyTokens, visibleColumnValues, type Viewer } from "./access"
@@ -196,8 +197,14 @@ export async function describeType(args: Record<string, unknown>, ctx: ReadCtx):
   ]
   if (def.links?.length) lines.push("", "연결:", ...def.links.map((l) => `- ${l.key} · ${l.label} → ${l.toType}`))
   if (def.actions.length)
-    lines.push("", "동작(쓰기는 이 기존 도구로):", ...def.actions.map((a) => `- ${a.key} · ${a.label} → ${a.tool}${a.risk === "destructive" ? " (되돌리기 어려움)" : ""}`))
+    lines.push("", "동작(쓰기는 이 기존 도구로, 또는 run_action):", ...def.actions.map((a) => `- ${a.key} · ${a.label} → ${a.tool}${a.risk === "destructive" ? " (되돌리기 어려움)" : ""}${actionInput(def, a)}`))
   return { text: lines.join("\n") }
+}
+
+/** 그 동작이 run_action 으로 받는 입력 칸 — 못 부르는 동작이면 빈 글. 못 보는 유형을 가리키는 칸은 describeType 의 칸 목록에서도 빠진다 */
+function actionInput(def: TypeDef, a: ActionDef): string {
+  const m = argsOf(def.key, a.key)
+  return m ? ` · 입력 ${inputKeys(a, m).join(", ")}` : ""
 }
 
 // ─── list_objects ────────────────────────────────────────────────
