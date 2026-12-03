@@ -51,7 +51,7 @@ async function unreadNotifications(page: Page) {
     await route.fulfill({
       json: Array.from({ length: 12 }, (_, i) => ({
         id: `n${i}`, type: "info", title: `알림 ${i}`, content: null, entityId: null, read: false,
-        createdAt: new Date().toISOString(), actionType: null, resolvedAt: null,
+        createdAt: new Date().toISOString(), actionType: null, resolvedAt: null, snoozedUntil: null,
       })),
     })
   })
