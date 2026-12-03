@@ -17,6 +17,7 @@ import {
   ACTION_BUTTONS,
   NotificationActionSchema,
   isPendingAction,
+  isUnresolvedAction,
   notificationHref,
   type NotificationResponse,
 } from "@/lib/schemas/notification"
@@ -39,6 +40,7 @@ interface Notification {
   createdAt: string
   actionType: string | null
   resolvedAt: string | null
+  snoozedUntil: string | null
 }
 
 export function NotificationBell() {
@@ -106,11 +108,8 @@ export function NotificationBell() {
         toast.error(data.error ?? "응답을 저장하지 못했습니다")
         return
       }
-      setNotifications((prev) =>
-        prev.map((n) =>
-          n.id === id ? { ...n, read: true, resolvedAt: new Date().toISOString() } : n
-        )
-      )
+      // 다시 읽는다 — 미룬 알림은 맨 위에서 제 시각 자리로 내려간다
+      await fetchNotifications()
       router.refresh()
     } catch {
       toast.error("응답을 저장하지 못했습니다")
@@ -266,7 +265,7 @@ export function NotificationBell() {
                         </span>
                       </button>
                       {/* 미응답 액션 알림은 삭제로 없앨 수 없다 — 응답만이 없앤다. */}
-                      {!pending && (
+                      {!isUnresolvedAction(n) && (
                         <button
                           aria-label="알림 삭제"
                           className="shrink-0 mt-1 rounded p-0.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10"

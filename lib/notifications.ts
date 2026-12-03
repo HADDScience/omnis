@@ -4,6 +4,7 @@ import { actingAsTestAccount, isTestAccount } from "@/lib/test-accounts"
 import { categoryOfType } from "@/lib/notify-rules"
 import { runAfterResponse } from "@/lib/after-response"
 import { recordTaskEvents } from "@/lib/task-events"
+import { pendingActionWhere, snoozeUntil } from "@/lib/notification-snooze"
 import {
   ALLOWED_RESPONSES,
   NotificationActionSchema,
@@ -20,7 +21,7 @@ export type ActionResult =
  * 액션 알림에 응답한다 — 화면(PATCH /api/notifications)과 MCP(respond_notification)가 같은 길을 쓴다.
  * 라우트에서 옮겼다(2026-09-14).
  *
- * 응답 기록(resolvedAt)을 `resolvedAt: null` 조건부 updateMany 로 먼저 선점해,
+ * 응답 기록(resolvedAt, 「아직이요」는 snoozedUntil)을 `resolvedAt: null` 조건부 updateMany 로 먼저 선점해,
  * 더블클릭이나 두 탭에서 동시에 눌러도 부수효과(업무 완료 처리·지시자 알림)가
  * 두 번 일어나지 않게 한다.
  */
@@ -39,6 +40,19 @@ export async function respondToAction(
   if (!action.success) return { error: "응답할 수 있는 알림이 아닙니다", code: 400 }
   if (!ALLOWED_RESPONSES[action.data].includes(response)) {
     return { error: "이 알림에 허용되지 않는 응답입니다", code: 400 }
+  }
+
+  // 「아직이요」 — 닫지 않고 미룬다. 시각이 지나면 다시 응답을 기다리는 알림이 된다.
+  if (response === "defer") {
+    const now = new Date()
+    const target = notification.entityId
+      ? await prisma.task.findUnique({ where: { id: notification.entityId }, select: { deadline: true } })
+      : null
+    const snoozed = await prisma.notification.updateMany({
+      where: { id: notificationId, userId, ...pendingActionWhere(now) },
+      data: { snoozedUntil: snoozeUntil(target?.deadline ?? null, now), read: true },
+    })
+    return snoozed.count === 0 ? { ok: true, alreadyResolved: true } : { ok: true }
   }
 
   const claimed = await prisma.notification.updateMany({
@@ -80,6 +94,7 @@ export async function respondToAction(
         data: { done: true },
       }),
     ])
+    await resolveDoneTaskActions(task.id)
     // 체크리스트 일괄 체크는 완료에 딸린 것이라 따로 남기지 않는다
     await recordTaskEvents(task.id, userId, "notification", [{ field: "status", before: task.status, after: "DONE" }])
     await notifyInstructor(
@@ -97,7 +112,6 @@ export async function respondToAction(
     return { ok: true, status: "DONE" }
   }
 
-  // defer — 응답 기록만 남긴다. 마감일이 지나면 다시 물어본다.
   return { ok: true }
 }
 
@@ -177,4 +191,9 @@ export async function resolveActionsFor(entityId: string, actionType: Notificati
     where: { entityId, actionType, resolvedAt: null },
     data: { resolvedAt: new Date() },
   })
+}
+
+/** 업무가 끝났다 — 떠 있는 완료 확인과 업무 수락을 모두 거둔다(담당자가 여럿이면 나머지 사람 것도). */
+export async function resolveDoneTaskActions(taskId: string) {
+  await Promise.all([resolveActionsFor(taskId, "confirm_done"), resolveActionsFor(taskId, "accept_task")])
 }

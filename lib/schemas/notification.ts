@@ -51,12 +51,20 @@ export const NotificationPatchSchema = z.union([
 ])
 export type NotificationPatch = z.infer<typeof NotificationPatchSchema>
 
-/** 응답이 아직 필요한 알림인가 — 삭제 차단과 배지 카운트가 같은 판정을 쓰도록 한 곳에 둔다. */
-export function isPendingAction(n: {
+interface ActionState {
   actionType: string | null
   resolvedAt: Date | string | null
-}): boolean {
+  snoozedUntil: Date | string | null
+}
+
+/** 응답하지 않은 액션 알림인가(미룬 것 포함) — 지울 수 없다. 지우면 미룬 것을 다시 물을 수 없다. */
+export function isUnresolvedAction(n: Pick<ActionState, "actionType" | "resolvedAt">): boolean {
   return n.actionType !== null && n.resolvedAt === null
+}
+
+/** 지금 응답을 재촉하는 알림인가 — 배지 · 강조 · 버튼. 「아직이요」로 미룬 동안은 빠진다. */
+export function isPendingAction(n: ActionState, now = new Date()): boolean {
+  return isUnresolvedAction(n) && (n.snoozedUntil === null || new Date(n.snoozedUntil) <= now)
 }
 
 /**

@@ -3,7 +3,7 @@
 // 라우트에서 그대로 옮겼다(2026-09-14). 완료로 바꾸면 떠 있는 완료 확인 알림을 거두는 것과
 // 색인·활동 기록이 여기서 일어난다 — MCP 가 따로 짜면 그중 하나가 조용히 빠진다.
 import { prisma } from "@/lib/db"
-import { createNotification, resolveActionsFor } from "@/lib/notifications"
+import { createNotification, resolveDoneTaskActions } from "@/lib/notifications"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { syncEmbeddingsSafe } from "@/lib/embeddings"
 import { writeActivity } from "@/lib/api"
@@ -123,10 +123,10 @@ export async function updateTask(
     { field: "assignees", before: previousAssigneeIds, after: task.assignees.map((a) => a.user.id) },
   ])
 
-  // 담당자가 알림을 거치지 않고 상세에서 바로 완료했다면, 떠 있는 "완료로 표시할까요?"를 거둔다.
+  // 담당자가 알림을 거치지 않고 상세에서 바로 완료했다면, 떠 있는 "완료로 표시할까요?"와 업무 수락을 거둔다.
   // 그러지 않으면 이미 끝난 업무를 알림이 계속 재촉한다.
   if (status === "DONE") {
-    await resolveActionsFor(taskId, "confirm_done")
+    await resolveDoneTaskActions(taskId)
     // 업무가 끝나면 그 대화에서 회사 지식을 뽑아 카드 갱신을 제안한다 (실패해도 완료는 그대로).
     // 화면과 MCP(update_task)가 모두 여기를 지난다.
     proposeFromTaskSafe(taskId, { trigger: "task_done", userId })

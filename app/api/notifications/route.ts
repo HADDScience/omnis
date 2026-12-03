@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db"
 import { auth } from "@/lib/auth"
 import { NotificationPatchSchema } from "@/lib/schemas/notification"
 import { respondToAction } from "@/lib/notifications"
+import { pendingActionWhere } from "@/lib/notification-snooze"
 import { deleteNotifications, markNotificationsRead } from "@/lib/notification-manage"
 
 export async function GET() {
@@ -15,7 +16,7 @@ export async function GET() {
   // 화면이 대신 재촉한다(인수인계 §4-2). 그래서 따로 뽑아 앞에 붙인다.
   const [pending, recent] = await Promise.all([
     prisma.notification.findMany({
-      where: { userId: session.user.id, actionType: { not: null }, resolvedAt: null },
+      where: { userId: session.user.id, ...pendingActionWhere() },
       orderBy: { createdAt: "desc" },
     }),
     prisma.notification.findMany({
