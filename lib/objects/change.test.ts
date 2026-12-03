@@ -83,7 +83,7 @@ const R3 = read("prisma/rollbacks/20261127235200_embedding_object_columns.down.s
 const strip = (s: string) => s.replace(/--.*$/gm, "")
 
 /** 트리거를 거는 마이그레이션 — P4 셋 + 유형을 더할 때마다 하나(P7 card). 되돌리기 파일이 짝으로 있다 */
-const TRIGGER_MIGRATIONS = ["20261127235000_object_change", "20261202120000_object_change_card", "20261202200000_object_change_quote", "20261202220000_object_change_shipment"].map((name) => ({
+const TRIGGER_MIGRATIONS = ["20261127235000_object_change", "20261202120000_object_change_card", "20261202200000_object_change_quote", "20261202220000_object_change_shipment", "20261202210000_object_change_sample"].map((name) => ({
   name,
   up: strip(read(`prisma/migrations/${name}/migration.sql`)),
   down: strip(read(`prisma/rollbacks/${name}.down.sql`)),
