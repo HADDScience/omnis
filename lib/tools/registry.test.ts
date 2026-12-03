@@ -4,7 +4,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { TOOLS } from "../omnis-mcp"
+import { TOOLS, toolsFor, type Caller } from "../omnis-mcp"
 import {
   AGENT_EXCLUDED,
   AGENT_READ_TOOLS,
@@ -16,6 +16,7 @@ import {
   ROUTE_PREVIEW_TOOLS,
   ROUTE_READ_TOOLS,
   routePreviewSchema,
+  routeToolDeclarations,
 } from "../omnis-ask"
 import {
   AGENT_READ_NAMES,
@@ -23,6 +24,7 @@ import {
   ASK_PREVIEW_NAMES,
   ASK_READ_NAMES,
   MCP_TOOL_NAMES,
+  LEGACY_PREFIX,
   TOOL_POLICY,
   toolPolicy,
 } from "./registry"
@@ -401,4 +403,41 @@ test("도구 입력 스키마의 enum 은 모두 문자열", () => {
   }
   for (const t of TOOLS) walk(t.name, "", (t as { inputSchema?: unknown }).inputSchema)
   assert.deepEqual(bad, [])
+})
+
+// ─── 옛 도구 표시(옴니스 코어 P9 「CRM 목록 묶기」) ───
+const LEGACY_CRM_LISTS = ["list_quotes", "list_samples", "list_shipments"]
+
+test("옛 CRM 목록 셋은 list_objects 로 묶였다 — 이름 · 노출은 그대로, 대신 쓸 도구는 MCP · 앱 AI 읽기", () => {
+  const marked = Object.entries(TOOL_POLICY).filter(([, p]) => "replacedBy" in p).map(([n]) => n)
+  assert.deepEqual(sorted(marked), sorted(LEGACY_CRM_LISTS))
+  for (const n of LEGACY_CRM_LISTS) {
+    const p = toolPolicy(n)!
+    assert.equal(p.mcp, true, n)
+    assert.equal(p.agent, "read", n)
+    assert.equal(p.ask, "read", `${n} 는 질문 경로에 그대로 — 거기엔 list_objects 가 없다`)
+    const to = toolPolicy(p.replacedBy!)!
+    assert.equal(to.mcp, true)
+    assert.equal(to.agent, "read")
+  }
+})
+
+test("옛 도구 표시는 대신 쓸 도구가 함께 열린 곳에만 — MCP · 앱 AI 는 붙고, 질문 경로 · 작업용 컴퓨터는 그대로", async () => {
+  const prefix = LEGACY_PREFIX("list_objects")
+  const raw = new Map<string, string>(TOOLS.map((t) => [t.name, t.description]))
+  const mcp = new Map<string, string>(toolsFor({ scope: undefined } as unknown as Caller).map((t) => [t.name, t.description]))
+  const agent = new Map<string, string>((await agentToolSpecs()).map((t) => [t.name, t.description]))
+  const ask = new Map<string, string>(routeToolDeclarations(TOOLS).map((t) => [t.name, t.description]))
+  const bench = toolsFor({ scope: "workbench" } as unknown as Caller)
+  const benchMap = new Map<string, string>(bench.map((t) => [t.name, t.description]))
+  assert.equal(benchMap.has("list_objects"), false, "작업용 컴퓨터에는 list_objects 가 없다(질문 경로 읽기만)")
+  for (const n of LEGACY_CRM_LISTS) {
+    assert.ok(!raw.get(n)!.startsWith(prefix), `${n} 정의 자체는 그대로`)
+    assert.equal(mcp.get(n), prefix + raw.get(n), `${n} MCP`)
+    assert.equal(agent.get(n), prefix + raw.get(n), `${n} 앱 AI`)
+    assert.equal(ask.get(n), raw.get(n), `${n} 질문 경로 — 도구 임베딩 · 회귀 시험이 바뀌지 않게`)
+    assert.equal(benchMap.get(n), raw.get(n), `${n} 작업용 컴퓨터`)
+  }
+  // 옛 도구가 아닌 것은 어디서나 그대로
+  for (const [n, d] of mcp) if (!LEGACY_CRM_LISTS.includes(n)) assert.equal(d, raw.get(n), n)
 })

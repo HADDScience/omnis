@@ -252,6 +252,29 @@ test("list_objects — 거를 수 없는 칸 · 모르는 선택지 · 맞지 �
   assert.match(await err({ fields: ["nope"] }), /없는 칸/)
 })
 
+test("list_objects — CRM 견적 · 샘플 · 출고(옛 list_quotes · list_samples · list_shipments 자리) — 기관은 이름으로, 등록 전 유형은 키:id", async () => {
+  const c = ctx()
+  const q = await listObjects({ type: "quote", fields: ["status"] }, c)
+  assert.ok("text" in q)
+  assert.match(q.text, /\[q-1\] HADD-ZQ-QUOTE · quoted_at: 2026-11-20 · org: \[org:o-1\] 기관 ZQ-ORG · status: sent\(발송\)/)
+  const sh = await listObjects({ type: "shipment", fields: ["product", "quantity", "kind"] }, c)
+  assert.ok("text" in sh && /org: \[org:o-1\] 기관 ZQ-ORG · product: product:pr-1 · quantity: 2 · kind: sale\(판매\)/.test(sh.text), JSON.stringify(sh))
+  // 기관으로 거르기(옛 도구의 「기관 코드」 검색 자리) — find_org 로 찾은 id
+  const byOrg = await listObjects({ type: "sample", filters: [{ field: "org", op: "eq", value: "o-1" }] }, c)
+  assert.ok("text" in byOrg && /\[sp-1\]/.test(byOrg.text))
+  const none = await listObjects({ type: "sample", filters: [{ field: "org", op: "eq", value: "o-2" }] }, c)
+  assert.ok("text" in none && /조건에 맞는 것이 없습니다/.test(none.text))
+})
+
+test("음성 권한 — list_objects 의 ref 칸도 이웃처럼 권한을 지난다: 못 보는 대상은 제목은 물론 id 도 보이지 않는다", async () => {
+  const args = { type: "t_linker", fields: ["note_ref"] }
+  const outsider = await listObjects(args, ctx())
+  assert.ok("text" in outsider && /\[l-1\] 연결대상 ZQ-LINK/.test(outsider.text))
+  assert.ok(!outsider.text.includes("s-room") && !has(outsider.text, "ZQ-ROOM"), outsider.text)
+  const inRoom = await listObjects(args, { ...ctx(), viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }) })
+  assert.ok("text" in inRoom && /note_ref: \[t_room_note:s-room\] 방X지식 ZQ-ROOM/.test(inRoom.text), JSON.stringify(inRoom))
+})
+
 test("get_object — 모든 칸 · 이웃(등록 유형은 제목, 등록 예정은 키:id) · 담당 · 이력 · 근거", async () => {
   const c = ctx()
   const o = await getObject({ type: "org", id: "o-2" }, c)

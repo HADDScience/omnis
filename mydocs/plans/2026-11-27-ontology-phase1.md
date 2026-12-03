@@ -644,6 +644,8 @@ model ObjectChange {
 | CRM 쓰기 미리보기 | 핵심에 두지 않고 검색으로만 찾는다(P6). `run_action` 미리보기로 묶는 것은 P10 | 운영 질문 183건(2026-09-04 ~ 12-01)에서 CRM 미리보기 흔적 6건은 모두 개발 시험 질문, 실제 업무 요청 1건(미리보기 안 씀) — 사실상 0(작업지시자 결정 2026-12-02 Q5) |
 | 제안 목록 | `list_proposals` | P7 뒤 |
 
+- **CRM 목록 묶기 1차(P9, 견적 · 샘플 · 출고)**: 옛 `list_quotes` · `list_samples` · `list_shipments` 는 이름 · 노출 · 실행을 그대로 두고, 레지스트리 `replacedBy: "list_objects"` 로 표시한다. 설명 앞의 「(옛 도구 — list_objects 를 쓰세요)」 는 `list_objects` 가 함께 열린 MCP · 앱 AI 에만 붙는다(`legacyDescription`). 질문 경로 · 작업용 컴퓨터에는 `list_objects` 가 없어 설명이 그대로다 — 도구 임베딩 · 회귀 시험도 그대로. `list_objects` 의 ref 칸은 `get_object` 이웃과 같은 권한 검사를 지나 「[org:id] 기관 이름」 으로 보인다(못 보는 대상은 칸째 뺀다). 품목 · 금액 합계(견적)와 기관 · 제품 이름 검색은 옛 도구에만 있다 — 제품 이름은 `product` 등록(P9 6번) 뒤 보인다.
+
 ### 7-4. 회귀 시험
 
 | 무엇 | 어디서 | 언제 |
