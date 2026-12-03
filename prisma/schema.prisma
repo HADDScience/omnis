@@ -2977,3 +2977,36 @@ model GovgrantsImport {
   startedAt      DateTime  @default(now())
   finishedAt     DateTime?
 }
+
+/// 옴니스 방 입력 큐 — 답하는 중에 보낸 글. 턴이 끝나면 그 사람 · 그 방의 것을 순서대로 묶어 한 실행으로 보낸다(lib/agent/queue.ts).
+/// 보낸 뒤에도 행을 남긴다(SENT) — 같은 clientId 를 다시 받아도 두 번 들어가지 않고, 한 실행에 든 글을 되짚는다
+model AgentQueueItem {
+  id         String           @id @default(uuid())
+  /// 들어온 순서
+  seq        Int              @unique @default(autoincrement())
+  /// 화면이 만든 id. 보낼 때 ChatMessage.clientId 로도 쓴다 — 같은 글이 정확히 한 번 들어간다
+  clientId   String           @unique
+  roomId     String
+  userId     String
+  content    String
+  /// 보낼 때 붙일 파일(File.id). 그 전까지는 아무 글에도 붙지 않은 내 파일이다
+  fileIds    String[]         @default([])
+  status     AgentQueueStatus @default(WAITING)
+  /// 자동으로 보내지 않고 멈춘 까닭(STOPPED · FAILED · LIMIT · ACCESS). null 이면 차례가 오면 보낸다
+  heldReason String?
+  /// 보낸 글 · 그 글이 든 실행
+  messageId  String?          @unique
+  runId      String?
+  createdAt  DateTime         @default(now())
+  updatedAt  DateTime         @updatedAt
+
+  @@index([roomId, status, seq])
+  @@index([userId, status])
+  @@index([runId])
+}
+
+enum AgentQueueStatus {
+  WAITING
+  SENT
+  REMOVED
+}

@@ -26,6 +26,19 @@ export async function saveAgentPass(runId: string, pass: PassResult) {
   return savePass(runId, pass)
 }
 
+/** 실행이 끝났다 — 쌓인 글을 다음 턴으로(lib/agent/queue.ts). 실패해도 던지지 않는다: 답은 이미 남았고 큐는 화면 · 지킴이가 다시 본다 */
+export async function drainAgentQueue(runId: string) {
+  "use step"
+  const { drainAfterRun } = await import("./queue")
+  await drainAfterRun(runId).catch((err) => console.error("[agent-queue] 이어 보내지 못했습니다", err))
+}
+
+export async function watchAgentQueue(roomId: string, userId: string) {
+  "use step"
+  const { watchOnce } = await import("./queue")
+  return watchOnce(roomId, userId)
+}
+
 /**
  * 스트림을 닫는다. 구간을 여럿 이어 보내려고 preventClose 로 열어 두므로 직접 닫아야 한다 —
  * 닫지 않으면 Workflow 가 끝나도 응답이 한참(로컬 실측 2.5분) 열려 있어 화면이 끝을 모른다.

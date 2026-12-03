@@ -112,7 +112,18 @@ export function useOmnisAttachments() {
     })
   }, [])
 
+  /** 다 올린 파일을 큐에 보낼 글로 넘긴다 — 칩에서 뺀다. 보내지 못하면 restore 로 되돌린다 */
+  const take = useCallback(() => {
+    const taken = itemsRef.current.filter((i) => i.status === "done")
+    const keys = new Set(taken.map((i) => i.key))
+    setItems((prev) => prev.filter((i) => !keys.has(i.key)))
+    return taken
+  }, [])
+  const restore = useCallback((taken: PickedFile[]) => setItems((prev) => [...taken, ...prev]), [])
+
   return {
+    take,
+    restore,
     items,
     addFiles,
     addNas,

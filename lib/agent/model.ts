@@ -74,6 +74,8 @@ export class OmnisLanguageModel implements V4 {
     const stop = listen.read().then((r) => {
       if (r.done) throw new Error("멈춤 스트림이 닫혔습니다")
     })
+    // 모델이 먼저 오류를 내면 아무도 이 약속을 기다리지 않는다 — 처리 안 된 거절로 남지 않게
+    stop.catch(() => {})
     const close = () => void listen.cancel().catch(() => {})
     try {
       const result = await model.doStream(options)

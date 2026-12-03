@@ -111,6 +111,7 @@ export function PanelOmnis({
           isOwner={state?.room.isOwner ?? true}
           memberCount={state?.room.memberCount ?? 1}
           busyBy={state?.busyBy ?? null}
+          initialQueue={state?.queue ?? []}
           embedded={{
             onRoomCreated: (id) => {
               setCreated(id)

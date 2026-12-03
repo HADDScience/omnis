@@ -350,7 +350,7 @@ export function WorkflowFilm() {
     (item) => elapsed >= item.at && !!item.employee === employee
   )
   const cardVisible = !employee && elapsed >= 26000
-  // 보낸 글에 아직 옴니스가 답하지 않았다 — 입력칸이 「옴니스가 답하는 중…」 이 된다
+  // 보낸 글에 아직 옴니스가 답하지 않았다
   const busy = shown.at(-1)?.side === "user"
   const cardStatus = cancelled
     ? "REJECTED"

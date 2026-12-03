@@ -47,8 +47,10 @@ import { useChatUserId, useRoomListReload } from "./messenger-shell"
 import { useRoomListNudge } from "@/hooks/use-room-list-nudge"
 import { AttachChips, ComposerPlus, RoomComposer, type PickedFile } from "@/components/chat/room-composer"
 import { useOmnisAttachments } from "./omnis-attach"
+import { QueuePanel, useOmnisQueue, type QueueState } from "./omnis-queue"
+import type { QueueItem } from "@/lib/agent/queue"
 import { visibleBody } from "@/lib/attachment-text"
-import { IS_DEMO } from "@/lib/demo"
+import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { noteUiSend } from "@/lib/ui-metrics/client"
 
 const EXAMPLES = [
@@ -83,6 +85,7 @@ export function OmnisRoom({
   owner = null,
   isOwner = true,
   memberCount = 1,
+  initialQueue = [],
 }: {
   roomId: string | null
   roomName?: string
@@ -118,6 +121,8 @@ export function OmnisRoom({
   isOwner?: boolean
   /** 볼 수 있는 사람 수(주인 포함) */
   memberCount?: number
+  /** 아직 보내지 않은 글(입력 큐) */
+  initialQueue?: QueueItem[]
 }) {
   const reloadList = useRoomListReload()
   const nudgeRoomList = useRoomListNudge()
@@ -130,6 +135,9 @@ export function OmnisRoom({
   const [pending, setPending] = useState<{ content: string; questionId: string | null; files?: FileInfo[] } | null>(null)
   /** ＋ 로 고른 파일 — 고르는 즉시 올리고, 질문을 보낼 때 id 를 붙인다(./omnis-attach.tsx) */
   const attach = useOmnisAttachments()
+  /** 답하는 중에 보낸 글 — 턴이 끝나면 서버가 묶어 보낸다 */
+  const { items: queue, itemsRef: queueRef, apply: applyQueue, add: addToQueue, edit: editQueue, remove: removeFromQueue } = useOmnisQueue(initialQueue)
+  const [sendingHeld, setSendingHeld] = useState(false)
   /** 스트림으로 받는 중인 답. null 이면 읽고 있지 않다 */
   const [live, setLive] = useState<LiveAnswer | null>(null)
   /**
@@ -225,7 +233,7 @@ export function OmnisRoom({
     if (!el) return
     if (stickRef.current) el.scrollTop = el.scrollHeight
     else setUnseen(true)
-  }, [lastId, cards.length, pending, live, error])
+  }, [lastId, cards.length, pending, live, error, queue.length])
 
   useLayoutEffect(() => {
     const el = listRef.current
@@ -319,10 +327,11 @@ export function OmnisRoom({
       return { ...Object.fromEntries(Object.entries(prev).filter(([k]) => !ids.has(k))), ...(state.stopped ?? {}) }
     })
     setRunning(state.activeRun?.status === "RUNNING" ? state.activeRun.id : null)
+    applyQueue(state.queue ?? [])
     setBusyName(state.busyBy ?? null)
     setShareInfo({ owner: state.room.owner ?? null, isOwner: state.room.isOwner ?? true, memberCount: state.room.memberCount ?? 1 })
     return state
-  }, [])
+  }, [applyQueue])
 
   useEffect(() => {
     if (!busyName || !roomId) return
@@ -396,7 +405,10 @@ export function OmnisRoom({
           const state = await refresh(id)
           if (!state) return // 연결이 없다 — 돌아오면(online · visibilitychange) 다시 붙는다
           if (state.activeRun?.status !== "RUNNING") return
+          // 쌓아 둔 글로 다음 턴이 열렸다 — 새 실행이니 처음부터 다시 센다
+          if (runId !== state.activeRun.id) attempt = -1
           runId = state.activeRun.id
+          if (attempt < 0) continue
           await new Promise((r) => setTimeout(r, 800 * (attempt + 1)))
         }
         // 여섯 번을 붙어도 끝나지 않으면 기다림을 푼다 — 서버는 5분 넘게 갱신 없는 실행을 죽은 것으로 본다
@@ -450,7 +462,16 @@ export function OmnisRoom({
     return state
   }
 
-  async function ask(body: { content: string; fileIds?: string[] } | { retryOf: string }, shown: string, files?: FileInfo[]) {
+  /** 새 대화의 방이 생겼다 — 화면을 다시 그리지 않고 주소만(스트림이 끊기지 않게). 패널 안이면 주소는 그대로 둔다 */
+  function openRoom(created: string) {
+    roomRef.current = created
+    setRoomId(created)
+    if (embedded) embedded.onRoomCreated?.(created)
+    else window.history.replaceState(null, "", apiUrl(`/chat/${created}`))
+    reloadList()
+  }
+
+  async function ask(body: { content: string; fileIds?: string[]; clientId?: string } | { retryOf: string }, shown: string, files?: FileInfo[]) {
     // 보내는 중에는 다시 보내지 않는다 — 버튼 · Enter · 예시 칸이 모두 여기로 온다
     if (busy || sendingRef.current) return
     sendingRef.current = true
@@ -466,6 +487,20 @@ export function OmnisRoom({
       streamAbort.current = ctrl
       const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: ctrl.signal }
       const res = id ? await fetch(apiUrl(`/api/agent/rooms/${id}`), init) : await fetch(apiUrl("/api/agent/rooms"), init)
+      if (res.status === 202) {
+        // 다른 곳에서 답을 받는 중이라 서버가 큐에 넣었다 — 차례가 오면 간다
+        const q = (await res.json()) as QueueState & { roomId: string }
+        applyQueue(q.queue)
+        if (files?.length) attach.clear()
+        if (!id) openRoom(q.roomId)
+        id = q.roomId
+        releaseStop()
+        setPending(null)
+        sendingRef.current = false
+        nudgeRoomList()
+        await settle(id)
+        return
+      }
       await consume(res, (h) => {
         const created = h.get("x-room-id")
         const qid = h.get("x-question-id")
@@ -479,12 +514,7 @@ export function OmnisRoom({
         }
         if (created && !id) {
           id = created
-          roomRef.current = created
-          setRoomId(created)
-          // 화면을 다시 그리지 않고 주소만 — 스트림이 끊기지 않게. 패널 안이면 주소는 그대로 둔다
-          if (embedded) embedded.onRoomCreated?.(created)
-          else window.history.replaceState(null, "", apiUrl(`/chat/${created}`))
-          reloadList()
+          openRoom(created)
         }
       })
       reloadList()
@@ -537,16 +567,93 @@ export function OmnisRoom({
       toast.error("2자 이상 입력해 주세요")
       return
     }
-    if (busy || sendingRef.current) return
+    if (busy || sendingRef.current) {
+      // 답하는 중 — 큐로. 새 대화의 첫 글이 아직 방을 받지 못했으면 글을 입력칸에 둔다
+      if (roomRef.current) enqueue(roomRef.current, content)
+      return
+    }
     setDraft("")
-    void ask(files.length ? { content, fileIds: files.map((f) => f.id) } : { content }, content, files.length ? files : undefined)
+    const clientId = crypto.randomUUID()
+    void ask(files.length ? { content, fileIds: files.map((f) => f.id), clientId } : { content, clientId }, content, files.length ? files : undefined)
+  }
+
+  function enqueue(id: string, content: string) {
+    setDraft("")
+    noteUiSend()
+    const taken = attach.take()
+    const files = taken.map((t) => ({ id: t.file!.id, name: t.file!.name }))
+    const clientId = crypto.randomUUID()
+    addToQueue(id, { id: clientId, clientId, content, files, author: { id: userId ?? "", name: "" }, heldReason: null })
+      .then(wakeQueue)
+      .catch((err) => {
+        toast.error(err instanceof Error ? err.message : "보내지 못했습니다")
+        attach.restore(taken)
+        setDraft((d) => (d ? `${content}\n${d}` : content))
+      })
+  }
+
+  /** 큐 응답에 내가 읽고 있지 않은 실행이 있으면 방을 다시 읽고 붙는다 */
+  function wakeQueue(state: QueueState) {
+    const id = roomRef.current
+    if (!id || streams.current > 0 || following.current || sendingRef.current || stoppingRef.current) return
+    if (state.activeRun?.status === "RUNNING") void settle(id)
+  }
+
+  // 답하는 중이거나 보낼 글이 있으면 큐를 몇 초마다 읽는다 — 다른 기기에서 넣은 글 · 서버가 보낸 글이 보이게
+  const watching = !!roomId && (busy || busyName !== null || queue.some((i) => !i.heldReason))
+  const wakeRef = useRef(wakeQueue)
+  useLayoutEffect(() => {
+    wakeRef.current = wakeQueue
+  })
+  useEffect(() => {
+    if (!watching || !roomId) return
+    const t = window.setInterval(async () => {
+      if (document.visibilityState !== "visible") return
+      const before = queueRef.current.filter((i) => !i.saving).map((i) => i.clientId)
+      const res = await fetch(apiUrl(`/api/agent/rooms/${roomId}/queue`), { cache: "no-store" }).catch(() => null)
+      if (!res?.ok) return
+      const state = (await res.json()) as QueueState
+      applyQueue(state.queue)
+      const left = new Set(state.queue.map((i) => i.clientId))
+      const gone = before.some((id) => !left.has(id))
+      // 글이 큐에서 빠졌다 — 서버가 보냈다. 스트림을 읽는 중이면 끝날 때 다시 읽는다
+      if (gone && streams.current === 0 && !following.current && !stoppingRef.current && !sendingRef.current) await refresh(roomId)
+      wakeRef.current(state)
+    }, 3000)
+    return () => window.clearInterval(t)
+  }, [watching, roomId, applyQueue, refresh, queueRef])
+
+  async function sendHeld() {
+    if (!roomId || sendingHeld) return
+    setSendingHeld(true)
+    try {
+      const res = await fetch(apiUrl(`/api/agent/rooms/${roomId}/queue/send`), { method: "POST" })
+      const data = (await res.json().catch(() => null)) as (QueueState & { error?: string; budget?: BudgetBlock }) | null
+      if (!res.ok || !data?.queue) {
+        const message = data?.error ?? `보내지 못했습니다 (${res.status})`
+        if (res.status === 429) {
+          setQuotaNotice(message)
+          setQuotaBudget(data?.budget ?? null)
+        } else toast.error(message)
+        return
+      }
+      setQuotaNotice(null)
+      setQuotaBudget(null)
+      stickRef.current = true
+      applyQueue(data.queue)
+      wakeQueue(data)
+    } catch {
+      toast.error("보내지 못했습니다")
+    } finally {
+      setSendingHeld(false)
+    }
   }
 
   // 방이 오기 전 loading 화면에서 쓴 글 · 눌러 둔 보내기를 이어받는다(lib/chat-entry.ts).
-  // 오른쪽 패널(embedded)은 메신저 밖이라 받지 않는다. 답하는 중이거나 2자가 안 되면 보내지 않고 입력칸에 남긴다
+  // 오른쪽 패널(embedded)은 메신저 밖이라 받지 않는다. 답하는 중이면 큐로, 2자가 안 되면 보내지 않고 입력칸에 남긴다
   useComposerHandoff(embedded || !roomId ? undefined : `room:${roomId}`, textareaRef, (h) => {
     const { send: queued, text } = resolveHandoff(h, Date.now())
-    const sendNow = queued !== null && !busy && queued.trim().length >= 2
+    const sendNow = queued !== null && queued.trim().length >= 2
     if (sendNow) send(queued)
     setDraft(queued !== null && !sendNow ? (text ? `${queued}\n${text}` : queued) : text)
   })
@@ -971,17 +1078,34 @@ export function OmnisRoom({
             )}
           </p>
         )}
+        <QueuePanel
+          items={queue}
+          userId={userId}
+          sending={sendingHeld}
+          onEdit={async (item, content) => {
+            const error = await editQueue(item.id, content)
+            if (!error) return true
+            // 고치는 사이 이미 나갔으면 고친 글을 입력칸에 남긴다
+            toast.error(error)
+            setDraft((d) => (d ? `${content}\n${d}` : content))
+            if (roomId) void refresh(roomId)
+            return true
+          }}
+          onRemove={(item) => void removeFromQueue(item.id)}
+          onSendHeld={() => void sendHeld()}
+        />
         <Composer
           textareaRef={textareaRef}
           value={draft}
           onChange={setDraft}
           onSend={() => send(draft)}
           busy={busy}
+          queueable={!!roomId}
           onStop={stop}
           stopping={stopping}
           autoFocus={isNew}
           waitingCard={waitingCard}
-          attach={IS_DEMO ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
+          attach={IS_DEMO && !E2E_ATTACH ? undefined : { items: attach.items, onFiles: attach.addFiles, onNas: attach.addNas, onRemove: attach.remove }}
           beforeSend={<AgentContextButton status={agentStatus} onOpen={() => setSheet({ open: true })} />}
           // 늘 그린다 — 목록이 비면 팝업이 스프링으로 닫히는 움직임을 보여야 해서(목록 안의 AnimatePresence)
           overlay={<OmnisCommandList items={commands ?? []} active={commandIndex} onPick={runCommand} onHover={setCommandActive} />}
@@ -1233,6 +1357,7 @@ export function Composer({
   onChange,
   onSend,
   busy,
+  queueable = false,
   onStop,
   stopping = false,
   autoFocus,
@@ -1247,7 +1372,9 @@ export function Composer({
   onChange: (v: string) => void
   onSend: () => void
   busy: boolean
-  /** 답하는 동안 보내기 자리를 「답변 중지」 로 바꾼다. 없으면(온보딩 시연) 예전처럼 도는 표시 */
+  /** 답하는 중에도 보낼 수 있는가(입력 큐) */
+  queueable?: boolean
+  /** 답하는 동안 「답변 중지」 를 보인다. 없으면(온보딩 시연) 예전처럼 도는 표시 */
   onStop?: () => void
   /** 중지를 눌러 서버가 멈추기를 기다리는 중 */
   stopping?: boolean
@@ -1269,7 +1396,7 @@ export function Composer({
   const items = attach?.items ?? []
   const attachReady = items.length > 0 && items.every((i) => i.status === "done")
   // 파일만 붙여도 보낼 수 있다. 올리는 중 · 실패한 파일이 있으면 기다린다(칩에 상태가 보인다)
-  const canSend = !busy && (value.trim().length >= 2 || attachReady) && value.length <= OMNIS_MESSAGE_MAX && items.every((i) => i.status === "done")
+  const canSend = (!busy || queueable) && (value.trim().length >= 2 || attachReady) && value.length <= OMNIS_MESSAGE_MAX && items.every((i) => i.status === "done")
 
   // 공통 입력창에 자동완성을 넘기지 않는다 — 여기서 친 `/업무` · `@이름` · `#업무` 는 옴니스에게 가는 그냥 글이다(업무 재구성으로 가지 않는다)
   return (
@@ -1285,7 +1412,7 @@ export function Composer({
       autoFocus={autoFocus}
       accent
       ariaLabel="옴니스에게 보낼 글"
-      placeholder={busy ? "옴니스가 답하는 중…" : "옴니스에게 물어보세요"}
+      placeholder="옴니스에게 물어보세요"
       hint={waitingCard ? "위 확인 카드를 눌러 주세요 · 새 글을 보내면 그 제안은 버려집니다" : "Enter 보내기 · Shift+Enter 줄바꿈 · 쓰기는 확인 카드를 거칩니다"}
       maxLength={OMNIS_MESSAGE_MAX}
       onFiles={attach?.onFiles}

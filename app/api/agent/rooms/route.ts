@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { StartAgentRoomSchema } from "@/lib/schemas/agent"
-import { startAgentRoom } from "@/lib/agent/service"
+import { loadQueueState, startAgentRoom } from "@/lib/agent/service"
 import { agentDisabled, agentStream } from "@/lib/agent/http"
 
 export const runtime = "nodejs"
@@ -19,7 +19,9 @@ export async function POST(req: NextRequest) {
   const parsed = StartAgentRoomSchema.safeParse(body)
   if (!parsed.success) return apiError(400, parsed.error.issues[0]?.message ?? "잘못된 요청입니다")
 
-  const r = await startAgentRoom(session.user.id, parsed.data.content, parsed.data.fileIds)
+  const r = await startAgentRoom(session.user.id, parsed.data.content, parsed.data.fileIds, { clientId: parsed.data.clientId })
   if (!r.ok) return NextResponse.json({ error: r.error, ...(r.budget ? { budget: r.budget } : {}) }, { status: r.status })
+  // 답하는 중이라 큐에 넣었다(clientId 를 보낸 화면만)
+  if ("queued" in r) return NextResponse.json({ queued: true, roomId: r.roomId, ...(await loadQueueState(r.roomId, session.user.id)) }, { status: 202 })
   return agentStream(r.stream, r.headers)
 }

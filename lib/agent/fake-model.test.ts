@@ -3,6 +3,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 
 import { fakeAgentEnabled, fakeAnswer, lastUserText, scriptedToolCall } from "./fake-model"
+import { scriptedWait } from "./fake-model"
 
 test("OMNIS_AGENT_FAKE=1 일 때만 켜지고 운영 배포에서는 켜지지 않는다", () => {
   assert.equal(fakeAgentEnabled({}), false)
@@ -32,4 +33,10 @@ test("시험 도구 부르기 — 사용자 글에 처음 답할 때만, 입력�
   // 도구 결과 뒤에는 부르지 않는다 — 끝없이 부르지 않게
   const afterTool = [user(ask), { role: "tool", content: [] }]
   assert.equal(scriptedToolCall(afterTool as never), null)
+})
+
+test("늦추기 — [[wait ms]] 의 큰 값, 최대 15초", () => {
+  assert.equal(scriptedWait("안녕"), 0)
+  assert.equal(scriptedWait("a [[wait 3000]] b [[wait 1000]]"), 3000)
+  assert.equal(scriptedWait("[[wait 99999]]"), 15_000)
 })
