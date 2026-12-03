@@ -7,8 +7,11 @@ import { expect, test } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
 import { login } from "./_setup"
 
+// CI 도 로컬 시험 DB 다 — 원격 DB 에서만 건너뛴다
+const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "")
+
 test.describe("알림 미루기 @nav @tasks", () => {
-  test.skip(process.env.E2E_ISOLATED !== "true", "알림을 DB 에 직접 넣는다")
+  test.skip(!LOCAL_DB, "알림을 DB 에 직접 넣는다")
   const prisma = new PrismaClient()
   const name = `알림 미루기 확인용 ${Date.now()}`
   let taskId = ""
