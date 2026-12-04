@@ -126,12 +126,11 @@ test.describe("옴니스가 먼저 묻기 @chat", () => {
     const n2 = await prisma.notification.findUniqueOrThrow({ where: { id: n.id } })
     expect(n2.snoozedUntil).toEqual(n.snoozedUntil)
 
-    // 다크
-    await page.evaluate(() => {
-      localStorage.setItem("theme", "dark")
-      document.documentElement.classList.add("dark")
-      document.documentElement.style.colorScheme = "dark"
-    })
+    // 다크 — 테마를 저장하고 다시 연다(두 번째 열기는 컴파일이 끝난 뒤라 방 진입 시간으로 남긴다)
+    await page.evaluate(() => localStorage.setItem("theme", "dark"))
+    const warm = await openInbox(page)
+    if (SHOTS) fs.appendFileSync(path.join(SHOTS, "timing.txt"), `inbox-open-warm ${warm}ms\n`)
+    await expect(page.locator('[data-prompt-card="answered"]', { hasText: nameA })).toBeVisible()
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "pr3-card-dark.png") })
   })
 
