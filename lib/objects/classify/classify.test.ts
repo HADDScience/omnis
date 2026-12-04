@@ -1,7 +1,7 @@
 // 옴니스 코어 분류(P8). 실행: pnpm test:unit
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { classifyConfig, classifyMode } from "./config"
+import { classifyConfig, classifyMode, classifySources } from "./config"
 import { batches, dropReason, stageA, type ClassifyMsg } from "./filter"
 import { parsePick, parseRecordFill, pickPrefix, pickPrompt } from "./prompts"
 import { classify, StopRun, type Caller } from "./pipeline"
@@ -211,4 +211,27 @@ test("other 는 저장하지 않고 센다 · 잘린 응답은 버린다 · 하�
   assert.equal(late.stopped, "시간")
   assert.equal(late.calls.pick, 0)
   assert.deepEqual(late.seen, ["m2"])
+})
+
+// ─── C1 — 옴니스 1:1 방의 본인 글 ───
+
+test("C1 설정 — 기본은 전사방만, company,omnis 면 옴니스 1:1 까지, 모르는 이름은 버린다", () => {
+  assert.deepEqual(classifyConfig({}).sources, ["company"])
+  assert.deepEqual(classifySources("company,omnis"), ["company", "omnis"])
+  assert.deepEqual(classifySources(" Omnis "), ["company", "omnis"])
+  assert.deepEqual(classifySources("company,dm,group"), ["company"])
+  assert.deepEqual(classifySources(""), ["company"])
+})
+
+test("C1 — 옴니스 1:1 방 글로 만든 제안은 그 방 범위만, 늘 사람이 본다(needsWiden)", async () => {
+  const dm = { id: "dm-1", kind: "OMNIS_DM" }
+  const inDm = (m: ClassifyMsg): ClassifyMsg => ({ ...m, room: dm })
+  const base = input()
+  const r = await classify({ ...base, msgs: base.msgs.map(inDm) }, cfg, fake(), { mode: "dry" })
+  assert.equal(r.actions.length, 2)
+  for (const a of r.actions) assert.ok(a.evidence.every((e) => e.visibility.includes("room:dm-1")), a.title)
+  assert.ok(r.samples.every((s) => s.needsWiden === true && s.visibility?.includes("room:dm-1")))
+  // 전사방 글은 지금과 같다 — 범위 internal, needsWiden 아님
+  const c = await classify(input(), cfg, fake(), { mode: "dry" })
+  assert.ok(c.samples.every((s) => s.needsWiden === false && s.visibility?.join() === "internal"))
 })

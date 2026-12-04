@@ -310,6 +310,12 @@ function ProposalRow({
           </div>
         )}
 
+        {p.needsWiden && p.status === "pending" && (
+          <p className="mt-2 text-[12px] text-amber-700 dark:text-amber-400">
+            근거가 일부 사람만 보는 방의 글입니다. 채택하면 이 내용이 전사에 공개됩니다.
+          </p>
+        )}
+
         <div className="mt-2.5 flex flex-wrap items-center gap-2">
           {p.status === "pending" &&
             (editing ? (

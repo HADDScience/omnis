@@ -3,6 +3,8 @@ import type { Prisma, PrismaClient, RecordKind } from "@/generated/prisma/client
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { fieldsOf } from "@/lib/record-payload"
 import { kstMonthStart } from "@/lib/ai-budget-rules"
+import { SYSTEM_USER_ID } from "@/lib/system-user"
+import type { ClassifySource } from "./config"
 import type { ClassifyMsg } from "./filter"
 import { countByKind, lastUntil, type OutsideSummary } from "./outside"
 
@@ -48,11 +50,28 @@ export interface ClassifyInput {
   outside?: OutsideSummary
 }
 
-export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date; now: Date; lookbackDays: number }): Promise<ClassifyInput> {
+/**
+ * 분류가 읽는 글의 방 조건.
+ * - company: 전사방 글(업무 글 포함)
+ * - omnis: 옴니스 1:1 방의 본인 글. 옴니스의 답(작성자 system)은 빼고, 방 만든 사람이 쓴 글만
+ * 사람 1:1 · 단톡방은 넣지 않는다(사용자 결정 2026-12-04 — 상대가 동의하지 않은 내용이 전사에 공개될 수 있다).
+ * 1:1 방 글로 만든 제안은 근거 범위가 room:<방> 이라 그 방 사람만 보고, needsWiden 이라 자동 승인하지 않는다(pipeline 단계 E).
+ */
+export function sourceWhere(sources: readonly ClassifySource[]): Prisma.ChatMessageWhereInput {
+  const parts: Prisma.ChatMessageWhereInput[] = [PUBLIC_MESSAGE_WHERE]
+  if (sources.includes("omnis")) parts.push({ room: { kind: "OMNIS_DM" }, authorId: { not: SYSTEM_USER_ID }, externalSpeakerId: null })
+  return parts.length === 1 ? parts[0] : { OR: parts }
+}
+
+export async function loadClassifyInput(
+  db: Db,
+  opts: { since: Date; until: Date; now: Date; lookbackDays: number; sources?: readonly ClassifySource[] }
+): Promise<ClassifyInput> {
   const { since, until, now } = opts
+  const source = sourceWhere(opts.sources ?? ["company"])
   const rows = await db.chatMessage.findMany({
-    // 전사방 글만(업무 글 포함) — 다른 방 글은 참여자만 본다. 제안 목록은 근거 범위로 거르지만 모델에 넘기지 않는 편이 낫다
-    where: { ...PUBLIC_MESSAGE_WHERE, createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null },
+    // 원천 글만 — 다른 방 글은 참여자만 본다. 제안 목록은 근거 범위로 거르지만 모델에 넘기지 않는 편이 낫다
+    where: { AND: [source, { createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null }] },
     orderBy: { createdAt: "asc" },
     take: 5000,
     select: {
@@ -113,7 +132,7 @@ export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date
   ])
 
   const prev = lastUntil(runs.map((r) => r.metadata))
-  const outside = await countOutside(db, since, until, prev)
+  const outside = await countOutside(db, since, until, prev, source)
 
   const seen = new Set<string>()
   for (const r of runs) for (const id of ((r.metadata as { seen?: unknown } | null)?.seen as string[] | undefined) ?? []) if (typeof id === "string") seen.add(id)
@@ -155,9 +174,9 @@ export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date
   }
 }
 
-/** 원천 밖 글 — 원천과 같은 조건(보통 글 · 지우지 않은 글)에서 방만 전사방이 아닌 것. 방 종류별로 센다 */
-async function countOutside(db: Db, since: Date, until: Date, prev: Date | null): Promise<OutsideSummary> {
-  const where = (from: Date) => ({ createdAt: { gte: from, lt: until }, kind: "NORMAL" as const, deletedAt: null, room: { kind: { not: "COMPANY" as const } } })
+/** 원천 밖 글 — 원천과 같은 조건(보통 글 · 지우지 않은 글)에서 원천에 들지 않은 것. 방 종류별로 센다 */
+async function countOutside(db: Db, since: Date, until: Date, prev: Date | null, source: Prisma.ChatMessageWhereInput): Promise<OutsideSummary> {
+  const where = (from: Date): Prisma.ChatMessageWhereInput => ({ AND: [{ createdAt: { gte: from, lt: until }, kind: "NORMAL", deletedAt: null }, { NOT: source }] })
   const from = prev && prev > since ? prev : since
   const [all, fresh] = await Promise.all([
     db.chatMessage.groupBy({ by: ["roomId"], where: where(since), _count: { _all: true } }),
