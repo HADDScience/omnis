@@ -75,7 +75,7 @@ async function main() {
   }
   if (process.argv.includes("--log")) {
     const runId = newRunId()
-    await writeRunLog(runId, res, null, "dry_script")
+    await writeRunLog(runId, res, null, "dry_script", input.outside)
     console.log(`실행 기록 ${runId}`, await recordClassifyDay(now))
   }
   console.log(JSON.stringify({ messages: res.messages, kept: res.kept, dropped: res.dropped, batches: res.batches, calls: res.calls, tokens: res.tokens, costKrw: res.costKrw, pickCandidates: res.pickCandidates, pickBad: res.pickBad, outcomes: res.outcomes, fields: res.fields, ms: res.ms, stopped: res.stopped }, null, 1))

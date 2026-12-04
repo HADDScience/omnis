@@ -59,7 +59,7 @@ export async function runClassify(
   const t0 = Date.now()
   const res = await classify(input, cfg, geminiCaller(cfg), { mode: cfg.mode, now, deadline: opts.deadline })
   const applied = cfg.mode === "on" ? await applyActions(res, runId) : null
-  await writeRunLog(runId, res, applied, opts.trigger)
+  await writeRunLog(runId, res, applied, opts.trigger, input.outside)
   await recordBigRun({
     kind: "classify",
     refId: runId,
