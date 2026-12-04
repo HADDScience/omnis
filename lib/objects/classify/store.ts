@@ -5,6 +5,7 @@ import { createProposal } from "@/lib/objects/proposal-store"
 import { acceptRecordProposal, autoApplicable } from "@/lib/record-proposals"
 import { kstDayKey } from "@/lib/ai-budget-rules"
 import type { RunResult } from "./pipeline"
+import { outsideTitle, type OutsideSummary } from "./outside"
 import { CLASSIFY_DAY_ACTION, CLASSIFY_ENTITY, CLASSIFY_RUN_ACTION, CLASSIFY_TRIGGER, kstDayStartOf } from "./source"
 
 export const newRunId = () => randomUUID()
@@ -48,7 +49,14 @@ export async function applyActions(res: RunResult, runId: string): Promise<{ cre
 const SAMPLE_MAX = 60
 
 /** 실행 한 번 — ActivityLog(CLASSIFY · 비공개 목록). seen 은 다음 실행이 같은 글을 다시 보지 않게 하는 데 쓴다 */
-export async function writeRunLog(runId: string, res: RunResult, applied: Awaited<ReturnType<typeof applyActions>> | null, trigger: string) {
+export async function writeRunLog(
+  runId: string,
+  res: RunResult,
+  applied: Awaited<ReturnType<typeof applyActions>> | null,
+  trigger: string,
+  /** 원천 밖 글 수(C0) — 없으면 제목 · 기록에 넣지 않는다 */
+  outside?: OutsideSummary
+) {
   const made = applied?.created ?? res.actions.length
   const { actions, ...rest } = res
   await prisma.activityLog.create({
@@ -58,12 +66,18 @@ export async function writeRunLog(runId: string, res: RunResult, applied: Awaite
       action: CLASSIFY_RUN_ACTION,
       entity: CLASSIFY_ENTITY,
       entityId: res.mode,
-      title: `분류 ${res.mode} · 글 ${res.messages} → 후보 ${res.pickCandidates} → ${res.mode === "on" ? "제안" : "제안했을 것"} ${made} · ${res.costKrw.total.toFixed(1)}원`,
+      title: runTitle(res, made, outside),
       metadata: JSON.parse(
-        JSON.stringify({ ...rest, trigger, applied, actionsCount: actions.length, samples: res.samples.slice(0, SAMPLE_MAX) })
+        JSON.stringify({ ...rest, trigger, applied, actionsCount: actions.length, samples: res.samples.slice(0, SAMPLE_MAX), ...(outside ? { outside } : {}) })
       ),
     },
   })
+}
+
+/** 실행 기록 제목 — 사람이 목록에서 읽는 한 줄 */
+export function runTitle(res: Pick<RunResult, "mode" | "messages" | "pickCandidates" | "costKrw">, made: number, outside?: OutsideSummary): string {
+  const head = `분류 ${res.mode} · 글 ${res.messages} → 후보 ${res.pickCandidates} → ${res.mode === "on" ? "제안" : "제안했을 것"} ${made} · ${res.costKrw.total.toFixed(1)}원`
+  return outside ? head + outsideTitle(outside) : head
 }
 
 export interface DaySummary {

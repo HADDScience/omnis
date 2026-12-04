@@ -4,6 +4,7 @@ import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { fieldsOf } from "@/lib/record-payload"
 import { kstMonthStart } from "@/lib/ai-budget-rules"
 import type { ClassifyMsg } from "./filter"
+import { countByKind, lastUntil, type OutsideSummary } from "./outside"
 
 type Db = Prisma.TransactionClient | PrismaClient
 
@@ -43,6 +44,8 @@ export interface ClassifyInput {
   todayCreated: number
   /** 이번 달 회사 AI 사용(원) */
   monthKrw: number
+  /** 같은 범위에 원천(전사방) 밖에 쓰인 글 수 — 실행 기록에만 남긴다(C0). 분류에는 쓰지 않는다 */
+  outside?: OutsideSummary
 }
 
 export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date; now: Date; lookbackDays: number }): Promise<ClassifyInput> {
@@ -109,6 +112,9 @@ export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date
     db.aiUsage.aggregate({ where: { createdAt: { gte: kstMonthStart(now) } }, _sum: { costKrw: true } }),
   ])
 
+  const prev = lastUntil(runs.map((r) => r.metadata))
+  const outside = await countOutside(db, since, until, prev)
+
   const seen = new Set<string>()
   for (const r of runs) for (const id of ((r.metadata as { seen?: unknown } | null)?.seen as string[] | undefined) ?? []) if (typeof id === "string") seen.add(id)
 
@@ -145,5 +151,21 @@ export async function loadClassifyInput(db: Db, opts: { since: Date; until: Date
     secrets: secretRows.map((r) => ({ text: r.content.slice(0, 300), task: r.task?.name ?? null, at: r.createdAt })),
     todayCreated,
     monthKrw: Number(month._sum.costKrw ?? 0),
+    outside,
   }
+}
+
+/** 원천 밖 글 — 원천과 같은 조건(보통 글 · 지우지 않은 글)에서 방만 전사방이 아닌 것. 방 종류별로 센다 */
+async function countOutside(db: Db, since: Date, until: Date, prev: Date | null): Promise<OutsideSummary> {
+  const where = (from: Date) => ({ createdAt: { gte: from, lt: until }, kind: "NORMAL" as const, deletedAt: null, room: { kind: { not: "COMPANY" as const } } })
+  const from = prev && prev > since ? prev : since
+  const [all, fresh] = await Promise.all([
+    db.chatMessage.groupBy({ by: ["roomId"], where: where(since), _count: { _all: true } }),
+    from > since ? db.chatMessage.groupBy({ by: ["roomId"], where: where(from), _count: { _all: true } }) : null,
+  ])
+  const ids = all.map((r) => r.roomId)
+  const kinds = new Map((ids.length ? await db.chatRoom.findMany({ where: { id: { in: ids } }, select: { id: true, kind: true } }) : []).map((r) => [r.id, r.kind as string]))
+  const byKind = (rows: { roomId: string; _count: { _all: number } }[]) => countByKind(rows.map((r) => ({ kind: kinds.get(r.roomId) ?? "?", n: r._count._all })))
+  const window = byKind(all)
+  return { window, fresh: fresh ? byKind(fresh) : window, prevUntil: prev?.toISOString() ?? null }
 }
