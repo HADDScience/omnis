@@ -20,18 +20,23 @@ const NON_TEXT = /[\s\p{P}\p{S}\p{Extended_Pictographic}‍️]/gu
 /** 남길 글의 글자 수(공백 · 문장부호 · 이모지 빼고) */
 export const textLength = (s: string) => s.replace(NON_TEXT, "").length
 
-export function dropReason(m: ClassifyMsg, opts: { minChars: number; used: ReadonlySet<string>; seen: ReadonlySet<string> }): DropReason | null {
+export function dropReason(
+  m: ClassifyMsg,
+  /** keepShort — 앞 글 맥락이 있을 때(글마다 처리, C2) 짧은 대답 · 인사만 남은 글도 거르지 않는다(「공지 + 참석한다는 대답」) */
+  opts: { minChars: number; used: ReadonlySet<string>; seen: ReadonlySet<string>; keepShort?: boolean }
+): DropReason | null {
   const c = m.content.normalize("NFC")
   if (c.startsWith("__")) return "system"
   if (opts.seen.has(m.id)) return "seen"
   if (opts.used.has(m.id)) return "used"
   // 링크만 있는 글도 짧은 글로 본다 — 주소 글자는 사실이 아니다(링크 내용은 읽지 않는다)
+  if (opts.keepShort) return textLength(c) > 0 ? null : "short"
   if (textLength(c.replace(/https?:\/\/\S+/g, "")) < opts.minChars) return "short"
   if (textLength(c.replace(GREETING, "")) < 8) return "greeting"
   return null
 }
 
-export function stageA(msgs: readonly ClassifyMsg[], opts: { minChars: number; used: ReadonlySet<string>; seen: ReadonlySet<string> }) {
+export function stageA(msgs: readonly ClassifyMsg[], opts: { minChars: number; used: ReadonlySet<string>; seen: ReadonlySet<string>; keepShort?: boolean }) {
   const kept: ClassifyMsg[] = []
   const dropped: Record<DropReason, number> = { system: 0, short: 0, greeting: 0, used: 0, seen: 0 }
   for (const m of msgs) {

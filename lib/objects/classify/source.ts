@@ -46,6 +46,11 @@ export interface ClassifyInput {
   todayCreated: number
   /** 이번 달 회사 AI 사용(원) */
   monthKrw: number
+  /**
+   * 글마다 처리(C2)의 앞 맥락 — 사실 뽑기에 함께 넣지만 처리할 글은 아니다.
+   * 단계 A 를 거치지 않고, 본 글(seen)에 넣지 않는다. 있으면 msgs 의 짧은 대답도 거르지 않는다. 새벽 분류는 넣지 않는다
+   */
+  context?: ClassifyMsg[]
   /** 같은 범위에 원천(전사방) 밖에 쓰인 글 수 — 실행 기록에만 남긴다(C0). 분류에는 쓰지 않는다 */
   outside?: OutsideSummary
 }
@@ -65,13 +70,21 @@ export function sourceWhere(sources: readonly ClassifySource[]): Prisma.ChatMess
 
 export async function loadClassifyInput(
   db: Db,
-  opts: { since: Date; until: Date; now: Date; lookbackDays: number; sources?: readonly ClassifySource[] }
+  opts: {
+    since: Date
+    until: Date
+    now: Date
+    lookbackDays: number
+    sources?: readonly ClassifySource[]
+    /** 이 글들만(글마다 처리, C2). 원천 조건은 그대로 건다 — 원천 밖 글이면 비어 나온다 */
+    onlyIds?: readonly string[]
+  }
 ): Promise<ClassifyInput> {
   const { since, until, now } = opts
   const source = sourceWhere(opts.sources ?? ["company"])
   const rows = await db.chatMessage.findMany({
     // 원천 글만 — 다른 방 글은 참여자만 본다. 제안 목록은 근거 범위로 거르지만 모델에 넘기지 않는 편이 낫다
-    where: { AND: [source, { createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null }] },
+    where: { AND: [source, { createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null }, ...(opts.onlyIds ? [{ id: { in: [...opts.onlyIds] } }] : [])] },
     orderBy: { createdAt: "asc" },
     take: 5000,
     select: {
@@ -132,7 +145,8 @@ export async function loadClassifyInput(
   ])
 
   const prev = lastUntil(runs.map((r) => r.metadata))
-  const outside = await countOutside(db, since, until, prev, source)
+  // 원천 밖 글 수(C0)는 새벽 분류의 기록에만 — 글마다 처리는 세지 않는다
+  const outside = opts.onlyIds ? undefined : await countOutside(db, since, until, prev, source)
 
   const seen = new Set<string>()
   for (const r of runs) for (const id of ((r.metadata as { seen?: unknown } | null)?.seen as string[] | undefined) ?? []) if (typeof id === "string") seen.add(id)

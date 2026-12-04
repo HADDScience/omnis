@@ -1,0 +1,139 @@
+// 옴니스 코어 글마다 처리(C2) — 사람이 글을 쓰면 응답 뒤(after)에서 그 글 하나를 분류한다. OMNIS_COLLECT = off(기본) | dry | on.
+// 설계: 옴니스 코어 수집 설계 2판(2026-12-04) C-1 · C-6 C2 행, 실제 14일 재현 보고서(2026-12-04) §5.
+//
+// 흐름: 원천 확인(OMNIS_CLASSIFY_SOURCES 와 같은 조건) → 글쓴이 하루 상한 → 앞 글 맥락 → 단계 A 거르기 →
+// 잠금(글마다 실행 기록 한 줄을 먼저 만든다) → 사실 뽑기 · 칸 채우기(새벽 분류와 같은 pipeline) → 반영(on 만, 지금처럼 새 제안) → 실행 기록.
+//
+// 새벽 분류는 끄지 않는다. 글마다 처리가 본 글은 같은 실행 기록(classify.run)의 seen 에 남아 새벽 분류가 건너뛴다.
+// 놓친 글 — 상한을 넘은 사람의 글, 40초를 넘긴 글, 잠금 뒤 멈춘 글, 큐로 보낸 옴니스 글 — 은 새벽 분류가 받는다.
+import { prisma } from "@/lib/db"
+import { budgetGate, loadBudget } from "@/lib/ai-budget"
+import { SYSTEM_USER_ID } from "@/lib/system-user"
+import { geminiCaller } from "../classify"
+import { classifyConfig } from "../classify/config"
+import { dropReason, type ClassifyMsg } from "../classify/filter"
+import { classify, type Caller } from "../classify/pipeline"
+import { CLASSIFY_ENTITY, CLASSIFY_RUN_ACTION, loadClassifyInput, sourceWhere } from "../classify/source"
+import { applyActions, writeRunLog } from "../classify/store"
+import { COLLECT_LIMIT_MS, CONTEXT, collectMode } from "./config"
+import { pickContext } from "./context"
+
+export { collectMode } from "./config"
+
+const DAY_MS = 86_400_000
+
+/** 글 하나에 실행 기록 한 줄 — id 가 글마다 하나라 같은 글을 두 요청이 처리하지 못한다(잠금) */
+export const collectRunId = (messageId: string) => `collect-${messageId}`
+
+const SELECT = {
+  id: true,
+  content: true,
+  createdAt: true,
+  roomId: true,
+  taskId: true,
+  authorId: true,
+  author: { select: { name: true } },
+  externalSpeaker: { select: { name: true } },
+  task: { select: { name: true } },
+  room: { select: { id: true, kind: true } },
+} as const
+
+type Row = {
+  id: string
+  content: string
+  createdAt: Date
+  author: { name: string }
+  externalSpeaker: { name: string } | null
+  task: { name: string } | null
+  room: { id: string; kind: string }
+}
+const toMsg = (m: Row): ClassifyMsg => ({ id: m.id, at: m.createdAt, author: m.externalSpeaker?.name ?? m.author.name, content: m.content, task: m.task?.name ?? null, room: m.room })
+
+export interface CollectOut {
+  runId: string | null
+  /** 하지 않은 까닭 — 했으면 null */
+  skipped: string | null
+  outcomes?: Record<string, number>
+  /** 사실 뽑기에 넣은 앞 글 수 */
+  context?: number
+  /** 이번에 본 글 — 새벽 분류가 건너뛴다 */
+  seen?: string[]
+}
+
+/** 앞 글 맥락 후보 — 같은 업무 스레드 · 최근 전사방 공지 · 같은 방 최근 글. 옴니스의 답(system)은 근거가 아니라 넣지 않는다 */
+async function loadContextCandidates(m: { createdAt: Date; roomId: string; taskId: string | null }) {
+  const base = { createdAt: { gte: new Date(m.createdAt.getTime() - CONTEXT.days * DAY_MS), lt: m.createdAt }, kind: "NORMAL" as const, deletedAt: null, authorId: { not: SYSTEM_USER_ID } }
+  const desc = { createdAt: "desc" as const }
+  const [thread, notices, room] = await Promise.all([
+    m.taskId ? prisma.chatMessage.findMany({ where: { ...base, taskId: m.taskId }, orderBy: desc, take: CONTEXT.thread * 2, select: SELECT }) : Promise.resolve([]),
+    prisma.chatMessage.findMany({
+      where: { ...base, room: { kind: "COMPANY" }, OR: ["공지", "안내", "알림"].map((w) => ({ content: { contains: w } })) },
+      orderBy: desc,
+      take: 20,
+      select: SELECT,
+    }),
+    prisma.chatMessage.findMany({ where: { ...base, roomId: m.roomId }, orderBy: desc, take: CONTEXT.room * 2, select: SELECT }),
+  ])
+  return { thread: thread.map(toMsg), notices: notices.map(toMsg), room: room.map(toMsg) }
+}
+
+/**
+ * 글 하나 처리. 라우트가 응답 뒤(after)에서 부른다 — 오류를 던지지 않게 부르는 쪽이 catch 한다.
+ * deps 는 시험용(가짜 모델 · 시각 · 상한 건너뛰기).
+ */
+export async function collectMessage(
+  messageId: string,
+  deps: { caller?: Caller; now?: Date; env?: Record<string, string | undefined>; skipBudget?: boolean } = {}
+): Promise<CollectOut> {
+  const env = deps.env ?? process.env
+  const mode = collectMode(env.OMNIS_COLLECT)
+  if (mode === "off") return { runId: null, skipped: "off" }
+  const deadline = Date.now() + COLLECT_LIMIT_MS
+  const cfg = { ...classifyConfig(env), mode }
+  const now = deps.now ?? new Date()
+
+  // 원천 — 새벽 분류와 같은 조건(전사방, 켜 두면 옴니스 1:1 방의 본인 글). 사람 1:1 · 단톡방 · 옴니스 답은 여기서 끝난다
+  const msg = await prisma.chatMessage.findFirst({ where: { AND: [{ id: messageId, kind: "NORMAL", deletedAt: null }, sourceWhere(cfg.sources)] }, select: SELECT })
+  if (!msg) return { runId: null, skipped: "원천 밖" }
+  // 비용은 글쓴이 몫(사용자 결정 3) — 하루 · 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다
+  if (!deps.skipBudget && (await budgetGate(msg.authorId))) return { runId: null, skipped: "글쓴이 상한" }
+
+  const target = toMsg(msg)
+  const context = pickContext(target, await loadContextCandidates(msg))
+  const input = await loadClassifyInput(prisma, {
+    since: msg.createdAt,
+    until: new Date(msg.createdAt.getTime() + 1),
+    now,
+    lookbackDays: cfg.lookbackDays,
+    sources: cfg.sources,
+    onlyIds: [msg.id],
+  })
+  if (input.msgs.length === 0) return { runId: null, skipped: "원천 밖" }
+  // 단계 A 를 먼저 — 시스템 글 · 이미 본 글 · (맥락이 없으면) 짧은 글은 실행 기록 없이 끝낸다
+  const why = dropReason(input.msgs[0], { minChars: cfg.minChars, used: input.used, seen: input.seen, keepShort: context.length > 0 })
+  if (why) return { runId: null, skipped: why }
+  if (input.monthKrw >= (await loadBudget()).monthlyKrw) return { runId: null, skipped: "회사 월 예산 초과" }
+
+  // 잠금 — 실행 기록 줄을 먼저 만든다. 이미 있으면(다른 요청이 처리 중이거나 처리했다) 손대지 않는다.
+  // 이 줄에는 seen 이 없어, 여기서 멈추면 새벽 분류가 이 글을 받는다
+  const runId = collectRunId(msg.id)
+  try {
+    await prisma.activityLog.create({
+      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: mode, title: `글마다 ${mode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id } },
+    })
+  } catch (err) {
+    if ((err as { code?: string }).code === "P2002") return { runId: null, skipped: "이미 처리함" }
+    throw err
+  }
+
+  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, msg.authorId), { mode, now, deadline })
+  const applied = mode === "on" ? await applyActions(res, runId) : null
+  await writeRunLog(runId, res, applied, "collect", undefined, { label: "글마다", meta: { messageId: msg.id, context: context.map((m) => m.id) } })
+  return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: res.seen }
+}
+
+/** 라우트용 — off 면 아무것도 하지 않고, 오류는 기록만 한다 */
+export async function collectAfterPost(messageId: string): Promise<void> {
+  if (collectMode() === "off") return
+  await collectMessage(messageId).catch((err) => console.error("[collect] 글마다 처리 실패", { messageId, err }))
+}

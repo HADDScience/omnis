@@ -39,7 +39,34 @@ ${list}
 `
 }
 
-export const pickPrompt = (types: readonly TypeDef[], batch: readonly ClassifyMsg[]) => pickPrefix(types) + messageLines(batch)
+/**
+ * extra — 글마다 처리(C2)에서만 붙이는 지시. 고정 앞부분 뒤 · 대화 앞에 넣는다. 없으면 새벽 분류의 프롬프트와 한 글자도 다르지 않다.
+ */
+export const pickPrompt = (types: readonly TypeDef[], batch: readonly ClassifyMsg[], extra?: string) => {
+  const prefix = pickPrefix(types)
+  if (!extra) return prefix + messageLines(batch)
+  return prefix.replace(/\n## 대화\n$/, `\n${extra}\n\n## 대화\n`) + messageLines(batch)
+}
+
+/**
+ * 앞 일정의 결과를 알리는 글 — 「미선정」 「완료」 「결과 발표」 처럼 앞에 잡힌 일정 · 신청의 끝을 알린다.
+ * 이런 글은 앞 사실을 고치는 것(고침)이 아니라 결과라는 새 사실이다. 사실 뽑기(C2) 지시문에 넣고,
+ * 관계 가리기(C3)는 이 함수로 「고침」 판정을 「새것」 으로 돌린다(실제 14일 재현 보고서 2026-12-04 §5).
+ */
+const RESULT_WORDS = /(미선정|불합격|탈락|최종\s*선정|선정\s*(되었|됐|결과)|합격|수상|완료|마쳤|끝났|종료|결과\s*(발표|공지|안내|나왔|가\s*나왔)|발표\s*(했|하였|되었|됐)|참석\s*(했|하였)|다녀왔)/
+
+export function isResultNotice(text: string): boolean {
+  return RESULT_WORDS.test(text.normalize("NFC").replace(/\s+/g, " "))
+}
+
+/** 글마다 처리(C2)의 사실 뽑기 지시 — 이번 글 · 앞 맥락 · 결과 규칙 */
+export function collectPickRule(targetNos: readonly number[]): string {
+  return `## 이번 글
+- 이번에 처리할 글은 ${targetNos.map((n) => `[${n}]`).join(" · ")} 입니다. 나머지 글은 앞 맥락입니다(최근 2일의 같은 방 글 · 전사방 공지 · 같은 업무 글).
+- 이번 글이 들어 있는 사실만 후보로 적으세요. messageIds 에 이번 글 번호를 꼭 넣고, 함께 읽어야 하는 앞 글 번호도 넣으세요.
+- 공지 · 안내(계획)와 그에 대한 짧은 대답(「참석하겠습니다」 「도착했습니다」)이 나뉘어 있으면 함께 읽고, 대답이 그 일을 확정하면 사실로 적으세요.
+- 앞 일정의 결과를 알리는 글(「미선정」 「완료」 「결과 발표」 처럼)은 앞 사실을 고치는 글이 아닙니다. 결과라는 새 사실로 적으세요.`
+}
 
 export interface PickCandidate {
   reason: string
