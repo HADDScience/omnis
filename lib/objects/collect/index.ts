@@ -9,6 +9,7 @@
 import { prisma } from "@/lib/db"
 import { budgetGate, loadBudget } from "@/lib/ai-budget"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
+import { fieldsOf } from "@/lib/record-payload"
 import { geminiCaller } from "../classify"
 import { classifyConfig } from "../classify/config"
 import { dropReason, type ClassifyMsg } from "../classify/filter"
@@ -17,13 +18,14 @@ import { CLASSIFY_ENTITY, CLASSIFY_RUN_ACTION, loadClassifyInput, sourceWhere } 
 import { applyActions, writeRunLog } from "../classify/store"
 import { COLLECT_LIMIT_MS, CONTEXT, collectMode } from "./config"
 import { pickContext } from "./context"
+import { relateSwitch, type RelateCandidate } from "./relate"
 
 export { collectMode } from "./config"
 
 const DAY_MS = 86_400_000
 
-/** 글 하나에 실행 기록 한 줄 — id 가 글마다 하나라 같은 글을 두 요청이 처리하지 못한다(잠금) */
-export const collectRunId = (messageId: string) => `collect-${messageId}`
+import { collectRunId } from "./ids"
+export { collectRunId } from "./ids"
 
 const SELECT = {
   id: true,
@@ -78,6 +80,30 @@ async function loadContextCandidates(m: { createdAt: Date; roomId: string; taskI
 }
 
 /**
+ * 관계 가리기의 비교 대상 — 연혁(앞뒤 2년 · 날짜 없는 것), 연혁 제안(대기 · 거절 · 채택했지만 연혁이 없는 것, 최근 180일).
+ * 채택돼 연혁이 생긴 제안은 연혁 쪽으로 본다(같은 것을 두 번 넣지 않게)
+ */
+async function loadRelatePool(now: Date): Promise<RelateCandidate[]> {
+  const [records, props] = await Promise.all([
+    prisma.companyRecord.findMany({
+      where: { OR: [{ startsOn: { gte: new Date(now.getTime() - 730 * DAY_MS), lte: new Date(now.getTime() + 730 * DAY_MS) } }, { startsOn: null }] },
+      select: { id: true, title: true, startsOn: true, kind: true, organizer: true, periodRaw: true },
+    }),
+    prisma.proposal.findMany({
+      where: { typeKey: "record", op: "create", status: { in: ["pending", "rejected", "accepted", "auto_applied"] }, objectId: null, createdAt: { gte: new Date(now.getTime() - 180 * DAY_MS) } },
+      select: { id: true, status: true, payload: true },
+    }),
+  ])
+  return [
+    ...records.map((r) => ({ ref: { kind: "record" as const, id: r.id }, title: r.title, date: r.startsOn, kind: r.kind, organizer: r.organizer, periodRaw: r.periodRaw })),
+    ...props.map((p) => {
+      const f = fieldsOf(p.payload)
+      return { ref: { kind: "proposal" as const, id: p.id, status: p.status }, title: f.title, date: f.occurredOn, kind: f.kind, organizer: f.organizer, periodRaw: f.periodRaw }
+    }),
+  ]
+}
+
+/**
  * 글 하나 처리. 라우트가 응답 뒤(after)에서 부른다 — 오류를 던지지 않게 부르는 쪽이 catch 한다.
  * deps 는 시험용(가짜 모델 · 시각 · 상한 건너뛰기).
  */
@@ -126,7 +152,9 @@ export async function collectMessage(
     throw err
   }
 
-  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, msg.authorId), { mode, now, deadline })
+  // 관계 가리기(C3) — 켜져 있으면(기본 gemini) 규칙(isSameEvent) 대신 이미 있는 것과 견준다
+  const relatePool = relateSwitch(env.OMNIS_COLLECT_RELATE) === "gemini" ? await loadRelatePool(now) : undefined
+  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, msg.authorId), { mode, now, deadline, relatePool })
   const applied = mode === "on" ? await applyActions(res, runId) : null
   await writeRunLog(runId, res, applied, "collect", undefined, { label: "글마다", meta: { messageId: msg.id, context: context.map((m) => m.id) } })
   return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: res.seen }

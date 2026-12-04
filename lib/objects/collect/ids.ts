@@ -1,0 +1,2 @@
+/** 글 하나에 실행 기록 한 줄 — id 가 글마다 하나라 같은 글을 두 요청이 처리하지 못한다(잠금) */
+export const collectRunId = (messageId: string) => `collect-${messageId}`

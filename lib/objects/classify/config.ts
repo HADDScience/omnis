@@ -14,6 +14,8 @@ export interface ClassifyConfig {
   pickModel: string
   /** 단계 C 칸 채우기 — 설계서 Q8 (a): flash */
   fillModel: string
+  /** 관계 가리기(C3, 글마다 처리만) — flash-lite, 한 번에 묻기(실험 2026-12-04) */
+  relateModel: string
   /** 생각 수준 — 둘 다 짧은 구조화 출력이라 MINIMAL(3.6-flash 는 thinkingBudget 0 을 거절한다) */
   thinking: "MINIMAL" | "LOW" | "MEDIUM" | "HIGH" | null
   /** 하루 제안 상한(만든 제안 수, 한국 날짜). 사람이 판단을 따라갈 수 있는 만큼 */
@@ -25,6 +27,7 @@ export interface ClassifyConfig {
   /** 출력 토큰 상한 — 잘린 응답은 다시 보내지 않고 버린다(한국어 반복 루프) */
   pickMaxTokens: number
   fillMaxTokens: number
+  relateMaxTokens: number
   /** 이보다 짧은 글은 단계 A 에서 뺀다 */
   minChars: number
   /** 읽는 곳 — OMNIS_CLASSIFY_SOURCES. 기본 company 하나(지금과 같다) */
@@ -53,12 +56,14 @@ export function classifyConfig(env: Record<string, string | undefined> = process
     mode: classifyMode(env.OMNIS_CLASSIFY),
     pickModel: env.OMNIS_CLASSIFY_PICK_MODEL || env.GEMINI_LITE_MODEL || "gemini-3.5-flash-lite",
     fillModel: env.OMNIS_CLASSIFY_FILL_MODEL || env.GEMINI_MODEL || "gemini-3.6-flash",
+    relateModel: env.OMNIS_COLLECT_RELATE_MODEL || env.GEMINI_LITE_MODEL || "gemini-3.5-flash-lite",
     thinking: thinking === "OFF" || thinking === "" ? null : (["MINIMAL", "LOW", "MEDIUM", "HIGH"].includes(thinking) ? (thinking as ClassifyConfig["thinking"]) : "MINIMAL"),
     dailyProposals: int(env.OMNIS_CLASSIFY_DAILY_PROPOSALS, 10),
     lookbackDays: int(env.OMNIS_CLASSIFY_LOOKBACK_DAYS, 14, 1),
     batchSize: Math.min(int(env.OMNIS_CLASSIFY_BATCH, 40, 5), 80),
     pickMaxTokens: 1024,
     fillMaxTokens: 768,
+    relateMaxTokens: 128,
     minChars: 20,
     sources: classifySources(env.OMNIS_CLASSIFY_SOURCES),
   }

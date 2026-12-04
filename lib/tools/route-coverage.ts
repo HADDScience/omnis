@@ -237,6 +237,9 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   // 옴니스 코어 AI 제안 통합(P7) — 옛 이름(연혁 · 카드)도 같은 함수를 지난다
   "proposals GET": ["list_proposals", "list_record_proposals", "list_card_proposals"],
   "proposals PATCH": ["decide_proposal", "decide_record_proposal", "decide_card_proposal"],
+  // 옴니스 코어 C3 — 채팅 글 옆 점 · 카드. 같은 제안은 list_proposals · decide_proposal 이 다룬다
+  "collect/marks GET": system("채팅 글 옆 점 · 카드 표시(화면 상태) — 같은 제안 · 연혁은 list_proposals · list_company_records 가 읽는다"),
+  "collect/answer POST": system("채팅 카드에서 사람이 직접 누른 답(맞아요 · 고치기 · 아니에요 · 되돌리기) — 정답 표 재료라 AI 가 대신 누르지 않는다. 제안 판단은 decide_proposal"),
   "push/presence POST": system(PUSH),
   "push/subscriptions GET": system(PUSH),
   "push/subscriptions POST": system(PUSH),
