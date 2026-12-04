@@ -1,5 +1,8 @@
 // 에이전트 — 라우트가 부르는 쪽. 묻기(실행 열기) · 확인/취소 · 방 화면 상태 · 스트림 다시 붙기.
 // 계획: mydocs/plans/2026-10-28-omnis-messenger-agent.md 3단계
+import { proactiveOn } from "@/lib/proactive/config"
+import { promptsForMessages } from "@/lib/proactive/store"
+import type { PromptView } from "@/lib/schemas/omnis-prompt"
 import type { ModelMessage } from "ai"
 import { start, getRun } from "workflow/api"
 import { createModelCallToUIChunkTransform } from "@ai-sdk/workflow"
@@ -59,6 +62,8 @@ export interface AgentRoomState {
     isOwner?: boolean
     /** 볼 수 있는 사람 수(주인 포함). 2 이상이면 공유 중 */
     memberCount?: number
+    /** 옴니스가 먼저 말 거는 방(lib/omnis-inbox.ts) — 이름을 바꾸지 않고 삭제 · 공유를 두지 않는다 */
+    inbox?: boolean
   }
   messages: OmnisRoomMessage[]
   cards: AgentCard[]
@@ -74,6 +79,8 @@ export interface AgentRoomState {
   busyBy: string | null
   /** 아직 보내지 않은 글(입력 큐) — 누가 쌓았든 다 보인다 */
   queue: QueueItem[]
+  /** 옴니스가 먼저 물은 카드(lib/proactive) — 이 페이지의 글에 매단 것. 꺼져 있거나 옴니스 방이 아니면 없다 */
+  prompts?: PromptView[]
 }
 
 /**
@@ -84,7 +91,7 @@ async function ownRoom(roomId: string, userId: string) {
   const [room, pref] = await Promise.all([
     prisma.chatRoom.findFirst({
       where: { id: roomId, kind: "OMNIS_DM", members: { some: { userId } } },
-      select: { id: true, name: true, originRoomId: true, createdById: true, createdBy: { select: { id: true, name: true } }, _count: { select: { members: true } } },
+      select: { id: true, name: true, originRoomId: true, inboxOfUserId: true, createdById: true, createdBy: { select: { id: true, name: true } }, _count: { select: { members: true } } },
     }),
     prisma.chatRoomPref.findUnique({ where: { userId_roomKey: { userId, roomKey: `room:${roomId}` } }, select: { hiddenAt: true } }),
   ])
@@ -191,20 +198,21 @@ export async function loadAgentRoom(roomId: string, userId: string): Promise<Age
       : null,
     prisma.chatRoomMember.update({ where: { roomId_userId: { roomId, userId } }, data: { lastReadAt: new Date() } }),
   ])
-  const queue = await listQueue(roomId)
+  const [queue, prompts] = await Promise.all([listQueue(roomId), roomPrompts(room.inboxOfUserId, userId, page.messages)])
   const live = active && (active.status !== "RUNNING" || Date.now() - active.updatedAt.getTime() < RUNNING_STALE_MS) ? active : null
   const requesterIds = [...new Set(steps.map((s) => s.run.userId))]
   const names = requesterIds.length
     ? new Map((await prisma.user.findMany({ where: { id: { in: requesterIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
     : new Map<string, string>()
   return {
-    room: { id: room.id, name: room.name, origin, owner: room.createdBy, isOwner: room.createdById === userId, memberCount: room._count.members },
+    room: { id: room.id, name: room.name, origin, owner: room.createdBy, isOwner: room.createdById === userId, memberCount: room._count.members, ...(room.inboxOfUserId ? { inbox: true } : {}) },
     messages: page.messages,
     cards: steps.map(({ run, ...s }) => shapeCard(s, { id: run.userId, name: names.get(run.userId) ?? "" }, userId)),
     activeRun: live ? { id: live.id, status: live.status } : null,
     tools: page.tools,
     hasMore: page.hasMore,
     stopped: page.stopped,
+    ...(prompts ? { prompts } : {}),
     busyBy: others ? ((await prisma.user.findUnique({ where: { id: others.userId }, select: { name: true } }))?.name ?? "다른 분") : null,
     queue,
   }
@@ -224,10 +232,19 @@ export async function loadQueueState(roomId: string, userId: string) {
   return { queue, activeRun: active }
 }
 
+/** 옴니스 방이고 먼저 묻기가 켜져 있을 때만 카드를 읽는다 — 꺼져 있으면 질의도 없다 */
+async function roomPrompts(inboxOfUserId: string | null, userId: string, messages: { id: string }[]): Promise<PromptView[] | null> {
+  if (!inboxOfUserId || inboxOfUserId !== userId || !proactiveOn()) return null
+  return promptsForMessages(userId, messages.map((m) => m.id))
+}
+
 /** 위로 올릴 때 — before 보다 앞의 글 한 페이지 */
 export async function loadAgentRoomOlder(roomId: string, userId: string, before: Date) {
-  if (!(await ownRoom(roomId, userId))) return null
-  return messagePage(roomId, before)
+  const room = await ownRoom(roomId, userId)
+  if (!room) return null
+  const page = await messagePage(roomId, before)
+  const prompts = await roomPrompts(room.inboxOfUserId, userId, page.messages)
+  return prompts ? { ...page, prompts } : page
 }
 
 function streamResponse(workflowRunId: string, readable: ReadableStream, headers: Record<string, string>) {

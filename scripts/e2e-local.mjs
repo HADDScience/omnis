@@ -46,6 +46,9 @@ const env = {
   // 채용 지원서 입구 — CI 와 같은 시험 자리값(tests/feature/hr-applications.spec.ts)
   WEBSITE_CAREER_SECRET: "ci-only-career-secret",
   WEBSITE_CAREER_UPLOAD_KEY: "ci-only-career-upload-key",
+  // 옴니스가 먼저 묻기 — CI 와 같다. 받는 사람이 없으면 아무 일도 없다(tests/feature/omnis-proactive.spec.ts)
+  OMNIS_PROACTIVE: "on",
+  CRON_SECRET: "ci-only-cron-secret",
   BASE_URL: `http://localhost:${port}`,
 }
 let server

@@ -884,7 +884,7 @@ function RoomRow({
   onSwipe,
   ...actions
 }: { room: RoomListItem; draft?: string; active: boolean; swiped: SwipeSide | null; onSwipe: (side: SwipeSide | null) => void } & RowActions) {
-  const removal = roomRemoval(room.kind)
+  const removal = roomRemoval(room.kind, !!room.inbox)
   const manual = actions.folders.filter((f) => !f.rule)
   const startEntry = useStartRoomEntry()
   const openClientRoom = useOpenClientRoom()
@@ -1146,7 +1146,7 @@ function RoomMenuBody({
 }: { room: RoomListItem; ui: typeof CONTEXT_UI } & RowActions) {
   const manual = folders.filter((f) => !f.rule)
   const ruled = folders.filter((f) => f.rule && folderHasRoom(f, room))
-  const removal = roomRemoval(room.kind)
+  const removal = roomRemoval(room.kind, !!room.inbox)
   return (
     <>
       <ui.Item onClick={onFavorite} className="touch-target">

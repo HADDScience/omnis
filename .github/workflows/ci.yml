@@ -159,6 +159,10 @@ jobs:
       AI_SURVEY_ALLOW_USER_IDS: "*"
       # 로그인 코드 메일을 보내지 않고 파일로 떨군다(lib/mailer.ts, tests/feature/login-code.spec.ts). 운영 배포에서는 켜지지 않는다
       MAIL_OUTBOX_DIR: /tmp/omnis-mail-outbox
+      # 옴니스가 먼저 묻기(tests/feature/omnis-proactive.spec.ts) — 켜 두어도 받는 사람(AppSetting proactive.users)이 없으면 아무 일도 없다.
+      # 크론 비밀은 시험 전용 자리값이다. 운영 값은 Vercel 환경변수에만
+      OMNIS_PROACTIVE: "on"
+      CRON_SECRET: ci-only-cron-secret
 
     steps:
       - uses: actions/checkout@v4

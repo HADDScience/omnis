@@ -49,6 +49,8 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
         memberCount={loaded.room.memberCount ?? 1}
         busyBy={loaded.busyBy}
         initialQueue={loaded.queue}
+        initialPrompts={loaded.prompts}
+        inbox={loaded.room.inbox ?? false}
         muted={muted}
       />
     )

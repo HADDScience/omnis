@@ -174,12 +174,13 @@ export function chatPushPayload(input: {
 
 // ─── 옴니스 답 ───────────────────────────────────────────
 
-export type AgentPushKind = "answer" | "approval" | "limit"
+/** proactive — 옴니스가 먼저 묻는 말(lib/proactive). 제목은 「옴니스」, 본문은 질문 한 문장 또는 건수 */
+export type AgentPushKind = "answer" | "approval" | "limit" | "proactive"
 
 /** 옴니스 1:1 의 답 · 확인 카드 푸시. 제목은 대화 이름, 본문은 답 앞부분 또는 「확인이 필요해요」 */
 export function agentPushPayload(input: { roomId: string; roomName: string; kind: AgentPushKind; text?: string }): ChatPushPayload {
   const path = `/chat/${input.roomId}`
-  const title = `옴니스 · ${input.roomName || "새 대화"}`
+  const title = input.kind === "proactive" ? "옴니스" : `옴니스 · ${input.roomName || "새 대화"}`
   const body =
     input.kind === "approval"
       ? "확인이 필요해요 — 옴니스가 바꾸려는 내용을 보고 [확인] 을 눌러 주세요"

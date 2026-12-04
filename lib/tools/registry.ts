@@ -257,6 +257,10 @@ export const TOOL_POLICY = {
   // 질문 경로에는 넣지 않는다 — 옛 이름이 이미 질문 경로에 있어 같은 결과의 도구가 둘이 된다
   list_proposals: R_NO_ASK("옛 list_record_proposals · list_card_proposals 가 질문 경로에 있고 같은 글을 낸다 — 질문 경로 도구 수를 늘리지 않는다"),
   decide_proposal: { ...PW, ask: false, why: "판단은 사용자가 말했을 때만 — 옛 decide_record_proposal(W)처럼 질문 경로에는 열지 않는다" },
+  // 옴니스가 먼저 묻는 것(lib/proactive) — 내게 온 물음만 다룬다. 질문 경로는 여러 사람 앞에 답이 붙어 넣지 않는다
+  list_prompts: R_NO_ASK("나에게 온 물음만 보여 준다 — 질문 경로(여러 사람이 보는 답)에는 넣지 않는다"),
+  answer_prompt: { ...PW, ask: false, why: "카드 버튼과 같은 답 — 사용자가 말했을 때만, 질문 경로에는 열지 않는다" },
+  set_prompt_prefs: { ...PW, ask: false, why: "내 설정 — 사용자가 말했을 때만, 질문 경로에는 열지 않는다" },
 
   // ─── 옴니스 코어 일반 쓰기(P10) — lib/tools/defs-object-write.ts · plan-object-write.ts ───
   // run_action 은 감싼 기존 도구의 권한 · 확인을 그대로 지난다. 질문 경로에서는 감싼 도구가 미리보기로 열린 동작만(지우기 제외)

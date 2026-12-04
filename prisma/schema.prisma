@@ -124,6 +124,9 @@ model ChatRoom {
   /// 그래서 방 권한 · 목록 · 검색 · 첨부 · MCP 가 참여자 조건 그대로 공유 세션에도 맞는다. null 이면 개인 세션
   originRoomId  String?
   originRoom    ChatRoom?        @relation("SessionOrigin", fields: [originRoomId], references: [id], onDelete: SetNull)
+  /// 옴니스가 먼저 말 거는 방(2026-12-04, PR3) — 사람마다 하나. kind = OMNIS_DM, 값은 그 사람 id.
+  /// 이 방은 이름을 첫 질문으로 바꾸지 않고 「대화 삭제」 · 공유를 두지 않는다(lib/omnis-inbox.ts)
+  inboxOfUserId String?          @unique
   sessions      ChatRoom[]       @relation("SessionOrigin")
   messages      ChatMessage[]
   members       ChatRoomMember[]
@@ -3009,4 +3012,61 @@ enum AgentQueueStatus {
   WAITING
   SENT
   REMOVED
+}
+
+// ─── 옴니스가 먼저 말 거는 통로(PR3) — mydocs/plans/2026-12-04-omnis-proactive-pr3.md ─────────────────
+
+/// 옴니스가 먼저 거는 말 한 건(보낼 것 · 보낸 것 · 답). 값 목록은 lib/schemas/omnis-prompt.ts
+/// 사람 · 업무 id 칸에는 외래키를 두지 않는다 — 사람이나 업무가 지워져도 기록은 남는다
+model OmnisPrompt {
+  id           String    @id @default(uuid())
+  userId       String
+  kind         String
+  /// 같은 일로 두 번 묻지 않게 — 예 "confirm_done:<알림 id>:<미룬 시각>"
+  dedupeKey    String    @unique
+  /// notification | routing | review | proposal
+  refType      String
+  refId        String
+  /// { question, quote?: { text, messageId?, author?, at? }, options: [{ key, label }], taskId? }
+  payload      Json
+  /// 0 급함(바로) · 1 아침 묶음 앞 · 2 뒤
+  priority     Int       @default(1)
+  status       String    @default("queued")
+  /// 이 시각 전에는 보내지 않는다
+  sendAfter    DateTime  @default(now())
+  /// inbox | inline
+  surface      String    @default("inbox")
+  /// 옴니스 방에 남긴 글 — 카드를 그 글 아래에 그린다
+  messageId    String?
+  batchId      String?
+  sentAt       DateTime?
+  seenAt       DateTime?
+  answeredAt   DateTime?
+  answer       String?
+  answerData   Json?
+  /// button | text | tool
+  answeredVia  String?
+  snoozedUntil DateTime?
+  remindCount  Int       @default(0)
+  expiresAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([userId, status, sendAfter])
+  @@index([refType, refId])
+  @@index([messageId])
+}
+
+/// 사람 · 종류별 줄이기 상태. 행이 없으면 보통(level 0)
+model OmnisPromptPref {
+  userId        String
+  kind          String
+  /// 0 보통 · 1 이틀에 한 번 · 2 월요일만 · 3 멈춤(mutedUntil 이 없으면 사람이 끈 것)
+  level         Int       @default(0)
+  ignoredStreak Int       @default(0)
+  lastSentAt    DateTime?
+  mutedUntil    DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  @@id([userId, kind])
 }

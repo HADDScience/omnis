@@ -42,6 +42,8 @@ import { HomeSuggestionCards } from "./home-suggestions"
 import { ToolTrail } from "./tool-trail"
 import { RoomHeader } from "./room-header"
 import { SessionShareDialog } from "./session-share-dialog"
+import { PromptStack } from "./prompt-card"
+import type { PromptView } from "@/lib/schemas/omnis-prompt"
 import { RoomMuteButton } from "./room-mute-button"
 import { useChatUserId, useRoomListReload } from "./messenger-shell"
 import { useRoomListNudge } from "@/hooks/use-room-list-nudge"
@@ -86,6 +88,8 @@ export function OmnisRoom({
   isOwner = true,
   memberCount = 1,
   initialQueue = [],
+  initialPrompts = [],
+  inbox = false,
 }: {
   roomId: string | null
   roomName?: string
@@ -123,12 +127,18 @@ export function OmnisRoom({
   memberCount?: number
   /** 아직 보내지 않은 글(입력 큐) */
   initialQueue?: QueueItem[]
+  /** 옴니스가 먼저 물은 카드(lib/proactive) — 매단 글 아래에 그린다 */
+  initialPrompts?: PromptView[]
+  /** 옴니스가 먼저 말 거는 방 — 공유 · 대화 삭제를 두지 않는다 */
+  inbox?: boolean
 }) {
   const reloadList = useRoomListReload()
   const nudgeRoomList = useRoomListNudge()
   const [roomId, setRoomId] = useState(initialRoomId)
   const [messages, setMessages] = useState(initialMessages)
   const [cards, setCards] = useState(initialCards)
+  const [prompts, setPrompts] = useState(initialPrompts)
+  const changePrompt = useCallback((p: PromptView) => setPrompts((prev) => prev.map((x) => (x.id === p.id ? p : x))), [])
   const [tools, setTools] = useState(initialTools)
   const [draft, setDraft] = useState("")
   /** 보내는 중인 글 — 방 글에 그 질문(questionId)이 들어올 때까지 옅게 보인다 */
@@ -280,11 +290,12 @@ export function OmnisRoom({
     try {
       const res = await fetch(apiUrl(`/api/agent/rooms/${roomId}?before=${encodeURIComponent(messages[0].createdAt)}`), { cache: "no-store" })
       if (!res.ok) throw new Error()
-      const page = (await res.json()) as { messages: OmnisRoomMessage[]; tools: Record<string, ToolUse[]>; hasMore: boolean; stopped?: Record<string, string | null> }
+      const page = (await res.json()) as { messages: OmnisRoomMessage[]; tools: Record<string, ToolUse[]>; hasMore: boolean; stopped?: Record<string, string | null>; prompts?: PromptView[] }
       anchor.current = listRef.current?.scrollHeight ?? null
       setMessages((prev) => prependOlder(prev, page.messages))
       setTools((prev) => ({ ...page.tools, ...prev }))
       setStopped((prev) => ({ ...(page.stopped ?? {}), ...prev }))
+      if (page.prompts?.length) setPrompts((prev) => mergePrompts(page.prompts!, prev))
       setHasMore(page.hasMore)
     } catch {
       toast.error("앞의 대화를 불러오지 못했습니다")
@@ -320,6 +331,7 @@ export function OmnisRoom({
     // 위로 올려 받아 둔 앞 글은 남긴다(최근 페이지만 다시 받는다)
     setMessages((prev) => mergeLatest(prev, state.messages))
     setCards(state.cards)
+    if (state.prompts) setPrompts((prev) => mergePrompts(prev, state.prompts!))
     setTools((prev) => ({ ...prev, ...(state.tools ?? {}) }))
     // 최근 페이지의 질문은 서버 값으로 갈아 끼우고, 위로 올려 받아 둔 앞 질문의 값은 남긴다
     setStopped((prev) => {
@@ -776,6 +788,8 @@ export function OmnisRoom({
     }
     for (; ci < sortedCards.length; ci++) timeline.push({ kind: "card", card: sortedCards[ci], at: sortedCards[ci].createdAt })
   }
+  const promptsByMessage = new Map<string, PromptView[]>()
+  for (const p of prompts) if (p.messageId) promptsByMessage.set(p.messageId, [...(promptsByMessage.get(p.messageId) ?? []), p])
   const isNew = roomId === null && messages.length === 0
   const shownTitle = isNew ? "새 대화" : (roomName ?? (messages[0] ? messages[0].content.replace(/\s+/g, " ").slice(0, 30) : "옴니스"))
   let trailFor: string | null = null
@@ -793,7 +807,7 @@ export function OmnisRoom({
   }
 
   // ─── / 명령(lib/omnis-commands.ts) — 옴니스에 이미 있는 기능만 잇는다 ───
-  const available = new Set<OmnisCommandKey>(OMNIS_COMMANDS.map((c) => c.key).filter((k) => (k === "delete" ? !!roomId : true)))
+  const available = new Set<OmnisCommandKey>(OMNIS_COMMANDS.map((c) => c.key).filter((k) => (k === "delete" ? !!roomId && !inbox : true)))
   const commands = matchCommands(draft, available)
   const commandIndex = commands?.length ? Math.min(commandActive, commands.length - 1) : 0
   function runCommand(c: OmnisCommand) {
@@ -888,7 +902,7 @@ export function OmnisRoom({
           actions={
             roomId ? (
               <>
-                {shareInfo.isOwner && (
+                {shareInfo.isOwner && !inbox && (
                   // 머리줄의 다른 단추(알림 끄기)와 같은 크기 · 같은 누르는 자리(폰 44px)
                   <Button
                     variant="ghost"
@@ -909,7 +923,7 @@ export function OmnisRoom({
         />
       )}
 
-      {roomId && shareInfo.isOwner && (
+      {roomId && shareInfo.isOwner && !inbox && (
         <SessionShareDialog
           roomId={roomId}
           open={shareOpen}
@@ -990,9 +1004,10 @@ export function OmnisRoom({
                 trail = tools[trailFor] ?? []
                 trailFor = null
               }
+              const attached = m.fromOmnis ? promptsByMessage.get(m.id) : undefined
               return m.fromOmnis ? (
+                <Fragment key={row.key}>
                 <OmnisMessage
-                  key={row.key}
                   message={m}
                   fresh={fresh}
                   tools={trail}
@@ -1002,7 +1017,7 @@ export function OmnisRoom({
                     roomName: shownTitle,
                     anchor: !embedded,
                     // 답 공유 창의 「이 대화를 공유하기」 — 주인에게만
-                    onShareSession: roomId && shareInfo.isOwner ? () => setShareOpen(true) : undefined,
+                    onShareSession: roomId && shareInfo.isOwner && !inbox ? () => setShareOpen(true) : undefined,
                     // 같은 질문을 대화 끝에 다시 묻는다 — 앞 답은 그대로 남는다. 답을 받는 중에는 묻지 않는다
                     onRegenerate: (() => {
                       const q = lastQuestion
@@ -1010,6 +1025,8 @@ export function OmnisRoom({
                     })(),
                   }}
                 />
+                {attached && <PromptStack prompts={attached} onChange={changePrompt} />}
+                </Fragment>
               ) : isPeer(m, userId) ? (
                 <Fragment key={row.key}>
                   {before}
@@ -1423,4 +1440,13 @@ export function Composer({
       onKeyIntercept={onKeyIntercept}
     />
   )
+}
+
+/** 카드 합치기 — 새로 받은 값이 이긴다, 순서는 앞 목록 그대로에 새 것을 뒤에 */
+function mergePrompts(base: PromptView[], incoming: PromptView[]): PromptView[] {
+  const byId = new Map(incoming.map((p) => [p.id, p]))
+  const out = base.map((p) => byId.get(p.id) ?? p)
+  const seen = new Set(base.map((p) => p.id))
+  for (const p of incoming) if (!seen.has(p.id)) out.push(p)
+  return out
 }

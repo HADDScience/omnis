@@ -265,7 +265,9 @@ export function filterRooms<T extends { name: string; slug?: string; preview: st
  */
 export type RoomRemoval = "delete" | "hide" | "leave"
 
-export function roomRemoval(kind: RoomKind): RoomRemoval | null {
+export function roomRemoval(kind: RoomKind, inbox = false): RoomRemoval | null {
+  // 옴니스가 먼저 말 거는 방은 지우지 않는다 — 지우면 다음 물음이 보이지 않는 방에 쌓인다. 알림 끄기만 둔다
+  if (inbox) return null
   if (kind === "OMNIS_DM") return "delete"
   if (kind === "DM") return "hide"
   if (kind === "GROUP") return "leave"
