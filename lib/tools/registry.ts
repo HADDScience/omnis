@@ -258,6 +258,11 @@ export const TOOL_POLICY = {
   list_proposals: R_NO_ASK("옛 list_record_proposals · list_card_proposals 가 질문 경로에 있고 같은 글을 낸다 — 질문 경로 도구 수를 늘리지 않는다"),
   decide_proposal: { ...PW, ask: false, why: "판단은 사용자가 말했을 때만 — 옛 decide_record_proposal(W)처럼 질문 경로에는 열지 않는다" },
 
+  // ─── 옴니스 코어 일반 쓰기(P10) — lib/tools/defs-object-write.ts · plan-object-write.ts ───
+  // run_action 은 감싼 기존 도구의 권한 · 확인을 그대로 지난다. 질문 경로에서는 감싼 도구가 미리보기로 열린 동작만(지우기 제외)
+  propose_object: { ...PW, ask: false, why: "근거 글을 부른 사람의 권한으로 읽어 제안을 만든다 — 질문 경로의 답은 여러 사람이 볼 수 있는 자리에 붙는다" },
+  run_action: PW,
+
   // ─── 웹 — 공개 웹 검색 · 페이지 읽기(lib/tools/defs-web.ts). 다른 읽기 도구와 같다: 순서 · 권한 예외 없음 ───
   // 「핵심 + 검색」 에서는 늘 싣는다(CORE) — search_knowledge 처럼 어느 질문에나 쓰이는 도구라, 도구 설명 임베딩 순위로는
   // 상위 N 에 들지 못했다(로컬 복제본 2026-12-02: 「우편번호」「인터넷에서 찾아봐」「본사 주소」「최신 논문」 에서 28~70위 / 112)

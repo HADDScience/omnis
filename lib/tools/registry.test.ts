@@ -307,6 +307,8 @@ const PROPOSAL_READ_NO_ASK = ["list_proposals"]
 /** 웹 검색 · 페이지 읽기 — 다른 읽기 도구와 같다(MCP · 앱 AI · 질문 경로) */
 const WEB_READ = ["web_search", "web_fetch"]
 const PROPOSAL_WRITE = ["decide_proposal"]
+// 옴니스 코어 P10 — 일반 쓰기
+const CORE_WRITE = ["propose_object", "run_action"]
 // 2026-11-27 첫 화면 「지금 할 일」 제안 — 화면 카드와 같은 것(lib/home-suggestions)
 const HOME_READ = ["home_suggestions"]
 const GRANT_WRITE = [
@@ -367,6 +369,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...B7_WRITE,
       ...GRANT_WRITE,
       ...PROPOSAL_WRITE,
+      ...CORE_WRITE,
     ])
   )
   assert.deepEqual(

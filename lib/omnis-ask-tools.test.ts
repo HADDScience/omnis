@@ -27,6 +27,8 @@ const WRITE_TOOLS = [
   "update_certification", "add_certification", "update_grant_decision", "add_grant_decision", "remove_grant_decision",
   // 옴니스 코어 제안 판단(P7)
   "decide_proposal",
+  // 옴니스 코어 일반 쓰기(P10) — run_action 은 질문 경로에 미리보기로만
+  "propose_object", "run_action",
 ]
 
 test("질문 경로에 쓰기 도구가 없다", () => {

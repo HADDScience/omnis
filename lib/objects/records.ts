@@ -30,6 +30,9 @@ export const EVIDENCE_SOURCE_KINDS = [
 ] as const
 export type EvidenceSourceKind = (typeof EVIDENCE_SOURCE_KINDS)[number]
 
+/** Proposal.trigger — propose_object 로 올린 제안. 자동 반영 실적에 세지 않는다 */
+export const PROPOSE_TRIGGER = "propose_object"
+
 /** Evidence.quote 최대 길이(결정 기록 Q7) */
 export const QUOTE_MAX = 300
 

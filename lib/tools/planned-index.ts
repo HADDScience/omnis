@@ -19,13 +19,14 @@ import { GRANT_READ_NAMES, type GrantReadName } from "./defs-grants"
 import { GRANT_PLANNERS, runGrantRead } from "./plan-grants"
 import { OBJECT_READ_NAMES, type ObjectReadName } from "./defs-objects"
 import { runObjectRead } from "./plan-objects"
+import { OBJECT_WRITE_PLANNERS } from "./plan-object-write"
 import { PROPOSAL_PLANNERS, proposalsListText } from "./plan-proposals"
 import { WEB_READ_NAMES, type WebReadName } from "./defs-web"
 import { runWebRead } from "./plan-web"
 
 type Reader = (args: Record<string, unknown>, caller: Caller) => Promise<{ text: string } | { error: string }>
 
-const PLANNERS: Record<string, Planner> = { ...WORK_PLANNERS, ...CRM_MORE_PLANNERS, ...CARD_PLANNERS, ...ADMIN_PLANNERS, ...IP_MORE_PLANNERS, ...WEBSITE_PLANNERS, ...FILE_PLANNERS, ...GRANT_PLANNERS, ...PROPOSAL_PLANNERS }
+const PLANNERS: Record<string, Planner> = { ...WORK_PLANNERS, ...CRM_MORE_PLANNERS, ...CARD_PLANNERS, ...ADMIN_PLANNERS, ...IP_MORE_PLANNERS, ...WEBSITE_PLANNERS, ...FILE_PLANNERS, ...GRANT_PLANNERS, ...PROPOSAL_PLANNERS, ...OBJECT_WRITE_PLANNERS }
 
 const READERS: Record<string, Reader> = Object.fromEntries([
   ...WORK_READ_NAMES.map((n) => [n, (args: Record<string, unknown>, caller: Caller) => runWorkRead(n as WorkReadName, args, caller)] as const),

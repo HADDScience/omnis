@@ -12,6 +12,7 @@ import { groupKeyOf, groupStats, type Decision, type GroupStats } from "./auto-a
 import type { AutoApplyRule } from "./define"
 import { evidenceVisibility, needsWidenOf, type EvidenceDraft } from "./evidence"
 import { getObjectType } from "./index"
+import { PROPOSE_TRIGGER } from "./records"
 import { ACTOR_SETTING } from "../import-actor"
 import { mergeVisibility, type AuthorKind, type ProposalOp } from "./records"
 
@@ -124,7 +125,8 @@ export async function setActor(tx: Prisma.TransactionClient, kind: Extract<Autho
 /** 한 유형의 판단(새 표) + 옛 표에 남은 판단 */
 export async function loadDecisions(typeKey: string, legacy?: () => Promise<Decision[]>): Promise<Decision[]> {
   const rows = await prisma.proposal.findMany({
-    where: { typeKey, status: { in: ["accepted", "rejected", "auto_applied"] } },
+    // propose_object 로 올린 것은 빼고 센다 — 사람이 시켜 올린 제안으로 채팅 분류의 자동 반영이 켜지지 않게
+    where: { typeKey, status: { in: ["accepted", "rejected", "auto_applied"] }, trigger: { not: PROPOSE_TRIGGER } },
     select: { autoGroup: true, status: true, edited: true, revertedAt: true, decidedAt: true },
   })
   const mine: Decision[] = rows.map((r) => ({ group: r.autoGroup ?? "", status: r.status as Decision["status"], edited: r.edited, revertedAt: r.revertedAt, decidedAt: r.decidedAt }))
