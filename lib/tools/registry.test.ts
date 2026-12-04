@@ -304,6 +304,9 @@ const GRANT_READ = ["list_grant_decisions", "search_grant_notices", "grant_bonus
 const CORE_READ_NO_ASK = ["describe_type", "list_objects", "get_object"]
 /** 옴니스 코어 제안(P7) — 옛 이름이 질문 경로에 있어 새 이름은 넣지 않는다 */
 const PROPOSAL_READ_NO_ASK = ["list_proposals"]
+/** 옴니스가 먼저 묻는 것 — 내게 온 물음만, 질문 경로 밖 */
+const PROMPT_READ_NO_ASK = ["list_prompts"]
+const PROMPT_WRITE = ["answer_prompt", "set_prompt_prefs"]
 /** 웹 검색 · 페이지 읽기 — 다른 읽기 도구와 같다(MCP · 앱 AI · 질문 경로) */
 const WEB_READ = ["web_search", "web_fetch"]
 const PROPOSAL_WRITE = ["decide_proposal"]
@@ -352,6 +355,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...HOME_READ,
       ...CORE_READ_NO_ASK,
       ...PROPOSAL_READ_NO_ASK,
+      ...PROMPT_READ_NO_ASK,
       ...WEB_READ,
     ])
   )
@@ -369,6 +373,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...B7_WRITE,
       ...GRANT_WRITE,
       ...PROPOSAL_WRITE,
+      ...PROMPT_WRITE,
       ...CORE_WRITE,
     ])
   )

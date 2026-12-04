@@ -15,6 +15,9 @@ import { MyShortcuts } from "@/components/settings/my-shortcuts"
 import { SurveyEntryCard } from "@/components/settings/survey-entry-card"
 import { PushNotifications } from "@/components/settings/push-notifications"
 import { NotificationKinds } from "@/components/settings/notification-kinds"
+import { PromptKinds } from "@/components/settings/prompt-kinds"
+import { receivesProactive } from "@/lib/proactive/config"
+import { promptPrefs } from "@/lib/proactive/store"
 import { GeneralSettings } from "@/components/settings/general-settings"
 import { auth } from "@/lib/auth"
 import { currentAppVersion } from "@/lib/app-version"
@@ -57,6 +60,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const updates = appUpdates()
   const survey = user?.id && surveyAllowed(user.id) ? await surveyEntryFor(user.id) : null
   // 채용 담당에게만 지원서함 입구 — 담당이 아니면 있다는 것도 보이지 않는다(lib/hr/reviewers.ts)
+  // 옴니스가 먼저 묻는 것 — 꺼져 있으면 DB 를 읽지 않는다(receivesProactive 가 env 를 먼저 본다)
+  const promptKinds = user?.id && (await receivesProactive(user.id)) ? await promptPrefs(user.id) : null
   const hrNew = (await isHrReviewer(user?.id)) ? await prisma.jobApplication.count({ where: { stage: "RECEIVED", purgedAt: null } }) : null
 
   return (
@@ -131,6 +136,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <TabsContent value="notify" className="mt-3 flex flex-col gap-4">
             <PushNotifications />
             <NotificationKinds />
+            {promptKinds && <PromptKinds initial={promptKinds} />}
           </TabsContent>
           <TabsContent value="usage" className="mt-3">
             {user?.id ? <AiCostUsage userId={user.id} isAdmin={role === "ADMIN"} /> : null}

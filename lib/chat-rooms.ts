@@ -83,6 +83,8 @@ export interface RoomListItem {
   sharedFrom?: string
   /** 마지막 글이 옴니스의 시스템 글(맨 앞 🤖 표식)이다 — 목록은 미리보기 앞에 옴니스 아이콘(표식은 미리보기 글에서 뗀다) */
   previewByOmnis?: boolean
+  /** 옴니스가 먼저 말 거는 방(lib/omnis-inbox.ts) — 지우기 · 숨기기를 두지 않는다 */
+  inbox?: true
 }
 
 export interface RoomList {
@@ -272,7 +274,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
       orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
       take: 100,
       select: {
-        id: true, kind: true, name: true, dmKey: true, createdAt: true, lastMessageAt: true,
+        id: true, kind: true, name: true, dmKey: true, createdAt: true, lastMessageAt: true, inboxOfUserId: true,
         // 공유 세션(@옴니스)이면 연 방 — 「공유됨 · 방 이름」. 1:1 은 상대 이름이라 참여자도 읽는다
         originRoom: { select: { kind: true, name: true, dmKey: true, members: { select: { user: { select: { id: true, name: true } } } } } },
         // 사람 공유로 받은 세션은 「공유됨 · 주인님」 — 주인은 인계로 바뀔 수 있다(lib/omnis-session-share.ts)
@@ -328,6 +330,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
       muted: false,
       ...(r.kind === "GROUP" ? { memberCount: people.length, faceNames: groupFaceNames(people, userId) } : {}),
       ...(r.kind === "OMNIS_DM" ? { ...sharedFromOf(r, userId), ...omnisFaceNames(people, userId, r.createdById) } : {}),
+      ...(r.inboxOfUserId ? { inbox: true as const } : {}),
     }
     if (hiddenFromList(item, hidden.get(item.key) ?? null)) continue
     if (r.kind === "OMNIS_DM") omnis.push(item)

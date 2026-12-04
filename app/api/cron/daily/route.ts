@@ -17,7 +17,8 @@ import { IS_DEMO } from "@/lib/demo"
 import { importGovgrants } from "@/lib/govgrants-sync"
 
 /**
- * 하루 한 번 도는 일을 모두 여기서 차례로 한다 (`vercel.json` 의 crons 는 이것 하나).
+ * 하루 한 번 도는 일을 모두 여기서 차례로 한다.
+ * (예외: 평일 아침 `/api/cron/morning` — 옴니스가 먼저 묻는 말. 새벽에 푸시가 가지 않게 따로 둔다. OMNIS_PROACTIVE 가 off 면 DB 를 깨우지 않고 끝난다)
  *
  * **크론을 하나로 두는 것이 핵심이다.** Neon 은 마지막 질의 5분 뒤에 자고, 한 번 깨면 최소 5분이 든다.
  * 크론이 둘이면 하루 두 번 깨운다. 시각을 붙여 두어도 소용없다 — Hobby 크론은 지정한 시(hour) 안

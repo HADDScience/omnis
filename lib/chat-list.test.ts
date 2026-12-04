@@ -232,6 +232,8 @@ test("방 종류별 밀기 동작 — 옴니스 삭제 · 사람 1:1 숨기기 �
   assert.equal(roomRemoval("GROUP"), "leave")
   assert.equal(roomRemoval("COMPANY"), null)
   assert.equal(roomRemoval("TASK"), null)
+  // 옴니스가 먼저 말 거는 방은 지우지 않는다
+  assert.equal(roomRemoval("OMNIS_DM", true), null)
 })
 
 test("숨김은 옴니스 1:1 · 사람 1:1 에만 (거부되어야 하는 경우: 전사방 · 업무방 · 단톡방)", () => {
