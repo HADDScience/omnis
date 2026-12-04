@@ -1,0 +1,78 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { FLAG_DEFS, PEOPLE_DEFS, effectiveEnv, flagDef, peopleDef, resolveFlag, resolvePeople } from "./flags-rules"
+import { classifyConfig } from "./objects/classify/config"
+import { collectMode } from "./objects/collect/config"
+import { surveyAllowed } from "./ai-survey/access"
+
+const def = (k: string) => flagDef(k)!
+
+test("저장값도 환경변수도 없으면 지금 동작 그대로 — 넷은 off, 읽는 곳은 company, 카드 자동 반영은 auto", () => {
+  const got = Object.fromEntries(FLAG_DEFS.map((d) => [d.key, resolveFlag(d, undefined, {}).value]))
+  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", CARD_AUTO_APPLY: "auto" })
+  for (const d of FLAG_DEFS) assert.equal(resolveFlag(d, undefined, {}).source, "default")
+})
+
+test("환경변수만 있으면 그 값 — 대소문자 · 공백은 지금 파서처럼 너그럽게", () => {
+  const s = resolveFlag(def("OMNIS_CLASSIFY"), undefined, { OMNIS_CLASSIFY: " DRY " })
+  assert.equal(s.value, "dry")
+  assert.equal(s.source, "env")
+  assert.equal(resolveFlag(def("OMNIS_CLASSIFY_SOURCES"), undefined, { OMNIS_CLASSIFY_SOURCES: "omnis, company" }).value, "company,omnis")
+})
+
+test("저장값이 있으면 환경변수보다 먼저 — 끄는 쪽도", () => {
+  const s = resolveFlag(def("OMNIS_COLLECT"), "off", { OMNIS_COLLECT: "on" })
+  assert.equal(s.value, "off")
+  assert.equal(s.source, "setting")
+  assert.equal(s.envValue, "on")
+  assert.equal(s.envSource, "env")
+  assert.equal(resolveFlag(def("OMNIS_PROACTIVE"), "on", {}).value, "on")
+})
+
+test("거부: 고를 수 없는 저장값 · 환경변수는 무시하고 다음으로 — 「1」 은 켜짐이 아니다(지금 파서와 같음)", () => {
+  assert.equal(resolveFlag(def("OMNIS_PROACTIVE"), "yes", {}).value, "off")
+  assert.equal(resolveFlag(def("OMNIS_PROACTIVE"), 1, { OMNIS_PROACTIVE: "on" }).value, "on")
+  assert.equal(resolveFlag(def("OMNIS_PROACTIVE"), null, { OMNIS_PROACTIVE: "1" }).source, "default")
+  assert.equal(resolveFlag(def("CARD_AUTO_APPLY"), "dry", { CARD_AUTO_APPLY: "maybe" }).value, "auto")
+})
+
+test("환경변수 값마다 고른 값이 지금 파서의 결과와 같다 — 옮겨도 동작이 바뀌지 않는다", () => {
+  for (const raw of [undefined, "", "on", "ON", "dry", "off", "1", "true", " on "]) {
+    const env = { OMNIS_CLASSIFY: raw, OMNIS_COLLECT: raw }
+    const eff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, env)), [], env)
+    assert.equal(classifyConfig(eff).mode, classifyConfig(env).mode, `classify ${raw}`)
+    assert.equal(collectMode(eff.OMNIS_COLLECT), collectMode(raw), `collect ${raw}`)
+  }
+  for (const raw of [undefined, "company", "omnis", "company,omnis", "x,omnis", "zzz"]) {
+    const env = { OMNIS_CLASSIFY_SOURCES: raw }
+    const eff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, env)), [], env)
+    assert.deepEqual(classifyConfig(eff).sources, classifyConfig(env).sources, `sources ${raw}`)
+  }
+})
+
+test("사람 대상: 저장값 → 환경변수 → 아무도 없음", () => {
+  const survey = peopleDef("ai_survey.users")!
+  assert.deepEqual(resolvePeople(survey, undefined, {}), { key: "ai_survey.users", label: survey.label, ids: [], all: false, source: "default", envIds: [], envAll: false, allowAll: true })
+  const fromEnv = resolvePeople(survey, undefined, { AI_SURVEY_ALLOW_USER_IDS: "u1, u2" })
+  assert.deepEqual([fromEnv.ids, fromEnv.source], [["u1", "u2"], "env"])
+  const stored = resolvePeople(survey, ["u3"], { AI_SURVEY_ALLOW_USER_IDS: "*" })
+  assert.deepEqual([stored.ids, stored.all, stored.source, stored.envAll], [["u3"], false, "setting", true])
+  assert.equal(resolvePeople(survey, ["*"], {}).all, true)
+})
+
+test("거부: 전원을 못 고르는 대상은 「*」 를 사람으로도 전원으로도 받지 않는다 · 배열이 아니면 저장값 없음", () => {
+  const pro = peopleDef("proactive.users")!
+  const s = resolvePeople(pro, ["*", "u1"], {})
+  assert.deepEqual([s.all, s.ids], [false, ["u1"]])
+  assert.equal(resolvePeople(pro, { ids: ["u1"] }, {}).source, "default")
+})
+
+test("설문 대상은 지금 파서(surveyAllowed)로 그대로 읽힌다 — 저장값이 환경변수를 덮는다", () => {
+  const env = { AI_SURVEY_ALLOW_USER_IDS: "*" }
+  const people = PEOPLE_DEFS.map((d) => resolvePeople(d, d.key === "ai_survey.users" ? ["u1"] : undefined, env))
+  const eff = effectiveEnv([], people, env)
+  assert.equal(surveyAllowed("u1", eff), true)
+  assert.equal(surveyAllowed("u2", eff), false)
+  const none = effectiveEnv([], PEOPLE_DEFS.map((d) => resolvePeople(d, undefined, {})), {})
+  assert.equal(surveyAllowed("u1", none), false)
+})

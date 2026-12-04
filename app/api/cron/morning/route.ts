@@ -26,7 +26,7 @@ export async function GET(req: Request) {
   const given = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim()
   if (!given || !secretMatches(given, expected)) return NextResponse.json({ error: "forbidden" }, { status: 401 })
 
-  if (!proactiveOn()) return NextResponse.json({ ok: true, skipped: "off" })
+  if (!(await proactiveOn())) return NextResponse.json({ ok: true, skipped: "off" })
   const r = await runMorning()
   console.log(`[cron/morning] 넣음 ${r.queued} · 무시 ${r.ignored} · 다시 ${r.resumed} · 거둠 ${r.dropped} · 보냄 ${r.sent.map((s) => s.count).join("+") || 0}`, r.errors)
   return NextResponse.json({ ok: r.errors.length === 0, ...r, sent: r.sent.length })

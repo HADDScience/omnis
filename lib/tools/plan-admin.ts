@@ -9,6 +9,8 @@ import { BASIS_LABEL } from "@/lib/company-context"
 import { loadBudget, saveBudget } from "@/lib/ai-budget"
 import { configuredRecipientIds, saveRecipientIds } from "@/lib/notify-recipients"
 import { SaveBudgetSchema } from "@/lib/schemas/ai-budget"
+import { loadFlags, setFlag, setPeople } from "@/lib/flags"
+import { SOURCE_LABEL, flagDef, flagValueLabel, peopleDef } from "@/lib/flags-rules"
 import { FEATURE_STATUS_LABEL, changeFeatureStatus, featureForReply, isFeatureStatus, listFeatureRequests, parseDoneNotice, submitFeatureRequest } from "@/lib/feature-requests"
 import { feedbackReply, feedbackRequest } from "@/lib/feedback"
 import { canSeeSurveyResults, loadSurveyResults } from "@/lib/ai-survey/results"
@@ -61,6 +63,21 @@ export async function runAdminRead(name: AdminReadName, args: Record<string, unk
           `사람마다 하루 ${won(b.userDailyKrw)} · 회사 월 ${won(b.monthlyKrw)}`,
           Object.keys(b.users).length ? `사람별 예외: ${Object.entries(b.users).map(([id, k]) => `${names.get(id) ?? id} ${won(k)}`).join(", ")}` : "사람별 예외 없음",
           `알림 받는 사람: ${recipients.length ? recipients.map((id) => names.get(id) ?? id).join(", ") : "(지정 없음 — 알림 이메일과 같은 계정)"}`,
+        ].join("\n"),
+      }
+    }
+    case "get_flags": {
+      if (!isAdmin(caller)) return { error: ADMIN_ONLY }
+      const { flags, people } = await loadFlags()
+      const ids = [...new Set(people.flatMap((p) => [...p.ids, ...p.envIds]))]
+      const names = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
+      const who = (all: boolean, list: string[]) => (all ? "전원" : list.length ? list.map((id) => names.get(id) ?? id).join(", ") : "아무도 없음")
+      return {
+        text: [
+          "기능 스위치 — 바꾸기는 set_flag(flag, value). 값 순서: 관리자 설정 → 환경변수 → 기본값",
+          ...flags.map((f) => `- ${f.key} · ${f.label}: ${flagValueLabel(f, f.value)} · ${SOURCE_LABEL[f.source]}${f.source === "setting" ? ` (지우면 ${flagValueLabel(f, f.envValue)} · ${SOURCE_LABEL[f.envSource]})` : ""} · 고를 수 있는 값 ${f.values.join(" · ")}`),
+          "사람 대상 — 바꾸기는 set_flag(flag, people)",
+          ...people.map((p) => `- ${p.key} · ${p.label}: ${who(p.all, p.ids)} · ${SOURCE_LABEL[p.source]}${p.allowAll ? " · 전원 가능(\"*\")" : ""}`),
         ].join("\n"),
       }
     }
@@ -296,6 +313,60 @@ const planBudget: Planner = async (args, caller) => {
   }
 }
 
+const planFlag: Planner = async (args, caller) => {
+  const T = "기능 스위치 바꾸기"
+  const key = str(args.flag)
+  if (!isAdmin(caller)) return blocked(T, key || "기능 스위치", ADMIN_ONLY)
+  const reset = args.reset === true
+  const { flags, people } = await loadFlags()
+  const fd = flagDef(key)
+  const risk = "저장하는 즉시(다른 서버는 30초 안에) 모든 사람에게 적용됩니다. 활동 기록에 남습니다."
+  if (fd) {
+    const now = flags.find((f) => f.key === key)!
+    const value = reset ? null : str(args.value).toLowerCase()
+    if (value !== null && !fd.values.includes(value)) return blocked(T, fd.label, `값은 ${fd.values.join(" · ")} 중 하나입니다`)
+    const after = value === null ? `${flagValueLabel(now, now.envValue)} · ${SOURCE_LABEL[now.envSource]}` : flagValueLabel(now, value)
+    const same = value === null ? now.source !== "setting" : now.source === "setting" && now.value === value
+    return {
+      title: T, target: `${fd.label} (${key})`, risk,
+      changes: [{ label: fd.label, before: `${flagValueLabel(now, now.value)} · ${SOURCE_LABEL[now.source]}`, after }],
+      ...(same ? { problem: "바뀌는 것이 없습니다" } : {}),
+      run: async () => {
+        const r = await setFlag(key, value, caller.userId)
+        return r.ok ? { ok: true, text: `바꿨습니다: ${fd.label} ${r.before} → ${r.after}` } : { ok: false, error: r.error }
+      },
+    }
+  }
+  const pd = peopleDef(key)
+  if (!pd) return blocked(T, key || "기능 스위치", "모르는 스위치입니다 — get_flags 로 키를 확인하세요")
+  const now = people.find((p) => p.key === key)!
+  let next: { ids: string[]; all: boolean } | null = null
+  if (!reset) {
+    if (!Array.isArray(args.people)) return blocked(T, pd.label, "people(정식 이름들) 또는 reset=true 가 필요합니다")
+    const raw = args.people.map(String).map((s) => s.trim()).filter(Boolean)
+    const all = raw.includes("*")
+    if (all && !pd.allowAll) return blocked(T, pd.label, "이 대상에는 전원(*)을 고를 수 없습니다")
+    const { findUsers } = await import("@/lib/omnis-mcp")
+    const { ids, missing } = await findUsers(raw.filter((s) => s !== "*"))
+    if (missing.length) return blocked(T, pd.label, `모르는 이름: ${missing.join(", ")} — list_members 로 확인하세요`)
+    next = { ids: all ? [] : ids, all }
+  }
+  const allIds = [...new Set([...now.ids, ...now.envIds, ...(next?.ids ?? [])])]
+  const names = new Map((await prisma.user.findMany({ where: { id: { in: allIds } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
+  const who = (all: boolean, list: string[]) => (all ? "전원" : list.length ? list.map((id) => names.get(id) ?? id).join(", ") : "아무도 없음")
+  const after = next ? who(next.all, next.ids) : `${who(now.envAll, now.envIds)} · ${SOURCE_LABEL[now.envIds.length || now.envAll ? "env" : "default"]}`
+  const same = next ? now.source === "setting" && now.all === next.all && now.ids.length === next.ids.length && next.ids.every((id) => now.ids.includes(id)) : now.source !== "setting"
+  return {
+    title: T, target: `${pd.label} (${key})`, risk,
+    changes: [{ label: pd.label, before: `${who(now.all, now.ids)} · ${SOURCE_LABEL[now.source]}`, after }],
+    ...(same ? { problem: "바뀌는 것이 없습니다" } : {}),
+    run: async () => {
+      const r = await setPeople(key, next, caller.userId)
+      return r.ok ? { ok: true, text: `바꿨습니다: ${pd.label} ${r.before} → ${r.after}` } : { ok: false, error: r.error }
+    },
+  }
+}
+
 const planFeatureStatus: Planner = async (args, caller) => {
   const T = "기능 요청 상태"
   if (!isAdmin(caller)) return blocked(T, str(args.request), ADMIN_ONLY)
@@ -449,6 +520,7 @@ export const ADMIN_PLANNERS: Record<AdminWriteName, Planner> = {
   delete_company_year: planDeleteYear,
   set_calendar_audience: planAudience,
   set_ai_budget: planBudget,
+  set_flag: planFlag,
   set_feature_status: planFeatureStatus,
   send_feedback: planFeedback,
   change_application_stage: planApplicationStage,

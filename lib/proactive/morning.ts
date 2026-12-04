@@ -123,7 +123,7 @@ async function sendBatch(userId: string, now: Date, limits: ProactiveLimits): Pr
 
 export async function runMorning(now = new Date()): Promise<MorningResult> {
   const out: MorningResult = { queued: 0, ignored: 0, resumed: 0, dropped: 0, sent: [], errors: [] }
-  if (!proactiveOn()) return { ...out, skipped: "off" }
+  if (!(await proactiveOn())) return { ...out, skipped: "off" }
   const users = await proactiveUsers()
   if (users.length === 0) return { ...out, skipped: "no_users" }
   const limits = await proactiveLimits()

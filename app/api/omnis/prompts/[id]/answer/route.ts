@@ -12,7 +12,7 @@ export const runtime = "nodejs"
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth()
   if (!session?.user?.id) return apiError(401, "인증 필요")
-  if (!proactiveOn()) return apiError(404, "꺼져 있습니다")
+  if (!(await proactiveOn())) return apiError(404, "꺼져 있습니다")
   const body = await parseJson(req)
   const parsed = AnswerBodySchema.safeParse(body)
   if (!parsed.success) return apiError(400, "잘못된 답입니다")

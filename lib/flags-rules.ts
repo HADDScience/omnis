@@ -1,0 +1,131 @@
+// 기능 스위치 — 정의와 값 고르기(순수, prisma 없음). DB 쪽은 lib/flags.ts.
+// 값 순서: AppSetting(관리자 화면 · 도구, 재배포 없음) → 지금 환경변수 → 기본값(지금 동작 그대로 — 대부분 off).
+// 계획: mydocs/plans/2026-12-04-remote-flags.md
+
+/** 값 하나를 고르는 스위치. key 는 예전 환경변수 이름 그대로 — 쓰는 쪽 파서(classifyConfig · collectMode …)가 그대로 읽는다 */
+export interface FlagDef {
+  key: string
+  label: string
+  values: readonly string[]
+  /** 저장값 · 환경변수가 없을 때 — 지금 동작과 같아야 한다 */
+  fallback: string
+  /** 값마다 짧은 이름(화면 · 도구) */
+  valueLabels: Record<string, string>
+  /** 환경변수 글을 고를 수 있는 값으로 바꾼다. 못 바꾸면 null(→ 기본값) */
+  normalize?: (raw: string) => string | null
+}
+
+/** 사람 단위 대상 — 사람 id 목록. allowAll 이면 "*"(전원)도 된다 */
+export interface PeopleDef {
+  key: string
+  label: string
+  /** AppSetting 키 */
+  setting: string
+  /** 저장값이 없을 때 읽는 환경변수(쉼표 · 공백으로 나눈 id). 없으면 아무도 없음 */
+  env: string | null
+  allowAll: boolean
+}
+
+const MODE3 = { off: "끔", dry: "기록만", on: "켬" }
+
+export const FLAG_DEFS: readonly FlagDef[] = [
+  { key: "OMNIS_PROACTIVE", label: "옴니스가 먼저 묻기", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
+  { key: "OMNIS_CLASSIFY", label: "새벽 분류", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
+  {
+    key: "OMNIS_CLASSIFY_SOURCES",
+    label: "분류가 읽는 곳",
+    values: ["company", "company,omnis"],
+    fallback: "company",
+    valueLabels: { company: "전사방", "company,omnis": "전사방 + 옴니스 1:1 본인 글" },
+    // classifySources 와 같은 규칙 — 모르는 이름은 버리고 company 는 늘 넣는다
+    normalize: (raw) => (raw.split(",").map((s) => s.trim().toLowerCase()).includes("omnis") ? "company,omnis" : "company"),
+  },
+  { key: "OMNIS_COLLECT", label: "글마다 처리", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
+  // 없으면 auto(채택률로 정한다) — 지금 동작. off · on 만 강제
+  { key: "CARD_AUTO_APPLY", label: "카드 제안 자동 반영", values: ["auto", "on", "off"], fallback: "auto", valueLabels: { auto: "채택률로", on: "늘 자동", off: "늘 확인" } },
+]
+
+export const PEOPLE_DEFS: readonly PeopleDef[] = [
+  { key: "proactive.users", label: "옴니스가 먼저 묻는 사람", setting: "proactive.users", env: null, allowAll: false },
+  { key: "ai_survey.users", label: "AI 활용 설문 대상", setting: "flag.AI_SURVEY_ALLOW_USER_IDS", env: "AI_SURVEY_ALLOW_USER_IDS", allowAll: true },
+]
+
+export const flagSettingKey = (key: string) => `flag.${key}`
+export const flagDef = (key: string) => FLAG_DEFS.find((d) => d.key === key) ?? null
+export const peopleDef = (key: string) => PEOPLE_DEFS.find((d) => d.key === key) ?? null
+
+export type FlagSource = "setting" | "env" | "default"
+
+export interface FlagState {
+  key: string
+  label: string
+  value: string
+  source: FlagSource
+  /** 저장값을 지우면 돌아갈 값(환경변수 또는 기본값) */
+  envValue: string
+  envSource: Exclude<FlagSource, "setting">
+  values: readonly string[]
+  valueLabels: Record<string, string>
+}
+
+export interface PeopleState {
+  key: string
+  label: string
+  /** 사람 id. all 이면 비어 있을 수 있다 */
+  ids: string[]
+  all: boolean
+  source: FlagSource
+  envIds: string[]
+  envAll: boolean
+  allowAll: boolean
+}
+
+function fromEnv(def: FlagDef, raw: string | undefined): string | null {
+  const s = (raw ?? "").trim()
+  if (!s) return null
+  const v = def.normalize ? def.normalize(s) : s.toLowerCase()
+  return v !== null && def.values.includes(v) ? v : null
+}
+
+/** 저장값이 고를 수 있는 값이면 그것, 아니면 환경변수, 그것도 아니면 기본값 */
+export function resolveFlag(def: FlagDef, stored: unknown, env: Record<string, string | undefined>): FlagState {
+  const e = fromEnv(def, env[def.key])
+  const envValue = e ?? def.fallback
+  const envSource = e === null ? "default" : "env"
+  const base = { key: def.key, label: def.label, envValue, envSource, values: def.values, valueLabels: def.valueLabels } as const
+  if (typeof stored === "string" && def.values.includes(stored)) return { ...base, value: stored, source: "setting" }
+  return { ...base, value: envValue, source: envSource }
+}
+
+/** "a, b *" → { all, ids } */
+export function parseIdList(raw: string | undefined): { all: boolean; ids: string[] } {
+  const parts = (raw ?? "").split(/[\s,]+/).filter(Boolean)
+  return { all: parts.includes("*"), ids: [...new Set(parts.filter((p) => p !== "*"))] }
+}
+
+/** 저장값은 문자열 배열(전원은 "*"). 배열이 아니면 저장값 없음 → 환경변수 → 아무도 없음 */
+export function resolvePeople(def: PeopleDef, stored: unknown, env: Record<string, string | undefined>): PeopleState {
+  const e = def.env ? parseIdList(env[def.env]) : { all: false, ids: [] }
+  const envAll = def.allowAll && e.all
+  const hasEnv = envAll || e.ids.length > 0
+  const base = { key: def.key, label: def.label, envIds: e.ids, envAll, allowAll: def.allowAll }
+  if (Array.isArray(stored)) {
+    const list = stored.filter((v): v is string => typeof v === "string" && v.length > 0)
+    return { ...base, ids: [...new Set(list.filter((v) => v !== "*"))], all: def.allowAll && list.includes("*"), source: "setting" }
+  }
+  return { ...base, ids: e.ids, all: envAll, source: hasEnv ? "env" : "default" }
+}
+
+/** 쓰는 쪽 파서가 읽는 env 모양 — 스위치는 고른 값, 사람 대상은 환경변수 이름에 id 목록(전원은 "*") */
+export function effectiveEnv(flags: FlagState[], people: PeopleState[], env: Record<string, string | undefined>): Record<string, string | undefined> {
+  const out: Record<string, string | undefined> = { ...env }
+  for (const f of flags) out[f.key] = f.value
+  for (const p of people) {
+    const def = peopleDef(p.key)
+    if (def?.env) out[def.env] = p.all ? "*" : p.ids.join(",")
+  }
+  return out
+}
+
+export const flagValueLabel = (s: Pick<FlagState, "valueLabels">, v: string) => `${s.valueLabels[v] ?? v}(${v})`
+export const SOURCE_LABEL: Record<FlagSource, string> = { setting: "관리자 설정", env: "환경변수", default: "기본값" }

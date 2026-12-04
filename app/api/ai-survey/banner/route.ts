@@ -2,7 +2,7 @@ import { NextResponse } from "next/server"
 
 import { apiError } from "@/lib/api"
 import { auth } from "@/lib/auth"
-import { surveyAllowed } from "@/lib/ai-survey/access"
+import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { surveyEntryFor } from "@/lib/ai-survey/service"
 
 export const runtime = "nodejs"
@@ -11,7 +11,7 @@ export const runtime = "nodejs"
 export async function GET() {
   const session = await auth()
   if (!session?.user?.id) return apiError(401, "인증 필요")
-  if (!surveyAllowed(session.user.id)) return apiError(404, "없는 주소입니다")
+  if (!(await surveyAllowedNow(session.user.id))) return apiError(404, "없는 주소입니다")
   const { banner } = await surveyEntryFor(session.user.id)
   return NextResponse.json({ show: banner }, { headers: { "Cache-Control": "no-store" } })
 }

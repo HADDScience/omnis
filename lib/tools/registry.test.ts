@@ -247,6 +247,8 @@ const B3_WRITE = [
 // 채용 지원서함(HR 1단계)도 같은 자리 — 채용 담당만 보는 이름이라 질문 경로 밖
 const B4_READ_NO_ASK = [
   "ai_budget",
+  // 기능 스위치(2026-12-04) — 관리자만 보는 설정
+  "get_flags",
   "list_feature_requests",
   "ai_survey_results",
   "list_applications",
@@ -258,6 +260,7 @@ const B4_WRITE = [
   "delete_company_year",
   "set_calendar_audience",
   "set_ai_budget",
+  "set_flag",
   "set_feature_status",
   "send_feedback",
   // 채용 지원서 단계(2026-11-26) — 질문 경로 밖

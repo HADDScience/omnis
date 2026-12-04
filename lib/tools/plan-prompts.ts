@@ -11,7 +11,7 @@ import { blocked, str, type Planner } from "./planned"
 export const PROACTIVE_OFF = "옴니스가 먼저 묻는 기능이 꺼져 있어요"
 
 export async function promptsListText(args: Record<string, unknown>, caller: Caller): Promise<{ text: string } | { error: string }> {
-  if (!proactiveOn()) return { text: PROACTIVE_OFF }
+  if (!(await proactiveOn())) return { text: PROACTIVE_OFF }
   const s = str(args.status)
   const filter: PromptFilter = s === "answered" || s === "all" ? s : "open"
   const rows = await listPrompts(caller.userId, filter, Number(args.limit) || 20)
@@ -27,7 +27,7 @@ const T = "옴니스 물음에 답하기"
 /** answer_prompt — 미리보기(물음 → 답)와 실행. 앱 AI 확인 카드 · MCP confirm 이 이 계획을 본다 */
 export const planAnswer: Planner = async (args, caller) => {
   const id = str(args.prompt)
-  if (!proactiveOn()) return blocked(T, id || "(물음 없음)", PROACTIVE_OFF)
+  if (!(await proactiveOn())) return blocked(T, id || "(물음 없음)", PROACTIVE_OFF)
   const answer = PromptAnswerSchema.safeParse(str(args.answer))
   const row = id ? await prisma.omnisPrompt.findFirst({ where: { id, userId: caller.userId } }) : null
   if (!row) return blocked(T, id || "(물음 없음)", "물음을 찾지 못했습니다 — list_prompts 의 prompt= 값을 넣으세요")
@@ -53,7 +53,7 @@ export const planAnswer: Planner = async (args, caller) => {
 export const planPrefs: Planner = async (args, caller) => {
   const T2 = "옴니스가 먼저 묻는 것 설정"
   const kind = str(args.kind) as PromptKind
-  if (!proactiveOn()) return blocked(T2, kind || "(종류 없음)", PROACTIVE_OFF)
+  if (!(await proactiveOn())) return blocked(T2, kind || "(종류 없음)", PROACTIVE_OFF)
   if (!(ACTIVE_PROMPT_KINDS as readonly string[]).includes(kind)) return blocked(T2, kind || "(종류 없음)", `종류는 ${ACTIVE_PROMPT_KINDS.join(" · ")} 중 하나입니다`)
   if (typeof args.on !== "boolean") return blocked(T2, PROMPT_KIND_LABEL[kind], "on 은 true · false 입니다")
   if (!(await receivesProactive(caller.userId))) return blocked(T2, PROMPT_KIND_LABEL[kind], "옴니스가 먼저 묻는 대상이 아닙니다")

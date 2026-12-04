@@ -8,6 +8,7 @@
 // 배경·설계: mydocs/plans/2026-09-10-ai-maintained-cards.md
 // 옴니스 코어 P7(mydocs/plans/2026-11-27-ontology-phase1.md §5): 제안은 Proposal(typeKey card) + Evidence 에 남는다.
 // 통합 목록 · 판단은 lib/objects/proposals.ts(화면 /proposals · 도구 list_proposals · decide_proposal)가 이 모듈을 부른다.
+import { flag } from "@/lib/flags"
 import { prisma } from "@/lib/db"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import type { Prisma } from "@/generated/prisma/client"
@@ -96,8 +97,9 @@ async function legacyDecisions(): Promise<CoreDecision[]> {
 
 /** 지금 제안을 사람 확인 없이 반영해도 되나 */
 export async function shouldAutoApply(): Promise<boolean> {
-  if (process.env.CARD_AUTO_APPLY === "off") return false
-  if (process.env.CARD_AUTO_APPLY === "on") return true
+  const mode = await flag("CARD_AUTO_APPLY")
+  if (mode === "off") return false
+  if (mode === "on") return true
   return (await acceptanceStats()).auto
 }
 

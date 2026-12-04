@@ -6,7 +6,7 @@ import { CurrentUserProvider } from "@/components/layout/current-user"
 import { MainWithChat } from "@/components/layout/main-with-chat"
 import { RightPanelProvider } from "@/components/layout/right-panel-context"
 import { OnboardingProvider } from "@/components/onboarding/onboarding-provider"
-import { surveyAllowed } from "@/lib/ai-survey/access"
+import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { currentOnboardingVersion } from "@/lib/onboarding-version-store"
 import { PwaRegister } from "@/components/pwa-register"
 import { PushPresence } from "@/components/push-presence"
@@ -66,7 +66,7 @@ async function MainShell({
       <PushPresence />
       <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending}>
         <RightPanelProvider userId={session.user.id as string}>
-        <OnboardingProvider key={session.user.id} survey={surveyAllowed(session.user.id)} currentVersion={onboardingCurrent} initialState={{
+        <OnboardingProvider key={session.user.id} survey={await surveyAllowedNow(session.user.id)} currentVersion={onboardingCurrent} initialState={{
           onboardingVideoSeenAt: onboarding.onboardingVideoSeenAt?.toISOString() ?? null,
           onboardingCompletedAt: onboarding.onboardingCompletedAt?.toISOString() ?? null,
           onboardingVersion: onboarding.onboardingVersion,

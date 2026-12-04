@@ -5,6 +5,7 @@ import { NextResponse } from "next/server"
 import { flushVisits } from "@/lib/website-visits"
 import { proposeRecordsFromChat } from "@/lib/record-proposals"
 import { classifyConfig, recordClassifyDay, runClassify } from "@/lib/objects/classify"
+import { flagEnv } from "@/lib/flags"
 import { runDailyKpis } from "@/lib/kpi"
 import { syncWorksCalendars } from "@/lib/caldav/sync"
 import { purgeUiEvents } from "@/lib/ui-metrics/server"
@@ -64,7 +65,7 @@ export async function GET(req: Request) {
   }
 
   // 옴니스 코어 분류(OMNIS_CLASSIFY) — on 이면 아래 옛 하루치 연혁 추출을 대신한다. off · dry 에서는 옛 추출이 그대로 돈다
-  const classifyMode = classifyConfig().mode
+  const classifyMode = classifyConfig(await flagEnv()).mode
   if (classifyMode !== "on") {
     try {
       // 26시간 — 크론이 시(hour) 안 어디서 돌든 틈이 생기지 않게 겹쳐 본다. 겹친 부분은 중복 대조가 거른다

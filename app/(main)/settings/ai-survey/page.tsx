@@ -4,7 +4,7 @@ import { redirectToLogin } from "@/lib/login-redirect"
 
 import { Header } from "@/components/layout/header"
 import { AiSurvey } from "@/components/survey/ai-survey"
-import { surveyAllowed } from "@/lib/ai-survey/access"
+import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { getSurvey } from "@/lib/ai-survey/service"
 import { auth } from "@/lib/auth"
 
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic"
 export default async function AiSurveyPage() {
   const session = await auth()
   if (!session?.user?.id) return redirectToLogin()
-  if (!surveyAllowed(session.user.id)) notFound()
+  if (!(await surveyAllowedNow(session.user.id))) notFound()
   const state = await getSurvey(session.user.id)
   return (
     // 채팅처럼 화면 높이에 묶는다 — 대화만 스크롤하고 입력 폼은 아래에 붙는다. 높이는 셸이 nav 를 뺀 칸 안에서 h-full(ux-rules 「떠 있는 nav」)
