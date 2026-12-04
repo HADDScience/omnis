@@ -29,7 +29,7 @@ async function main() {
   const input = await read.$transaction(
     async (tx) => {
       await tx.$executeRawUnsafe("SET TRANSACTION READ ONLY")
-      return loadClassifyInput(tx, { since: new Date(now.getTime() - days * 86_400_000), until: now, now, lookbackDays: days })
+      return loadClassifyInput(tx, { since: new Date(now.getTime() - days * 86_400_000), until: now, now, lookbackDays: days, sources: cfg.sources })
     },
     { timeout: 120_000, maxWait: 30_000 }
   )

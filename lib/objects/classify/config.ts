@@ -3,6 +3,10 @@
 
 export type ClassifyMode = "off" | "dry" | "on"
 
+/** 분류가 읽는 곳 — company: 전사방(업무 글 포함) · omnis: 옴니스 1:1 방의 본인 글(C1, 사용자 결정 2026-12-04) */
+export type ClassifySource = "company" | "omnis"
+export const CLASSIFY_SOURCES: readonly ClassifySource[] = ["company", "omnis"]
+
 export interface ClassifyConfig {
   /** off: 돌지 않는다(기본) · dry: 제안을 만들지 않고 결과만 기록 · on: 제안을 만든다(옛 하루치 연혁 추출 대신) */
   mode: ClassifyMode
@@ -23,6 +27,8 @@ export interface ClassifyConfig {
   fillMaxTokens: number
   /** 이보다 짧은 글은 단계 A 에서 뺀다 */
   minChars: number
+  /** 읽는 곳 — OMNIS_CLASSIFY_SOURCES. 기본 company 하나(지금과 같다) */
+  sources: ClassifySource[]
 }
 
 const int = (v: string | undefined, d: number, min = 0) => {
@@ -33,6 +39,12 @@ const int = (v: string | undefined, d: number, min = 0) => {
 export function classifyMode(v: string | undefined): ClassifyMode {
   const s = (v ?? "").trim().toLowerCase()
   return s === "dry" || s === "on" ? s : "off"
+}
+
+/** "company,omnis" → ["company", "omnis"]. 모르는 이름은 버리고, company 는 늘 넣는다 */
+export function classifySources(v: string | undefined): ClassifySource[] {
+  const want = new Set((v ?? "").split(",").map((s) => s.trim().toLowerCase()))
+  return CLASSIFY_SOURCES.filter((s) => s === "company" || want.has(s))
 }
 
 export function classifyConfig(env: Record<string, string | undefined> = process.env): ClassifyConfig {
@@ -48,5 +60,6 @@ export function classifyConfig(env: Record<string, string | undefined> = process
     pickMaxTokens: 1024,
     fillMaxTokens: 768,
     minChars: 20,
+    sources: classifySources(env.OMNIS_CLASSIFY_SOURCES),
   }
 }

@@ -1,5 +1,6 @@
 // 옴니스 코어 분류(P8) — 채팅 · 카톡 이식 글(전사방 · 업무 글)에서 새 정보를 유형으로 분류해 제안으로 올린다.
 // 첫 대상은 record(연혁 · 실적). OMNIS_CLASSIFY = off(기본) | dry | on.
+// 읽는 곳: OMNIS_CLASSIFY_SOURCES = company(기본, 전사방) | company,omnis(옴니스 1:1 방의 본인 글까지, C1).
 //
 // 흐름(§5-2): A 거르기(규칙) → B 유형 고르기(lite) → C 칸 채우기(flash, 칸마다 인용) → 서버가 인용을 원문에서 찾는다 →
 // D 같은 것 찾기(isSameEvent) → E 공개 범위(근거 합) → F 저장(on) → G 자동 승인(유형 기준).
@@ -51,7 +52,7 @@ export async function runClassify(
   const cfg = classifyConfig(opts.env)
   if (cfg.mode === "off") return { runId: null, skipped: "off", result: null, applied: null }
   const now = opts.now ?? new Date()
-  const input = await loadClassifyInput(prisma, { since: new Date(now.getTime() - cfg.lookbackDays * 86_400_000), until: now, now, lookbackDays: cfg.lookbackDays })
+  const input = await loadClassifyInput(prisma, { since: new Date(now.getTime() - cfg.lookbackDays * 86_400_000), until: now, now, lookbackDays: cfg.lookbackDays, sources: cfg.sources })
   const budget = await loadBudget()
   if (input.monthKrw >= budget.monthlyKrw) return { runId: null, skipped: "회사 월 예산 초과", result: null, applied: null }
 
