@@ -21,6 +21,7 @@ import { arrivals, followOnAppend, unseenLabel } from "@/lib/chat-follow"
 import { isStuckToBottom } from "@/lib/agent/scroll-follow"
 import { AuthorAvatar, DayDivider, EditedMark, MessageTime } from "@/components/chat/message-parts"
 import { useLongPressMenu } from "@/components/chat/use-long-press"
+import { useIsMobile } from "@/hooks/use-mobile"
 import { isKakaoMessage } from "@/lib/message-edit"
 import { SystemPill } from "@/components/chat/system-pill"
 import { OmnisInlineIcon } from "@/components/chat/robot-text"
@@ -143,6 +144,10 @@ interface MessageListProps {
   loadingNewer?: boolean
   /** 검색어 — 말풍선 안 걸린 글자에 표시한다(CSS Custom Highlight). 지금 결과(highlight)는 더 진하게 */
   searchText?: string
+  /** 옴니스 코어 수집 표시(C3) — 시간 옆 점. 없으면 그리지 않는다(지금과 같은 모양) */
+  collectMark?: (messageId: string) => React.ReactNode
+  /** 옴니스 코어 수집 표시(C3) — 말이 바뀐 줄. 없으면 그리지 않는다 */
+  collectLine?: (messageId: string) => React.ReactNode
 }
 
 export function MessageList({
@@ -168,8 +173,15 @@ export function MessageList({
   hasMoreNewer = false,
   loadingNewer = false,
   searchText = "",
+  collectMark,
+  collectLine,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
+  // 수집 점은 한 자리에만 그린다 — 폰 메신저는 말풍선 옆 칸, 그 밖은 시각 줄. 두 곳에 그리면 카드가 둘 열린다
+  const isMobile = useIsMobile()
+  const [inMessenger, setInMessenger] = useState(false)
+  useEffect(() => setInMessenger(!!scrollRef.current?.closest("[data-messenger]")), [])
+  const markBeside = isMobile && inMessenger
   // 고치는 중인 글은 한 번에 하나다 — 여러 줄을 동시에 열면 무엇을 저장하는지 흐려진다
   const [editingId, setEditingId] = useState<string | null>(null)
   // 폰 — 글을 길게 누르면 그 글의 메뉴(답장 · 수정 · 삭제)를 붙잡아 연다
@@ -471,6 +483,11 @@ export function MessageList({
             // 카톡에서 옮겼지만 첨부 실물이 없는 글 — 자리표시 글 대신 흐린 첨부 칸(lib/kakao-placeholder.ts)
             const missing = kakaoMissingAttachment(msg)
             const split = !msg.deletedAt && (!!msg.files?.length || !!missing)
+            // 옴니스 코어 수집 표시(C3) — 지운 글에는 없다. 점이 없는 글은 아래 모양이 지금과 같다
+            const mark = !msg.deletedAt ? collectMark?.(msg.id) : null
+            const sideMark = markBeside ? mark : null
+            const rowMark = markBeside ? null : mark
+            const changeLine = !msg.deletedAt ? collectLine?.(msg.id) : null
             const flashing = flashId === msg.id
             const pending = msg.id.startsWith("temp-")
             const fresh = !msg._settled && new Date(msg.createdAt).getTime() > mountedAt
@@ -611,10 +628,17 @@ export function MessageList({
                       )}
                     </div>
                     {/* 폰 메신저는 시각을 말풍선 옆 아래에 둔다 */}
-                    {row.groupEnd && !pending && (
+                    {(row.groupEnd || sideMark) && !pending && (
                       <span data-bubble-time className="hidden shrink-0 flex-col max-md:in-data-[messenger]:flex max-md:in-data-[messenger]:items-start">
-                        {msg.editedAt && !msg.deletedAt && <EditedMark createdAt={msg.createdAt} editedAt={msg.editedAt} className="text-[10.5px]! leading-[13px]" />}
-                        <MessageTime iso={msg.createdAt} className="max-md:in-data-[messenger]:text-[10.5px] max-md:in-data-[messenger]:leading-[13px]" />
+                        {msg.editedAt && !msg.deletedAt && row.groupEnd && <EditedMark createdAt={msg.createdAt} editedAt={msg.editedAt} className="text-[10.5px]! leading-[13px]" />}
+                        {sideMark ? (
+                          <span className={`flex items-center gap-[5px] ${mine ? "flex-row-reverse" : ""}`}>
+                            {row.groupEnd && <MessageTime iso={msg.createdAt} className="max-md:in-data-[messenger]:text-[10.5px] max-md:in-data-[messenger]:leading-[13px]" />}
+                            {sideMark}
+                          </span>
+                        ) : (
+                          <MessageTime iso={msg.createdAt} className="max-md:in-data-[messenger]:text-[10.5px] max-md:in-data-[messenger]:leading-[13px]" />
+                        )}
                       </span>
                     )}
                     {/* 말풍선에 겹치지 않게 옆에 둔다. 손이 닿는 화면에서는 늘 보인다 */}
@@ -680,6 +704,9 @@ export function MessageList({
                       </div>
                     )}
                   </div>
+                  {/* 묶음 중간 글에는 시각이 없어 점만 따로 단다(폰은 말풍선 옆 칸에 있다) */}
+                  {!row.groupEnd && !pending && rowMark && <span className="flex px-0.5">{rowMark}</span>}
+                  {changeLine}
                   {/* 시각은 묶음 끝 줄에만 있다 — 묶음 중간에서 고친 글도 고쳤음을 알 수 있게 따로 단다 */}
                   {!row.groupEnd && !pending && msg.editedAt && !msg.deletedAt && (
                     <EditedMark createdAt={msg.createdAt} editedAt={msg.editedAt} className="px-0.5" />
@@ -716,8 +743,9 @@ export function MessageList({
                             보내는 중…
                           </span>
                         ) : (
-                          <span className="flex items-center gap-1 max-md:in-data-[messenger]:hidden">
+                          <span className={`flex items-center ${rowMark ? "gap-1.5" : "gap-1"} max-md:in-data-[messenger]:hidden`}>
                             <MessageTime iso={msg.createdAt} className="text-[10.5px]" />
+                            {rowMark}
                             {/* 고친 글임을 알린다 — 나중에 읽는 사람이 원문과 다름을 알아야 한다 */}
                             {msg.editedAt && !msg.deletedAt && <EditedMark createdAt={msg.createdAt} editedAt={msg.editedAt} />}
                           </span>

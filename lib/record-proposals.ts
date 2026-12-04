@@ -20,6 +20,7 @@ import { dateOf, fieldsOf, payloadOf, type ProposalFields, type RecordPayload } 
 import { canAutoApply as coreCanAutoApply, groupKeyOf, groupStats, groupValues, type Decision as CoreDecision } from "@/lib/objects/auto-apply"
 import { chatVisibility, messageEvidence, wholeSourceEvidence, type EvidenceDraft } from "@/lib/objects/evidence"
 import { createProposal, findProposal, loadGroupStats, markDecided, migratedLegacyIds, setActor } from "@/lib/objects/proposal-store"
+import { editRecord } from "@/lib/objects/collect/record-edit"
 
 // ─── 기준 ────────────────────────────────────────────────────────
 
@@ -633,6 +634,26 @@ export async function acceptRecordProposal(
   const next = applyEdits(cur, opts.edits ?? {})
   const edited = !sameFields(cur, next)
 
+  // 채택된 연혁의 고치기 제안(C3) — 새 줄을 만들지 않고 그 줄을 고친다. 자동 반영하지 않는다(늘 사람이 본다)
+  if (p.op === "update") {
+    if (opts.auto) return { error: "고치기 제안은 자동 반영하지 않습니다" }
+    if (!p.objectId) return { error: "고칠 연혁이 없습니다" }
+    const objectId = p.objectId
+    const r = await editRecord(objectId, { title: next.title, occurredOn: next.occurredOn, organizer: next.organizer, kind: next.kind }, "human", (tx) =>
+      markDecided(tx, p, { status: "accepted", userId: opts.userId, payload: payloadOf(next) as unknown as Record<string, unknown>, edited, objectId })
+    )
+    if ("error" in r) return r
+    await writeActivity({
+      userId: opts.userId,
+      action: "company.record.updated",
+      entity: "COMPANY_RECORD",
+      entityId: objectId,
+      title: `연혁 고치기 제안 채택: ${next.title}${r.changed.length ? ` (${r.changed.join(" · ")})` : ""}`,
+      metadata: { via: "record-proposal", proposalId: id, changed: r.changed },
+    })
+    return { recordId: objectId }
+  }
+
   const parsed = CompanyRecordSchema.safeParse(recordInputFrom(next, { auto: !!opts.auto }))
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "잘못된 값" }
   const data = recordData(parsed.data)
@@ -686,6 +707,8 @@ export async function revertRecordProposal(id: string, userId?: string): Promise
   const p = await findProposal("record", id)
   if (!p) return { error: "제안을 찾지 못했습니다" }
   if ((p.status !== "accepted" && p.status !== "auto_applied") || p.revertedAt) return { error: "되돌릴 수 있는 제안이 아닙니다" }
+  // 고치기 제안(C3)은 연혁을 새로 만들지 않았다 — 지우면 원래 있던 연혁이 사라진다. 고친 값은 연혁 화면에서 다시 고친다
+  if (p.op === "update") return { error: "고치기 제안은 여기서 되돌리지 않습니다 — 연혁 화면에서 값을 고쳐 주세요" }
   await prisma.$transaction(async (tx) => {
     await setActor(tx, "human")
     if (p.objectId) await tx.companyRecord.deleteMany({ where: { id: p.objectId } })

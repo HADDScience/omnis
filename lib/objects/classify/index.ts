@@ -24,9 +24,9 @@ export function geminiCaller(cfg: ClassifyConfig, userId?: string): Caller {
     let info = { finishReason: "", inputTokens: 0, outputTokens: 0, costKrw: 0 }
     try {
       const text = await callGemini(prompt, "classify", userId, 0.1, {
-        model: stage === "pick" ? cfg.pickModel : cfg.fillModel,
+        model: stage === "pick" ? cfg.pickModel : stage === "relate" ? cfg.relateModel : cfg.fillModel,
         json: true,
-        maxOutputTokens: stage === "pick" ? cfg.pickMaxTokens : cfg.fillMaxTokens,
+        maxOutputTokens: stage === "pick" ? cfg.pickMaxTokens : stage === "relate" ? cfg.relateMaxTokens : cfg.fillMaxTokens,
         ...(cfg.thinking ? { thinkingLevel: cfg.thinking } : {}),
         onResult: (r) => (info = r),
       })

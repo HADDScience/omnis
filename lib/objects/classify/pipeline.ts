@@ -11,8 +11,9 @@ import type { ClassifyConfig, ClassifyMode } from "./config"
 import { batches, stageA, type ClassifyMsg, type DropReason } from "./filter"
 import { collectPickRule, parsePick, parseRecordFill, pickPrompt, recordFillPrompt, RECORD_FILL_FIELDS, type PickCandidate } from "./prompts"
 import type { ClassifyInput } from "./source"
+import { decideRelation, parseRelate, rankCandidates, relatePrompt, type RelateCandidate, type Relation } from "../collect/relate"
 
-export type Stage = "pick" | "fill"
+export type Stage = "pick" | "fill" | "relate"
 
 export interface CallOut {
   text: string
@@ -37,6 +38,28 @@ export interface CreateAction {
   evidence: EvidenceDraft[]
   /** 같은 사건의 대기 제안 — 새 제안을 만들고 이것들은 superseded 로 묶는다 */
   supersede: string[]
+  /** 관계 가리기(C3) — 무엇과 어떤 관계로 판정했나. 제안 사유 뒤에 붙는 말(「전에 거절한 것과 비슷함」)도 */
+  relation?: { rel: Relation; target: RelateCandidate["ref"] | null; note?: string }
+}
+
+/** C3 같음 — 이미 있는 것에 근거만 더한다(새 제안 없음) */
+export interface LinkAction {
+  typeKey: "record"
+  target: RelateCandidate["ref"]
+  title: string
+  evidence: EvidenceDraft[]
+}
+
+/** C3 고침 — 채택된 연혁을 고치는 제안(op update). 늘 사람이 본다 */
+export interface UpdateAction {
+  typeKey: "record"
+  objectId: string
+  fields: ProposalFields
+  payload: RecordPayload
+  title: string
+  reason: string
+  confidence: number
+  evidence: EvidenceDraft[]
 }
 
 export type Outcome =
@@ -54,6 +77,10 @@ export type Outcome =
   | "bad_response" // 해석 실패
   | "call_failed"
   | "context_only" // 글마다 처리(C2): 이번 글 없이 앞 맥락만으로 낸 후보 — 그 글은 이미 처리했다
+  | "would_link" // C3 같음: dry 면 근거만 더했을 것
+  | "linked" // C3 같음: on
+  | "would_update" // C3 고침(채택된 연혁): dry 면 고치기 제안을 올렸을 것
+  | "updated" // C3 고침: on
 
 export interface Sample {
   outcome: Outcome
@@ -76,6 +103,8 @@ export interface Sample {
   supersede?: number
   visibility?: string[]
   needsWiden?: boolean
+  /** C3 관계 가리기 — 판정 · 까닭 · 대상 · 후보 수 */
+  relation?: { rel: Relation; why: string; target: RelateCandidate["ref"] | null; candidates: number }
 }
 
 export interface RunResult {
@@ -86,9 +115,9 @@ export interface RunResult {
   dropped: Record<DropReason, number>
   kept: number
   batches: number
-  calls: { pick: number; fill: number }
+  calls: { pick: number; fill: number; relate?: number }
   tokens: { input: number; output: number }
-  costKrw: { pick: number; fill: number; total: number }
+  costKrw: { pick: number; fill: number; relate?: number; total: number }
   pickCandidates: number
   pickBad: number
   outcomes: Partial<Record<Outcome, number>>
@@ -101,6 +130,9 @@ export interface RunResult {
   seen: string[]
   samples: Sample[]
   actions: CreateAction[]
+  /** C3 — 관계 가리기를 켠 글마다 처리에서만 생긴다(새벽 분류는 늘 빈 목록) */
+  links?: LinkAction[]
+  updates?: UpdateAction[]
 }
 
 const KINDS = new Set<string>(RECORD_KINDS)
@@ -111,7 +143,13 @@ export async function classify(
   cfg: ClassifyConfig,
   call: Caller,
   /** deadline(ms epoch) — 넘으면 남은 묶음을 다음 실행으로 넘긴다(본 글에 넣지 않는다) */
-  opts: { mode: ClassifyMode; now?: Date; deadline?: number }
+  opts: {
+    mode: ClassifyMode
+    now?: Date
+    deadline?: number
+    /** C3 관계 가리기 — 이 목록과 견준다. 주면 단계 D(isSameEvent 규칙) 대신 쓴다. 새벽 분류는 넘기지 않는다 */
+    relatePool?: readonly RelateCandidate[]
+  }
 ): Promise<RunResult> {
   const t0 = Date.now()
   const now = opts.now ?? new Date()
@@ -159,12 +197,12 @@ export async function classify(
   const madeThisRun: { title: string; date: Date | null; kind: string; proxy: Date | null }[] = []
 
   const run = async (stage: Stage, prompt: string): Promise<CallOut | null> => {
-    res.calls[stage]++
+    res.calls[stage] = (res.calls[stage] ?? 0) + 1
     try {
       const r = await call(stage, prompt)
       res.tokens.input += r.inputTokens
       res.tokens.output += r.outputTokens
-      res.costKrw[stage] += r.costKrw
+      res.costKrw[stage] = (res.costKrw[stage] ?? 0) + r.costKrw
       res.costKrw.total += r.costKrw
       return r
     } catch (err) {
@@ -277,11 +315,40 @@ export async function classify(
     // ─── D ─── 같은 사건: 이미 있는 연혁 · 판단한 제안은 건너뛰고, 대기 제안은 새 것으로 묶는다
     const proxy = firstAt ? new Date(`${firstAt.toISOString().slice(0, 10)}T00:00:00Z`) : null
     const me = { title: kept.title, date: occurredOn, kind, proxy }
-    if (input.records.some((x) => isSameEvent(me, x))) return done("dup_record")
+    if (!opts.relatePool && input.records.some((x) => isSameEvent(me, x))) return done("dup_record")
     if (madeThisRun.some((x) => isSameEvent(me, x))) return done("dup_run")
-    const same = input.proposals.filter((p) => isSameEvent(me, p))
-    if (same.some((p) => p.status !== "pending" || p.id === null)) return done("dup_decided")
-    const supersede = same.map((p) => p.id!).filter(Boolean)
+    let supersede: string[] = []
+    let relation: CreateAction["relation"]
+    let updateOf: string | null = null
+    if (opts.relatePool) {
+      // ─── D′ ─── 관계 가리기(C3) — 같음이면 근거만, 고침이면 갈아 끼우기 · 고치기 제안, 새것이면 새 제안
+      const targets = c.messageNos.map((n) => batch[n - 1]).filter((m) => !contextIds.has(m.id))
+      const text = (targets.length ? targets : c.messageNos.map((n) => batch[n - 1])).map((m) => m.content).join(" / ")
+      const cands = rankCandidates({ title: kept.title, date: occurredOn, kind }, opts.relatePool)
+      let parsed: ReturnType<typeof parseRelate> = null
+      if (cands.length) {
+        const at = (targets[0] ?? batch[c.messageNos[0] - 1]).at
+        const r = await run("relate", relatePrompt({ at, task: targets[0]?.task ?? null, text, title: kept.title }, cands))
+        if (r && r.finishReason !== "MAX_TOKENS") parsed = parseRelate(r.text, cands.length)
+      }
+      const d = decideRelation(parsed, cands, { text, date: occurredOn })
+      sample.relation = { rel: d.rel, why: d.why, target: d.target?.ref ?? null, candidates: cands.length }
+      if (d.rel === "same" && d.target) {
+        ;(res.links ??= []).push({ typeKey: "record", target: d.target.ref, title: kept.title, evidence: drafts })
+        return done(opts.mode === "on" ? "linked" : "would_link")
+      }
+      relation = { rel: d.rel, target: d.target?.ref ?? null }
+      if (d.rel === "fix" && d.target) {
+        const t = d.target.ref
+        if (t.kind === "record") updateOf = t.id
+        else if (t.status === "pending") supersede = [t.id]
+        else relation.note = "전에 판단한 제안과 비슷함"
+      }
+    } else {
+      const same = input.proposals.filter((p) => isSameEvent(me, p))
+      if (same.some((p) => p.status !== "pending" || p.id === null)) return done("dup_decided")
+      supersede = same.map((p) => p.id!).filter(Boolean)
+    }
     sample.supersede = supersede.length
 
     const secret = f.confidential ? null : confidentialFromSignals({ title: kept.title, organizer: kept.organizer ?? null, tasks: batch.filter((m) => m.task).map((m) => m.task!) }, secrets)
@@ -303,21 +370,27 @@ export async function classify(
     if (remaining <= 0) return done("capped")
     remaining--
     madeThisRun.push(me)
+    const reason = `${f.reason || c.reason}${secret ? ` · 대외비 신호: ${secret.text.replace(/\s+/g, " ").slice(0, 60)}` : ""}${relation?.note ? ` · ${relation.note}` : ""}`.slice(0, 300)
+    if (updateOf) {
+      ;(res.updates ??= []).push({ typeKey: "record", objectId: updateOf, fields, payload: payloadOf(fields), title: fields.title, reason, confidence: c.confidence, evidence: drafts })
+      return done(opts.mode === "on" ? "updated" : "would_update")
+    }
     res.superseded += supersede.length
     res.actions.push({
       typeKey: "record",
       fields,
       payload: payloadOf(fields),
       title: fields.title,
-      reason: `${f.reason || c.reason}${secret ? ` · 대외비 신호: ${secret.text.replace(/\s+/g, " ").slice(0, 60)}` : ""}`.slice(0, 300),
+      reason,
       confidence: c.confidence,
       evidence: drafts,
       supersede,
+      ...(relation ? { relation } : {}),
     })
     done(opts.mode === "on" ? "created" : "would_create")
   }
 
-  res.costKrw = { pick: round(res.costKrw.pick), fill: round(res.costKrw.fill), total: round(res.costKrw.total) }
+  res.costKrw = { pick: round(res.costKrw.pick), fill: round(res.costKrw.fill), ...(res.costKrw.relate !== undefined ? { relate: round(res.costKrw.relate) } : {}), total: round(res.costKrw.total) }
   res.ms = Date.now() - t0
   return res
 }

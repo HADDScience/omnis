@@ -11,11 +11,15 @@ import { CLASSIFY_DAY_ACTION, CLASSIFY_ENTITY, CLASSIFY_RUN_ACTION, CLASSIFY_TRI
 export const newRunId = () => randomUUID()
 
 /** 단계 F · G — 제안을 근거와 함께 만들고, 같은 사건의 대기 제안을 superseded 로 묶고, 기준을 넘으면 자동 등록 */
-export async function applyActions(res: RunResult, runId: string): Promise<{ created: number; superseded: number; autoApplied: number; failed: number }> {
+export async function applyActions(
+  res: RunResult,
+  runId: string
+): Promise<{ created: number; superseded: number; autoApplied: number; failed: number; linked?: number; updateProposals?: number }> {
   let created = 0
   let superseded = 0
   let autoApplied = 0
   let failed = 0
+  const c3 = await applyRelated(res, runId)
   for (const a of res.actions) {
     try {
       const p = await createProposal({
@@ -43,7 +47,55 @@ export async function applyActions(res: RunResult, runId: string): Promise<{ cre
       console.error("[classify] 제안 저장 실패", { title: a.title, err })
     }
   }
-  return { created, superseded, autoApplied, failed }
+  return { created, superseded, autoApplied, failed: failed + (c3?.failed ?? 0), ...(c3 ? { linked: c3.linked, updateProposals: c3.updateProposals } : {}) }
+}
+
+/**
+ * C3 관계 가리기의 반영 — 같음이면 근거만 더하고(새 제안 없음), 채택된 연혁의 고침이면 고치기 제안(op update)을 올린다.
+ * 고치기 제안은 자동 반영하지 않는다. 새벽 분류는 links · updates 가 없어 아무것도 하지 않는다(null)
+ */
+async function applyRelated(res: RunResult, runId: string): Promise<{ linked: number; updateProposals: number; failed: number } | null> {
+  if (!res.links && !res.updates) return null
+  let linked = 0
+  let updateProposals = 0
+  let failed = 0
+  for (const l of res.links ?? []) {
+    try {
+      await prisma.evidence.createMany({
+        data: l.evidence.map((e) => ({
+          ...e,
+          typeKey: l.typeKey,
+          proposalId: l.target.kind === "proposal" ? l.target.id : null,
+          objectId: l.target.kind === "record" ? l.target.id : null,
+        })),
+      })
+      linked++
+    } catch (err) {
+      failed++
+      console.error("[collect] 근거 더하기 실패", { title: l.title, err })
+    }
+  }
+  for (const u of res.updates ?? []) {
+    try {
+      await createProposal({
+        typeKey: u.typeKey,
+        op: "update",
+        objectId: u.objectId,
+        title: u.title,
+        reason: u.reason,
+        confidence: u.confidence,
+        payload: u.payload as unknown as Record<string, unknown>,
+        trigger: CLASSIFY_TRIGGER,
+        triggerRef: `classify:${runId}`,
+        evidence: u.evidence,
+      })
+      updateProposals++
+    } catch (err) {
+      failed++
+      console.error("[collect] 고치기 제안 저장 실패", { title: u.title, err })
+    }
+  }
+  return { linked, updateProposals, failed }
 }
 
 const SAMPLE_MAX = 60
@@ -60,7 +112,7 @@ export async function writeRunLog(
   extra?: { label?: string; meta?: Record<string, unknown> }
 ) {
   const made = applied?.created ?? res.actions.length
-  const { actions, ...rest } = res
+  const { actions, links, updates, ...rest } = res
   const data = {
     userId: null,
     action: CLASSIFY_RUN_ACTION,
@@ -68,7 +120,7 @@ export async function writeRunLog(
     entityId: res.mode,
     title: runTitle(res, made, outside, extra?.label),
     metadata: JSON.parse(
-      JSON.stringify({ ...rest, trigger, applied, actionsCount: actions.length, samples: res.samples.slice(0, SAMPLE_MAX), ...(outside ? { outside } : {}), ...(extra?.meta ?? {}) })
+      JSON.stringify({ ...rest, trigger, applied, actionsCount: actions.length, ...(links || updates ? { linksCount: links?.length ?? 0, updatesCount: updates?.length ?? 0 } : {}), samples: res.samples.slice(0, SAMPLE_MAX), ...(outside ? { outside } : {}), ...(extra?.meta ?? {}) })
     ),
   }
   // 글마다 처리(C2)는 먼저 잡아 둔 같은 id 의 줄을 채운다. 새벽 분류는 새 id 라 만든다
