@@ -9,7 +9,7 @@ import { dateOf, payloadOf, type ProposalFields, type RecordPayload } from "@/li
 import { confidentialFromSignals, isSameEvent, isSecretSignal, recordRulesText } from "@/lib/record-proposals"
 import type { ClassifyConfig, ClassifyMode } from "./config"
 import { batches, stageA, type ClassifyMsg, type DropReason } from "./filter"
-import { parsePick, parseRecordFill, pickPrompt, recordFillPrompt, RECORD_FILL_FIELDS, type PickCandidate } from "./prompts"
+import { collectPickRule, parsePick, parseRecordFill, pickPrompt, recordFillPrompt, RECORD_FILL_FIELDS, type PickCandidate } from "./prompts"
 import type { ClassifyInput } from "./source"
 
 export type Stage = "pick" | "fill"
@@ -53,6 +53,7 @@ export type Outcome =
   | "truncated" // 출력 상한에 걸려 잘림
   | "bad_response" // 해석 실패
   | "call_failed"
+  | "context_only" // 글마다 처리(C2): 이번 글 없이 앞 맥락만으로 낸 후보 — 그 글은 이미 처리했다
 
 export interface Sample {
   outcome: Outcome
@@ -139,7 +140,8 @@ export async function classify(
   const out = (o: Outcome) => (res.outcomes[o] = (res.outcomes[o] ?? 0) + 1)
 
   // ─── A ───
-  const a = stageA(input.msgs, { minChars: cfg.minChars, used: input.used, seen: input.seen })
+  const context = input.context ?? []
+  const a = stageA(input.msgs, { minChars: cfg.minChars, used: input.used, seen: input.seen, keepShort: context.length > 0 })
   res.dropped = a.dropped
   res.kept = a.kept.length
   // 본 글 — 단계 A 가 뺀 것(이미 본 것 말고)과 끝까지 처리한 묶음의 글. 시간이 모자라 못 본 묶음은 넣지 않는다
@@ -172,7 +174,13 @@ export async function classify(
     }
   }
 
-  const bs = batches(a.kept, cfg.batchSize)
+  // 앞 맥락이 있으면(글마다 처리) 맥락과 이번 글을 시간 순 한 묶음으로 — 방이 달라도 공지와 대답을 같이 읽게
+  const contextIds = new Set(context.map((m) => m.id).filter((id) => !keptIds.has(id)))
+  const bs = context.length
+    ? a.kept.length
+      ? [[...context.filter((m) => contextIds.has(m.id)), ...a.kept].sort((x, y) => x.at.getTime() - y.at.getTime()).slice(-cfg.batchSize)]
+      : []
+    : batches(a.kept, cfg.batchSize)
   res.batches = bs.length
   try {
     for (const batch of bs) {
@@ -181,9 +189,10 @@ export async function classify(
         break
       }
       // 이 묶음은 끝까지 본다 — 실패해도 다시 보내지 않는다(같은 응답이 다시 나올 가능성이 크다)
-      for (const m of batch) res.seen.push(m.id)
+      for (const m of batch) if (!contextIds.has(m.id)) res.seen.push(m.id)
       // ─── B ───
-      const b = await run("pick", pickPrompt([recordType], batch))
+      const targetNos = batch.flatMap((m, i) => (contextIds.has(m.id) ? [] : [i + 1]))
+      const b = await run("pick", pickPrompt([recordType], batch, context.length ? collectPickRule(targetNos) : undefined))
       if (!b) {
         out("call_failed")
         continue
@@ -200,6 +209,10 @@ export async function classify(
       res.pickBad += picked.bad
       res.pickCandidates += picked.candidates.length
       for (const c of picked.candidates) {
+        if (context.length && !c.messageNos.some((n) => targetNos.includes(n))) {
+          out("context_only")
+          continue
+        }
         if (c.typeKey === "other") {
           out("other")
           res.samples.push({ outcome: "other", typeKey: "other", title: c.title, reason: c.reason, confidence: c.confidence, quotes: [], droppedFields: [], messageIds: c.messageNos.map((n) => batch[n - 1].id) })

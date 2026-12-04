@@ -55,28 +55,29 @@ export async function writeRunLog(
   applied: Awaited<ReturnType<typeof applyActions>> | null,
   trigger: string,
   /** 원천 밖 글 수(C0) — 없으면 제목 · 기록에 넣지 않는다 */
-  outside?: OutsideSummary
+  outside?: OutsideSummary,
+  /** 글마다 처리(C2) — 제목 머리말(「글마다」)과 기록에 더할 칸(글 id · 넣은 맥락) */
+  extra?: { label?: string; meta?: Record<string, unknown> }
 ) {
   const made = applied?.created ?? res.actions.length
   const { actions, ...rest } = res
-  await prisma.activityLog.create({
-    data: {
-      id: runId,
-      userId: null,
-      action: CLASSIFY_RUN_ACTION,
-      entity: CLASSIFY_ENTITY,
-      entityId: res.mode,
-      title: runTitle(res, made, outside),
-      metadata: JSON.parse(
-        JSON.stringify({ ...rest, trigger, applied, actionsCount: actions.length, samples: res.samples.slice(0, SAMPLE_MAX), ...(outside ? { outside } : {}) })
-      ),
-    },
-  })
+  const data = {
+    userId: null,
+    action: CLASSIFY_RUN_ACTION,
+    entity: CLASSIFY_ENTITY,
+    entityId: res.mode,
+    title: runTitle(res, made, outside, extra?.label),
+    metadata: JSON.parse(
+      JSON.stringify({ ...rest, trigger, applied, actionsCount: actions.length, samples: res.samples.slice(0, SAMPLE_MAX), ...(outside ? { outside } : {}), ...(extra?.meta ?? {}) })
+    ),
+  }
+  // 글마다 처리(C2)는 먼저 잡아 둔 같은 id 의 줄을 채운다. 새벽 분류는 새 id 라 만든다
+  await prisma.activityLog.upsert({ where: { id: runId }, create: { id: runId, ...data }, update: data })
 }
 
 /** 실행 기록 제목 — 사람이 목록에서 읽는 한 줄 */
-export function runTitle(res: Pick<RunResult, "mode" | "messages" | "pickCandidates" | "costKrw">, made: number, outside?: OutsideSummary): string {
-  const head = `분류 ${res.mode} · 글 ${res.messages} → 후보 ${res.pickCandidates} → ${res.mode === "on" ? "제안" : "제안했을 것"} ${made} · ${res.costKrw.total.toFixed(1)}원`
+export function runTitle(res: Pick<RunResult, "mode" | "messages" | "pickCandidates" | "costKrw">, made: number, outside?: OutsideSummary, label = "분류"): string {
+  const head = `${label} ${res.mode} · 글 ${res.messages} → 후보 ${res.pickCandidates} → ${res.mode === "on" ? "제안" : "제안했을 것"} ${made} · ${res.costKrw.total.toFixed(1)}원`
   return outside ? head + outsideTitle(outside) : head
 }
 
