@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useRef, useLayoutEffect } from "react"
 import { toast } from "sonner"
 import { MessageList } from "@/components/chat/message-list"
+import { useCollectMarks } from "@/components/collect/use-collect-marks"
 import { MessageInput } from "@/components/chat/message-input"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
 import { apiUrl, BASE_PATH } from "@/lib/base-path"
@@ -925,6 +926,8 @@ export function ChatPanel({
   const visibleMessages = filterTaskId
     ? messages.filter((m) => m.task?.id === filterTaskId)
     : messages
+  // 옴니스 코어 C3 — 옴니스가 읽은 글의 점 · 카드 · 바뀐 줄. 스위치가 꺼져 있으면 넘기지 않아 지금과 같다
+  const collect = useCollectMarks(roomId, visibleMessages)
 
   return (
     <div ref={chromeRoot} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -977,6 +980,8 @@ export function ChatPanel({
         hasMoreNewer={hasMoreNewer}
         loadingNewer={loadingNewer}
         searchText={searchOpen ? searchText : ""}
+        collectMark={collect.collectMark}
+        collectLine={collect.collectLine}
       />
       </ChatPhotoViewer>
       )}

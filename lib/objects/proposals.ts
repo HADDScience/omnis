@@ -191,13 +191,15 @@ async function toViews(rows: Row[]): Promise<ProposalView[]> {
         ...base,
         title: f.title,
         chips: [
+          // 채택된 연혁을 고치는 제안(C3) — 채택하면 새 줄이 아니라 그 줄이 바뀐다
+          ...(r.op === "update" ? [{ text: "고치기", tone: "warn" as const }] : []),
           { text: ymd(f.occurredOn)?.replaceAll("-", ".") ?? f.periodRaw ?? "날짜 모름" },
           { text: RECORD_KIND_LABEL[f.kind] },
           { text: GRADE_LABEL[f.grade], tone: f.grade === "MAJOR" ? ("strong" as const) : undefined },
           ...(f.confidential ? [{ text: "대외비", tone: "warn" as const }] : []),
         ],
         body: f.organizer ? [{ title: "주관", text: f.organizer }] : [],
-        target: rec ? { label: "연혁에서 보기", href: `/omnis/records#rec-${rec.id}` } : null,
+        target: rec ? { label: r.op === "update" && status === "pending" ? `지금 연혁 「${rec.title}」` : "연혁에서 보기", href: `/omnis/records#rec-${rec.id}` } : null,
         editable: status === "pending",
       }
     }

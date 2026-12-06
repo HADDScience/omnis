@@ -49,7 +49,8 @@ test.describe("글마다 처리 — 잠금 · seen 공유 · 앞 글 맥락", ()
     const r = helper("collect", "--id", post, "--times", "5", "--tag", tag) as { outs: { runId: string | null; skipped: string | null; seen: string[] | null }[] }
     const done = r.outs.filter((o) => o.skipped === null)
     expect(done).toHaveLength(1)
-    expect(r.outs.filter((o) => o.skipped === "이미 처리함")).toHaveLength(4)
+    // 나머지 넷은 잠금(「이미 처리함」)에 걸리거나, 첫 처리가 끝난 뒤라 본 글(seen)로 빠진다 — 어느 쪽이든 다시 처리하지 않는다
+    expect(r.outs.filter((o) => o.skipped === "이미 처리함" || o.skipped === "seen")).toHaveLength(4)
     expect(done[0].seen).toEqual([post])
 
     const logs = await prisma.activityLog.findMany({ where: { id: `collect-${post}` } })
