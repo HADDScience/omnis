@@ -11,9 +11,13 @@ last_verified: 2026-12-04
 
 ## 목표
 
-- 기능 스위치를 `AppSetting`(이미 있는 표, 마이그레이션 없음)에서 읽는다.
-- 값 순서: **관리자 설정 → 지금 환경변수 → 기본값(지금 동작)**. 아무것도 없으면 지금과 같다.
-- 30초 캐시로 요청마다 DB를 읽지 않는다. 저장한 서버는 바로, 다른 서버는 30초 안에 따라온다.
+- 기능 스위치를 **Vercel Global Config** 에서 읽는다. 스토어는 회사 팀(hadd-science)의 `omnis-switch` —
+  점검 스위치(`maintenance`)와 같은 스토어다. 항목은 `flags`(키: 값 | null) · `flag_people`(대상: id 배열 | null).
+  처음에는 AppSetting 으로 만들었다가 작업지시자 지시(12/4)로 바꿨다. DB 가 아니라서 Neon 을 깨우지 않는다.
+- 값 순서: **Global Config → 지금 환경변수 → 기본값(지금 동작)**. null · 연결 없음 · 읽기 실패 · 1.5초 초과면 다음으로 간다.
+- 30초 캐시. 저장한 서버는 바로(쓴 값을 15초 덮어 둔다 — 전파 최대 10초), 다른 서버는 약 40초 안에 따라온다.
+- 쓰기는 Vercel REST(`PATCH /v1/global-config/{id}/items?teamId=hadd-science`) — 환경변수 `VERCEL_FLAGS_TOKEN`
+  (회사 팀 범위 토큰, Production 에만)이 있을 때만. 없으면 화면은 읽기만 되고 바꾸는 단추가 없다. API 는 409, `set_flag` 는 거절.
 - 관리자 화면(`/admin/flags`) · 앱 AI · MCP(`get_flags` 읽기, `set_flag` 쓰기 — 관리자만, confirm)가 같은 함수를 부른다.
 - 바꿀 때마다 `ActivityLog`(`flag.changed`)에 누가 무엇을 바꿨는지 남긴다.
 
@@ -26,7 +30,7 @@ last_verified: 2026-12-04
 | `OMNIS_CLASSIFY_SOURCES` | company · company,omnis | company | `classifyConfig` |
 | `OMNIS_COLLECT` | off · dry · on | off | 글 쓰기 라우트 셋 · `collectMessage` |
 | `CARD_AUTO_APPLY` | auto · on · off | auto | `shouldAutoApply` |
-| 사람 대상 `proactive.users` | 사람 id 목록 | 없음 | 그대로(키 유지) |
+| 사람 대상 `proactive.users` | 사람 id 목록 | 없음 | `proactiveUsers`(PR3 의 AppSetting 키에서 옮김) |
 | 사람 대상 `ai_survey.users` | 사람 id 목록 · 전원 | 환경변수 `AI_SURVEY_ALLOW_USER_IDS` | `surveyAllowedNow` |
 
 ## 옮기지 않은 것
@@ -41,12 +45,15 @@ last_verified: 2026-12-04
 
 - `lib/flags-rules.ts`(순수): 정의 · 값 고르기. 쓰는 쪽 파서는 그대로 두고, 고른 값을 입힌 env(`flagEnv()`)를 넘긴다.
   그래서 `classifyConfig` · `collectMode` · `surveyAllowed` 의 규칙이 바뀌지 않는다. 단위 시험이 「환경변수 값마다 옮기기 전과 같은 결과」를 지킨다.
-- `lib/flags.ts`: AppSetting 한 번에 읽기(`findMany`) · 30초 캐시 · 읽기 실패 시 환경변수만으로 · `setFlag` · `setPeople`(활동 기록).
+- `lib/flags.ts`: `@vercel/global-config` `getAll([flags, flag_people])` · 30초 캐시 · 읽기 실패 시 환경변수만으로 · `setFlag` · `setPeople`(REST · 활동 기록 `flag.changed`, entity `GlobalConfig`).
+  쓸 때는 그 항목을 REST 로 바로 읽어 한 칸만 바꾼 뒤 통째로 upsert 한다(다른 칸을 덮지 않게).
+- 시험: 단위는 읽기 함수 주입(`setFlagsReader`). e2e 는 가짜 서버 `scripts/e2e-fake-global-config.mjs`(:5807)를 `GLOBAL_CONFIG` · `FLAGS_VERCEL_API` 로 가리킨다.
 - 저장값을 지우면(화면의 「환경변수」/「기본값」, 도구 `reset`) 환경변수 · 기본값으로 돌아간다.
 
 ## 달라지는 것
 
-- `OMNIS_PROACTIVE` 가 off 여도 아침 크론이 AppSetting 한 줄을 읽는다. 그래서 하루 한 번 Neon 이 깬다. 관리자 설정으로 켤 수 있으려면 읽어야 한다.
+- 스위치를 읽는 곳마다 Global Config 읽기가 생긴다(인스턴스당 30초에 한 번). 점검 스위치와 같은 스토어 · 같은 읽기 한도를 나눠 쓴다.
+- `scripts/maintenance.sh` 의 기본 범위를 hadd-science 로 바꿨다(스토어가 회사 팀에 있어 `VERCEL_SCOPE` 없이는 못 찾았다).
 - 설문 대상 확인이 async 가 됐다(30초 캐시).
 
 ## 단계
@@ -56,4 +63,5 @@ last_verified: 2026-12-04
 3. 관리자 화면 · API
 4. 도구(get_flags · set_flag)
 5. verify · 단위 · e2e(admin-flags · admin-page) · build
-6. PR3(#337) 위로 쌓아 PR. 머지 · 배포 · 운영 쓰기 · 환경변수 변경은 하지 않는다.
+6. PR3(#337) 위로 쌓아 PR. 머지 · 배포는 하지 않는다. 운영 스토어에는 `flags` · `flag_people`(전부 null = 지금 동작)만 넣었다(12/4 승인).
+7. 켜기: 사용자가 쓰기 토큰을 만들어 `VERCEL_FLAGS_TOKEN` 에 넣는다(보고서 「토큰」 절). 넣기 전에는 읽기만 된다.

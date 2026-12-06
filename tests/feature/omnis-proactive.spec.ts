@@ -5,14 +5,15 @@
  *   pnpm run test:e2e:local tests/feature/omnis-proactive.spec.ts
  *
  * 서버는 OMNIS_PROACTIVE=on · CRON_SECRET 시험 자리값으로 돈다(scripts/e2e-local.mjs · CI).
- * 받는 사람(AppSetting proactive.users)은 이 시험이 넣고 지운다 — 다른 시험에는 카드가 생기지 않는다.
+ * 받는 사람(기능 스위치 proactive.users — 가짜 Global Config)은 이 시험이 관리자 API 로 넣고 지운다 — 다른 시험에는 카드가 생기지 않는다.
+ * 관리자 API 로 바꿔야 서버의 30초 캐시가 바로 비워진다(lib/flags.ts).
  */
 import { createHash, randomBytes } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
-import { expect, test, type APIRequestContext, type Page } from "@playwright/test"
+import { expect, test, type APIRequestContext, type Browser, type Page } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
-import { login } from "./_setup"
+import { login, quickLogin } from "./_setup"
 
 const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "")
 const CRON = process.env.CRON_SECRET ?? ""
@@ -43,9 +44,18 @@ test.describe("옴니스가 먼저 묻기 @chat", () => {
     return body.result?.content?.map((c) => c.text).join("\n") ?? ""
   }
 
-  test.beforeAll(async () => {
+  /** 받는 사람 바꾸기 — 관리자(팀장)로 /api/admin/flags. null 이면 저장값을 지운다 */
+  async function setReceivers(browser: Browser, ids: string[] | null) {
+    const admin = await browser.newPage()
+    await quickLogin(admin, "팀장")
+    const res = await admin.request.put("/api/admin/flags", { data: { kind: "people", key: "proactive.users", value: ids ? { ids, all: false } : null } })
+    expect(res.ok()).toBe(true)
+    await admin.close()
+  }
+
+  test.beforeAll(async ({ browser }) => {
     userId = (await prisma.user.findFirstOrThrow({ where: { name: "사원1" }, select: { id: true } })).id
-    await prisma.appSetting.upsert({ where: { key: "proactive.users" }, create: { key: "proactive.users", value: [userId] }, update: { value: [userId] } })
+    await setReceivers(browser, [userId])
     const past = new Date(Date.now() - 60_000)
     for (const [key, name, set] of [["a", nameA, (id: string) => (taskA = id)], ["b", nameB, (id: string) => (taskB = id)]] as const) {
       const t = await prisma.task.create({
@@ -61,8 +71,8 @@ test.describe("옴니스가 먼저 묻기 @chat", () => {
     await prisma.$executeRaw`INSERT INTO ip.mcp_tokens (user_id, name, token_hash, prefix) VALUES (${userId}, ${`시험 ${stamp}`}, ${hash}, ${token.slice(0, 12)})`
   })
 
-  test.afterAll(async () => {
-    await prisma.appSetting.deleteMany({ where: { key: "proactive.users" } })
+  test.afterAll(async ({ browser }) => {
+    await setReceivers(browser, null)
     await prisma.omnisPrompt.deleteMany({ where: { userId } })
     await prisma.omnisPromptPref.deleteMany({ where: { userId } })
     await prisma.notification.deleteMany({ where: { userId, title: { contains: String(stamp) } } })

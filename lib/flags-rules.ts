@@ -1,5 +1,6 @@
-// 기능 스위치 — 정의와 값 고르기(순수, prisma 없음). DB 쪽은 lib/flags.ts.
-// 값 순서: AppSetting(관리자 화면 · 도구, 재배포 없음) → 지금 환경변수 → 기본값(지금 동작 그대로 — 대부분 off).
+// 기능 스위치 — 정의와 값 고르기(순수). 읽기 · 쓰기는 lib/flags.ts.
+// 값 순서: Vercel Global Config(회사 팀 스토어 omnis-switch, 재배포 없음) → 지금 환경변수 → 기본값(지금 동작 그대로 — 대부분 off).
+// 스토어 항목: flags = { 키: 값 | null } · flag_people = { 대상 키: id 배열 | null }. null 은 「저장값 없음」 이다.
 // 계획: mydocs/plans/2026-12-04-remote-flags.md
 
 /** 값 하나를 고르는 스위치. key 는 예전 환경변수 이름 그대로 — 쓰는 쪽 파서(classifyConfig · collectMode …)가 그대로 읽는다 */
@@ -19,8 +20,6 @@ export interface FlagDef {
 export interface PeopleDef {
   key: string
   label: string
-  /** AppSetting 키 */
-  setting: string
   /** 저장값이 없을 때 읽는 환경변수(쉼표 · 공백으로 나눈 id). 없으면 아무도 없음 */
   env: string | null
   allowAll: boolean
@@ -46,11 +45,32 @@ export const FLAG_DEFS: readonly FlagDef[] = [
 ]
 
 export const PEOPLE_DEFS: readonly PeopleDef[] = [
-  { key: "proactive.users", label: "옴니스가 먼저 묻는 사람", setting: "proactive.users", env: null, allowAll: false },
-  { key: "ai_survey.users", label: "AI 활용 설문 대상", setting: "flag.AI_SURVEY_ALLOW_USER_IDS", env: "AI_SURVEY_ALLOW_USER_IDS", allowAll: true },
+  { key: "proactive.users", label: "옴니스가 먼저 묻는 사람", env: null, allowAll: false },
+  { key: "ai_survey.users", label: "AI 활용 설문 대상", env: "AI_SURVEY_ALLOW_USER_IDS", allowAll: true },
 ]
 
-export const flagSettingKey = (key: string) => `flag.${key}`
+/** Global Config 항목 이름(키 규칙 ^[\w-]+$) */
+export const STORE_FLAGS = "flags"
+export const STORE_PEOPLE = "flag_people"
+
+/** 연결 문자열에서 스토어 id — https://global-config.vercel.com/ecfg_…?token= · edge-config:id=…&token= · 바깥 주소(시험) */
+export function storeIdFromConnection(conn: string | undefined): string | null {
+  if (!conn) return null
+  if (conn.startsWith("edge-config:")) return new URLSearchParams(conn.slice(12)).get("id")
+  try {
+    const u = new URL(conn)
+    return u.searchParams.get("id") ?? u.pathname.split("/").find((p) => p.startsWith("ecfg_")) ?? null
+  } catch {
+    return null
+  }
+}
+
+/** 스토어 항목을 한 칸만 바꾼 새 값 — 다른 칸은 그대로. 객체가 아니면 빈 객체에서 시작 */
+export function withEntry(item: unknown, key: string, value: unknown): Record<string, unknown> {
+  const base = item && typeof item === "object" && !Array.isArray(item) ? { ...(item as Record<string, unknown>) } : {}
+  base[key] = value
+  return base
+}
 export const flagDef = (key: string) => FLAG_DEFS.find((d) => d.key === key) ?? null
 export const peopleDef = (key: string) => PEOPLE_DEFS.find((d) => d.key === key) ?? null
 
@@ -128,4 +148,4 @@ export function effectiveEnv(flags: FlagState[], people: PeopleState[], env: Rec
 }
 
 export const flagValueLabel = (s: Pick<FlagState, "valueLabels">, v: string) => `${s.valueLabels[v] ?? v}(${v})`
-export const SOURCE_LABEL: Record<FlagSource, string> = { setting: "관리자 설정", env: "환경변수", default: "기본값" }
+export const SOURCE_LABEL: Record<FlagSource, string> = { setting: "Global Config", env: "환경변수", default: "기본값" }

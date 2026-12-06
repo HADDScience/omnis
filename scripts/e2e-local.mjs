@@ -51,9 +51,14 @@ const env = {
   // 옴니스가 먼저 묻기 — CI 와 같다. 받는 사람이 없으면 아무 일도 없다(tests/feature/omnis-proactive.spec.ts)
   OMNIS_PROACTIVE: "on",
   CRON_SECRET: "ci-only-cron-secret",
+  // 기능 스위치 · 점검 스위치의 Global Config — 가짜 서버(scripts/e2e-fake-global-config.mjs, CI 와 같다). 실제 스토어를 부르지 않는다
+  GLOBAL_CONFIG: "http://127.0.0.1:5807/ecfg_e2e?token=e2e",
+  FLAGS_VERCEL_API: "http://127.0.0.1:5807",
+  VERCEL_FLAGS_TOKEN: "e2e",
   BASE_URL: `http://localhost:${port}`,
 }
 let server
+let fakeGc
 let created = false
 let db
 const run = (command, args) =>
@@ -105,6 +110,7 @@ try {
     },
   })
   const log = fs.openSync(path.join(workspace, "server.log"), "a")
+  fakeGc = spawn("node", [path.join(root, "scripts/e2e-fake-global-config.mjs")], { cwd: workspace, env, stdio: ["ignore", log, log] })
   server = spawn("npm", ["run", "dev", "--", "--port", String(port)], {
     cwd: workspace,
     env,
@@ -167,6 +173,7 @@ try {
   console.error(error.message)
   process.exitCode = 1
 } finally {
+  fakeGc?.kill()
   if (server?.pid) {
     try {
       process.kill(-server.pid, "SIGTERM")

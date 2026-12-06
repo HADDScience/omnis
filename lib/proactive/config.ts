@@ -1,4 +1,4 @@
-// 스위치 — OMNIS_PROACTIVE(off | on) · 받는 사람 proactive.users 는 lib/flags.ts(관리자 설정 → 환경변수 → off, 30초 캐시).
+// 스위치 — OMNIS_PROACTIVE(off | on) · 받는 사람 proactive.users 는 lib/flags.ts(Global Config → 환경변수 → off, 30초 캐시).
 // 한도 proactive.limits 는 여기서 읽는다. 계획: mydocs/plans/2026-12-04-omnis-proactive-pr3.md · 2026-12-04-remote-flags.md
 import { readSetting } from "@/lib/app-settings"
 import { flag, people } from "@/lib/flags"

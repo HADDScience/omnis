@@ -9,7 +9,7 @@ import { BASIS_LABEL } from "@/lib/company-context"
 import { loadBudget, saveBudget } from "@/lib/ai-budget"
 import { configuredRecipientIds, saveRecipientIds } from "@/lib/notify-recipients"
 import { SaveBudgetSchema } from "@/lib/schemas/ai-budget"
-import { loadFlags, setFlag, setPeople } from "@/lib/flags"
+import { flagsWritable, loadFlags, setFlag, setPeople } from "@/lib/flags"
 import { SOURCE_LABEL, flagDef, flagValueLabel, peopleDef } from "@/lib/flags-rules"
 import { FEATURE_STATUS_LABEL, changeFeatureStatus, featureForReply, isFeatureStatus, listFeatureRequests, parseDoneNotice, submitFeatureRequest } from "@/lib/feature-requests"
 import { feedbackReply, feedbackRequest } from "@/lib/feedback"
@@ -68,13 +68,13 @@ export async function runAdminRead(name: AdminReadName, args: Record<string, unk
     }
     case "get_flags": {
       if (!isAdmin(caller)) return { error: ADMIN_ONLY }
-      const { flags, people } = await loadFlags()
+      const { flags, people, writable, storeOk } = await loadFlags()
       const ids = [...new Set(people.flatMap((p) => [...p.ids, ...p.envIds]))]
       const names = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
       const who = (all: boolean, list: string[]) => (all ? "전원" : list.length ? list.map((id) => names.get(id) ?? id).join(", ") : "아무도 없음")
       return {
         text: [
-          "기능 스위치 — 바꾸기는 set_flag(flag, value). 값 순서: 관리자 설정 → 환경변수 → 기본값",
+          `기능 스위치 — 값 순서: Global Config(회사 팀 omnis-switch) → 환경변수 → 기본값. ${writable ? "바꾸기는 set_flag(flag, value)" : "쓰기용 토큰이 없어 지금은 읽기만 됩니다"}${storeOk ? "" : " · Global Config 를 읽지 못해 환경변수 · 기본값으로 보입니다"}`,
           ...flags.map((f) => `- ${f.key} · ${f.label}: ${flagValueLabel(f, f.value)} · ${SOURCE_LABEL[f.source]}${f.source === "setting" ? ` (지우면 ${flagValueLabel(f, f.envValue)} · ${SOURCE_LABEL[f.envSource]})` : ""} · 고를 수 있는 값 ${f.values.join(" · ")}`),
           "사람 대상 — 바꾸기는 set_flag(flag, people)",
           ...people.map((p) => `- ${p.key} · ${p.label}: ${who(p.all, p.ids)} · ${SOURCE_LABEL[p.source]}${p.allowAll ? " · 전원 가능(\"*\")" : ""}`),
@@ -317,6 +317,7 @@ const planFlag: Planner = async (args, caller) => {
   const T = "기능 스위치 바꾸기"
   const key = str(args.flag)
   if (!isAdmin(caller)) return blocked(T, key || "기능 스위치", ADMIN_ONLY)
+  if (!flagsWritable()) return blocked(T, key || "기능 스위치", "쓰기용 Vercel 토큰(VERCEL_FLAGS_TOKEN)이 없어 읽기만 됩니다")
   const reset = args.reset === true
   const { flags, people } = await loadFlags()
   const fd = flagDef(key)

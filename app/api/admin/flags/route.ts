@@ -3,7 +3,7 @@ import { z } from "zod"
 
 import { apiError, parseJson } from "@/lib/api"
 import { requireAdminApi } from "@/lib/admin-access-server"
-import { loadFlags, setFlag, setPeople } from "@/lib/flags"
+import { flagsWritable, loadFlags, setFlag, setPeople } from "@/lib/flags"
 
 export const runtime = "nodejs"
 
@@ -19,10 +19,11 @@ export async function GET() {
   return NextResponse.json(await loadFlags())
 }
 
-/** 하나 바꾸기 — value null 이면 관리자 설정을 지워 환경변수 · 기본값으로. 활동 기록에 남는다 */
+/** 하나 바꾸기(Global Config REST) — value null 이면 저장값을 지워 환경변수 · 기본값으로. 활동 기록에 남는다 */
 export async function PUT(req: NextRequest) {
   const a = await requireAdminApi()
   if ("fail" in a) return a.fail
+  if (!flagsWritable()) return apiError(409, "쓰기용 Vercel 토큰(VERCEL_FLAGS_TOKEN)이 없어 읽기만 됩니다")
   const parsed = Body.safeParse(await parseJson(req))
   if (!parsed.success) return apiError(400, parsed.error.issues[0]?.message ?? "잘못된 요청입니다")
   const b = parsed.data

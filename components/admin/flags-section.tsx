@@ -15,6 +15,8 @@ interface Person {
 interface State {
   flags: FlagState[]
   people: PeopleState[]
+  /** 쓰기용 토큰이 있나 — 없으면 바꾸는 단추를 그리지 않는다 */
+  writable: boolean
 }
 
 const SECTION = "glass rounded-2xl p-4"
@@ -38,7 +40,7 @@ export function FlagsSection({ initial, members }: { initial: State; members: Pe
     setBusy(id)
     try {
       const r = await put(body)
-      setState({ flags: r.flags, people: r.people })
+      setState({ flags: r.flags, people: r.people, writable: r.writable })
       toast.success(r.changed ? "저장했어요" : "바뀐 것이 없어요")
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "저장하지 못했습니다")
@@ -49,7 +51,7 @@ export function FlagsSection({ initial, members }: { initial: State; members: Pe
 
   return (
     <>
-      <section aria-labelledby="admin-flags-title" className={SECTION} data-admin-flags>
+      <section aria-labelledby="admin-flags-title" className={SECTION} data-admin-flags data-flags-writable={state.writable ? "1" : "0"}>
         <h2 id="admin-flags-title" className="text-base font-semibold">기능 스위치</h2>
         <ul className="mt-3 flex flex-col divide-y divide-border/60">
           {state.flags.map((f) => {
@@ -62,7 +64,7 @@ export function FlagsSection({ initial, members }: { initial: State; members: Pe
                     <code>{f.key}</code> · {f.valueLabels[f.value] ?? f.value} · {SOURCE_LABEL[f.source]}
                   </div>
                 </div>
-                <div role="group" aria-label={f.label} className="flex flex-wrap gap-1.5">
+                {state.writable && <div role="group" aria-label={f.label} className="flex flex-wrap gap-1.5">
                   <button type="button" data-flag-choice={ENV} aria-pressed={chosen === ENV} disabled={busy === f.key} className={pill(chosen === ENV)} onClick={() => chosen !== ENV && save(f.key, { kind: "flag", key: f.key, value: null })}>
                     {SOURCE_LABEL[f.envSource]}({f.valueLabels[f.envValue] ?? f.envValue})
                   </button>
@@ -71,7 +73,7 @@ export function FlagsSection({ initial, members }: { initial: State; members: Pe
                       {f.valueLabels[v] ?? v}
                     </button>
                   ))}
-                </div>
+                </div>}
               </li>
             )
           })}
@@ -79,13 +81,13 @@ export function FlagsSection({ initial, members }: { initial: State; members: Pe
       </section>
 
       {state.people.map((p) => (
-        <PeopleBox key={p.key} p={p} members={members} busy={busy === p.key} onSave={(value) => save(p.key, { kind: "people", key: p.key, value })} />
+        <PeopleBox key={p.key} p={p} members={members} writable={state.writable} busy={busy === p.key} onSave={(value) => save(p.key, { kind: "people", key: p.key, value })} />
       ))}
     </>
   )
 }
 
-function PeopleBox({ p, members, busy, onSave }: { p: PeopleState; members: Person[]; busy: boolean; onSave: (v: { ids: string[]; all: boolean } | null) => void }) {
+function PeopleBox({ p, members, writable, busy, onSave }: { p: PeopleState; members: Person[]; writable: boolean; busy: boolean; onSave: (v: { ids: string[]; all: boolean } | null) => void }) {
   const [ids, setIds] = useState<string[]>(p.ids)
   const [all, setAll] = useState(p.all)
   const [seen, setSeen] = useState(p)
@@ -106,7 +108,12 @@ function PeopleBox({ p, members, busy, onSave }: { p: PeopleState; members: Pers
         <h2 id={titleId} className="text-base font-semibold">{p.label}</h2>
         <span className="text-[12px] text-muted-foreground">{SOURCE_LABEL[p.source]}</span>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
+      {!writable && (
+        <p className="mt-2 text-sm" data-flag-people-value>
+          {p.all ? "전원" : p.ids.length ? p.ids.map((id) => name.get(id) ?? id).join(", ") : "아무도 없음"}
+        </p>
+      )}
+      {writable && <><div className="mt-3 flex flex-wrap gap-2">
         {p.allowAll && (
           <button type="button" data-flag-person="*" aria-pressed={all} className={pill(all)} onClick={() => setAll((v) => !v)}>
             전원
@@ -130,7 +137,7 @@ function PeopleBox({ p, members, busy, onSave }: { p: PeopleState; members: Pers
             {p.envIds.length || p.envAll ? "환경변수" : "기본값"}({envText})
           </Button>
         )}
-      </div>
+      </div></>}
     </section>
   )
 }

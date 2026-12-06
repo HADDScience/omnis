@@ -20,7 +20,7 @@ scripts/maintenance.sh on "긴급 수정 배포 중입니다"       # 점검 화
 scripts/maintenance.sh off                            # 끄기
 ```
 
-`vercel whoami` 로 로그인된 맥에서 돈다. 다른 팀이면 `VERCEL_SCOPE=…`. 대시보드(Storage → omnis-switch → Items)에서
+`vercel whoami` 로 로그인된 맥에서 돈다. 스토어는 회사 팀 hadd-science 에 있고 스크립트 기본 범위도 그 팀이다(다른 팀이면 `VERCEL_SCOPE=…`). 대시보드(Storage → omnis-switch → Items)에서
 `maintenance` 를 직접 고쳐도 같다.
 
 ## 무엇이 일어나는가

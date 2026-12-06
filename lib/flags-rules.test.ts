@@ -76,3 +76,25 @@ test("설문 대상은 지금 파서(surveyAllowed)로 그대로 읽힌다 — �
   const none = effectiveEnv([], PEOPLE_DEFS.map((d) => resolvePeople(d, undefined, {})), {})
   assert.equal(surveyAllowed("u1", none), false)
 })
+
+test("연결 문자열에서 스토어 id — 운영 모양 · edge-config: 모양 · 시험용 바깥 주소, 거부: 빈 값 · 이상한 글", async () => {
+  const { storeIdFromConnection } = await import("./flags-rules")
+  assert.equal(storeIdFromConnection("https://global-config.vercel.com/ecfg_abc?token=t"), "ecfg_abc")
+  assert.equal(storeIdFromConnection("https://edge-config.vercel.com/ecfg_abc?token=t"), "ecfg_abc")
+  assert.equal(storeIdFromConnection("edge-config:id=ecfg_q&token=t"), "ecfg_q")
+  assert.equal(storeIdFromConnection("http://127.0.0.1:3099/ecfg_e2e?token=x"), "ecfg_e2e")
+  assert.equal(storeIdFromConnection(undefined), null)
+  assert.equal(storeIdFromConnection("not a url"), null)
+})
+
+test("항목 한 칸만 바꾼다 — 다른 칸은 그대로, 객체가 아니면 빈 객체에서", async () => {
+  const { withEntry } = await import("./flags-rules")
+  assert.deepEqual(withEntry({ OMNIS_CLASSIFY: null, OMNIS_COLLECT: "dry" }, "OMNIS_CLASSIFY", "on"), { OMNIS_CLASSIFY: "on", OMNIS_COLLECT: "dry" })
+  assert.deepEqual(withEntry(null, "OMNIS_COLLECT", null), { OMNIS_COLLECT: null })
+  assert.deepEqual(withEntry(["x"], "a", 1), { a: 1 })
+})
+
+test("스토어 값 null 은 「저장값 없음」 — 운영에서 OMNIS_CLASSIFY=on 이면 그대로 on", () => {
+  assert.deepEqual(resolveFlag(def("OMNIS_CLASSIFY"), null, { OMNIS_CLASSIFY: "on" }), { ...resolveFlag(def("OMNIS_CLASSIFY"), undefined, { OMNIS_CLASSIFY: "on" }) })
+  assert.equal(resolveFlag(def("OMNIS_CLASSIFY"), null, { OMNIS_CLASSIFY: "on" }).value, "on")
+})

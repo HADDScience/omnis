@@ -3,7 +3,7 @@
 //
 //   AI_SURVEY_ALLOW_USER_IDS   쉼표(또는 공백)로 나눈 User.id 목록. "*" 는 전원.
 // 값이 없으면 아무에게도 열지 않는다 — 설정을 빠뜨린 배포가 전원에게 여는 일이 없게.
-// 누구인지(이름 · id)는 코드와 저장소에 두지 않는다. 관리자 설정(/admin/flags, AppSetting)이 있으면 그것이 먼저고
+// 누구인지(이름 · id)는 코드와 저장소에 두지 않는다. 스위치 저장값(/admin/flags, Global Config)이 있으면 그것이 먼저고
 // 재배포 없이 바뀐다 — 서버는 lib/ai-survey/access-server.ts 의 surveyAllowedNow 로 읽는다. 환경변수는 설정이 없을 때만.
 // 허용 밖 사용자에게는 진입 줄을 그리지 않고, 화면과 API 는 404 다(있는지도 알리지 않는다).
 

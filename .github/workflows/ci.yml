@@ -165,6 +165,10 @@ jobs:
       # 크론 비밀은 시험 전용 자리값이다. 운영 값은 Vercel 환경변수에만
       OMNIS_PROACTIVE: "on"
       CRON_SECRET: ci-only-cron-secret
+      # 기능 스위치 · 점검 스위치의 Global Config 를 가짜 서버로(scripts/e2e-fake-global-config.mjs). 시험 전용 자리값이다
+      GLOBAL_CONFIG: http://127.0.0.1:5807/ecfg_e2e?token=e2e
+      FLAGS_VERCEL_API: http://127.0.0.1:5807
+      VERCEL_FLAGS_TOKEN: e2e
 
     steps:
       - uses: actions/checkout@v4
@@ -218,6 +222,11 @@ jobs:
           for i in $(seq 1 20); do [ -s /tmp/fake-nas.env ] && break; sleep 1; done
           [ -s /tmp/fake-nas.env ] || { cat /tmp/fake-nas.log; exit 1; }
           cat /tmp/fake-nas.env >> "$GITHUB_ENV"
+
+      - name: 가짜 Global Config 기동
+        run: |
+          node scripts/e2e-fake-global-config.mjs > /tmp/fake-gc.log 2>&1 &
+          for i in $(seq 1 20); do curl -sf -X POST http://127.0.0.1:5807/__reset >/dev/null && break; sleep 1; done
 
       # wait-on 을 새로 넣지 않는다 — 셸 몇 줄로 되는 일에 의존성을 늘리지 않는다.
       # 못 뜨면 서버 로그를 찍는다. 로그 없이 "타임아웃" 만 보면 원인을 못 찾는다.
