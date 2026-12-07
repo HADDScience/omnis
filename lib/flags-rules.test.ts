@@ -3,13 +3,14 @@ import assert from "node:assert/strict"
 import { FLAG_DEFS, PEOPLE_DEFS, effectiveEnv, flagDef, peopleDef, resolveFlag, resolvePeople } from "./flags-rules"
 import { classifyConfig } from "./objects/classify/config"
 import { collectMode } from "./objects/collect/config"
+import { relateSwitch } from "./objects/collect/relate"
 import { surveyAllowed } from "./ai-survey/access"
 
 const def = (k: string) => flagDef(k)!
 
 test("저장값도 환경변수도 없으면 지금 동작 그대로 — 넷은 off, 읽는 곳은 company, 카드 자동 반영은 auto", () => {
   const got = Object.fromEntries(FLAG_DEFS.map((d) => [d.key, resolveFlag(d, undefined, {}).value]))
-  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", CARD_AUTO_APPLY: "auto" })
+  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", OMNIS_COLLECT_RELATE: "gemini", CARD_AUTO_APPLY: "auto" })
   for (const d of FLAG_DEFS) assert.equal(resolveFlag(d, undefined, {}).source, "default")
 })
 
@@ -42,6 +43,9 @@ test("환경변수 값마다 고른 값이 지금 파서의 결과와 같다 —
     const eff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, env)), [], env)
     assert.equal(classifyConfig(eff).mode, classifyConfig(env).mode, `classify ${raw}`)
     assert.equal(collectMode(eff.OMNIS_COLLECT), collectMode(raw), `collect ${raw}`)
+    const rEnv = { OMNIS_COLLECT_RELATE: raw }
+    const rEff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, rEnv)), [], rEnv)
+    assert.equal(relateSwitch(rEff.OMNIS_COLLECT_RELATE), relateSwitch(raw), `relate ${raw}`)
   }
   for (const raw of [undefined, "company", "omnis", "company,omnis", "x,omnis", "zzz"]) {
     const env = { OMNIS_CLASSIFY_SOURCES: raw }

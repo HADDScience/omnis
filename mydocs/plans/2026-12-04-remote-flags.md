@@ -29,6 +29,7 @@ last_verified: 2026-12-04
 | `OMNIS_CLASSIFY` | off · dry · on | off | `runClassify` · 크론 daily |
 | `OMNIS_CLASSIFY_SOURCES` | company · company,omnis | company | `classifyConfig` |
 | `OMNIS_COLLECT` | off · dry · on | off | 글 쓰기 라우트 셋 · `collectMessage` |
+| `OMNIS_COLLECT_RELATE` | gemini · off | gemini | `collectMessage`(C3 #338 에서 생김) |
 | `CARD_AUTO_APPLY` | auto · on · off | auto | `shouldAutoApply` |
 | 사람 대상 `proactive.users` | 사람 id 목록 | 없음 | `proactiveUsers`(PR3 의 AppSetting 키에서 옮김) |
 | 사람 대상 `ai_survey.users` | 사람 id 목록 · 전원 | 환경변수 `AI_SURVEY_ALLOW_USER_IDS` | `surveyAllowedNow` |
