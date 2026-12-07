@@ -1,5 +1,5 @@
 /**
- * 관리자 페이지(/admin) — 관리자만 연다(그 외 404 · API 403) · 메뉴 넷 · 계정 목록에 비밀번호 · 해시 · 원래 메일이 없다 ·
+ * 관리자 페이지(/admin) — 관리자만 연다(그 외 404 · API 403) · 메뉴 다섯 · 계정 목록에 비밀번호 · 해시 · 원래 메일이 없다 ·
  * 잠금 해제가 실제로 풀고 기록 탭에 남는다.
  *
  *   pnpm run test:e2e:local tests/feature/admin-page.spec.ts
@@ -39,16 +39,16 @@ test("구성원 — 화면은 404, API 는 403 · 로그인 안 하면 401", asy
   expect((await page.request.post("/api/admin/onboarding", { data: { action: "dismiss", userIds: ["anyone"] } })).status()).toBe(401)
 })
 
-test("관리자 — 메뉴 넷 · 계정 목록에 비밀번호 · 해시 · 원래 메일이 없다", async ({ page }) => {
+test("관리자 — 메뉴 다섯 · 계정 목록에 비밀번호 · 해시 · 원래 메일이 없다", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await quickLogin(page, "팀장")
   await page.goto("/admin")
   await page.waitForURL("**/admin/users")
   const nav = page.locator("[data-admin-nav]")
   // 주소가 먼저 바뀌고 셸(MainShell)은 뒤따라 흘러온다 — 스플래시가 걷힐 때까지 기다린 뒤 읽는다
-  await expect(nav.getByRole("link")).toHaveCount(4, { timeout: 15_000 })
+  await expect(nav.getByRole("link")).toHaveCount(5, { timeout: 15_000 })
   const labels = await nav.getByRole("link").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))
-  expect(labels).toEqual(["사용자", "운영", "비용·사용량", "기록"])
+  expect(labels).toEqual(["사용자", "운영", "스위치", "비용·사용량", "기록"])
   await expect(nav.getByRole("link", { name: "사용자" })).toHaveAttribute("aria-current", "page")
   await expect(page.locator('[data-admin-user="사원1"]')).toBeVisible()
   const html = await page.content()

@@ -9,7 +9,7 @@ import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SettingsTabs } from "@/components/settings/settings-tabs"
 import { legacySettingsRedirect, PROFILE_HREF } from "@/lib/settings-tab"
 import { AiCostUsage } from "@/components/settings/ai-cost-usage"
-import { surveyAllowed } from "@/lib/ai-survey/access"
+import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { surveyEntryFor } from "@/lib/ai-survey/service"
 import { MyShortcuts } from "@/components/settings/my-shortcuts"
 import { SurveyEntryCard } from "@/components/settings/survey-entry-card"
@@ -58,7 +58,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const password = user?.id ? await passwordNoticeFor(user.id) : null
   const version = currentAppVersion()
   const updates = appUpdates()
-  const survey = user?.id && surveyAllowed(user.id) ? await surveyEntryFor(user.id) : null
+  const survey = user?.id && (await surveyAllowedNow(user.id)) ? await surveyEntryFor(user.id) : null
   // 채용 담당에게만 지원서함 입구 — 담당이 아니면 있다는 것도 보이지 않는다(lib/hr/reviewers.ts)
   // 옴니스가 먼저 묻는 것 — 꺼져 있으면 DB 를 읽지 않는다(receivesProactive 가 env 를 먼저 본다)
   const promptKinds = user?.id && (await receivesProactive(user.id)) ? await promptPrefs(user.id) : null

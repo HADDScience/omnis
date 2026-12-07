@@ -10,6 +10,7 @@ import { prisma } from "@/lib/db"
 import { budgetGate, loadBudget } from "@/lib/ai-budget"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { fieldsOf } from "@/lib/record-payload"
+import { flag, flagEnv } from "@/lib/flags"
 import { geminiCaller } from "../classify"
 import { classifyConfig } from "../classify/config"
 import { dropReason, type ClassifyMsg } from "../classify/filter"
@@ -21,6 +22,9 @@ import { pickContext } from "./context"
 import { relateSwitch, type RelateCandidate } from "./relate"
 
 export { collectMode } from "./config"
+
+/** 글 쓰기 라우트가 after 를 걸지 — 스위치(lib/flags.ts, 30초 캐시)가 off 가 아니면 */
+export const collectOn = async () => collectMode(await flag("OMNIS_COLLECT")) !== "off"
 
 const DAY_MS = 86_400_000
 
@@ -111,7 +115,7 @@ export async function collectMessage(
   messageId: string,
   deps: { caller?: Caller; now?: Date; env?: Record<string, string | undefined>; skipBudget?: boolean } = {}
 ): Promise<CollectOut> {
-  const env = deps.env ?? process.env
+  const env = deps.env ?? (await flagEnv())
   const mode = collectMode(env.OMNIS_COLLECT)
   if (mode === "off") return { runId: null, skipped: "off" }
   const deadline = Date.now() + COLLECT_LIMIT_MS

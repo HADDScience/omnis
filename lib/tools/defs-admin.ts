@@ -1,5 +1,6 @@
 // 묶음 4(#248) — 회사 정보 · 연도별 재무 · 웍스 캘린더 공개 범위 · AI 비용 상한 · 기능 요청 · AI 설문 합계 도구 정의. 데이터만 둔다.
 // 화면에서 관리자만 하는 일은 도구도 관리자만 된다(실행 lib/tools/plan-admin.ts 가 caller.role 을 본다).
+import { FLAG_DEFS, PEOPLE_DEFS } from "@/lib/flags-rules"
 import { CONFIRM_PROP } from "./planned"
 
 const TEXT = { type: "string" } as const
@@ -10,6 +11,11 @@ export const ADMIN_TOOLS = [
   {
     name: "ai_budget",
     description: "AI 비용 상한(사람별 하루 · 회사 월)과 사람별 예외, 기능 요청 · 비용 알림 받는 사람 — 관리자만. 화면 마이 › AI 비용 상한과 같다.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_flags",
+    description: "기능 스위치(새벽 분류 · 글마다 처리 · 옴니스가 먼저 묻기 · 카드 자동 반영 …)와 사람 대상(먼저 묻는 사람 · 설문 대상)의 지금 값과 출처(Global Config · 환경변수 · 기본값) — 관리자만. 화면 관리자 › 스위치와 같다.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -123,6 +129,25 @@ export const ADMIN_TOOLS = [
     },
   },
   {
+    name: "set_flag",
+    description: [
+      "기능 스위치 하나 또는 사람 대상 하나를 바꾼다 — 관리자만, 화면 관리자 › 스위치와 같다(Vercel Global Config 에 쓴다 — 재배포 없이 약 40초 안에 적용, 활동 기록에 남는다. 쓰기용 토큰이 없으면 거절).",
+      "flag 는 get_flags 의 키. 스위치는 value(그 스위치의 값 중 하나), 사람 대상은 people(정식 이름들, 설문 대상만 \"*\" = 전원).",
+      "reset=true 면 저장값을 지워 환경변수 · 기본값으로 돌아간다.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        flag: { type: "string", enum: [...FLAG_DEFS.map((d) => d.key), ...PEOPLE_DEFS.map((d) => d.key)] },
+        value: { type: "string", description: "스위치 값(예: off · dry · on)" },
+        people: { type: "array", items: { type: "string" }, description: "사람 대상 — 정식 이름들" },
+        reset: { type: "boolean" },
+        confirm: CONFIRM_PROP,
+      },
+      required: ["flag"],
+    },
+  },
+  {
     name: "set_feature_status",
     description: "기능 요청의 상태를 NEW(새로) · REVIEW(검토) · DONE(완료)로 바꾼다 — 관리자만. 완료로 바꿀 때 notice_change · notice_link 를 주면 요청한 사람들에게 알림이 간다(화면과 같다).",
     inputSchema: {
@@ -196,6 +221,6 @@ export const ADMIN_TOOLS = [
   },
 ] as const
 
-export const ADMIN_READ_NAMES = ["ai_budget", "list_feature_requests", "ai_survey_results", "list_applications", "get_interview_pack"] as const
+export const ADMIN_READ_NAMES = ["ai_budget", "get_flags", "list_feature_requests", "ai_survey_results", "list_applications", "get_interview_pack"] as const
 export type AdminReadName = (typeof ADMIN_READ_NAMES)[number]
 export type AdminWriteName = Exclude<(typeof ADMIN_TOOLS)[number]["name"], AdminReadName>

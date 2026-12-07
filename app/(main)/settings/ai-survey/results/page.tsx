@@ -4,7 +4,7 @@ import { notFound } from "next/navigation"
 import { Header } from "@/components/layout/header"
 import { SurveyResultsView } from "@/components/survey/survey-results"
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
-import { surveyAllowed } from "@/lib/ai-survey/access"
+import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { canSeeSurveyResults, loadSurveyResults } from "@/lib/ai-survey/results"
 import { auth } from "@/lib/auth"
 
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic"
 export default async function AiSurveyResultsPage() {
   const session = await auth()
   // 설문이 열리지 않은 계정에는 결과 화면도 없는 화면이다
-  if (!surveyAllowed(session?.user?.id)) notFound()
+  if (!(await surveyAllowedNow(session?.user?.id))) notFound()
   const isAdmin = canSeeSurveyResults((session?.user as { role?: string } | undefined)?.role)
 
   if (!session?.user?.id || !isAdmin) {

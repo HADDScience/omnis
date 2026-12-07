@@ -234,7 +234,7 @@ export async function loadQueueState(roomId: string, userId: string) {
 
 /** 옴니스 방이고 먼저 묻기가 켜져 있을 때만 카드를 읽는다 — 꺼져 있으면 질의도 없다 */
 async function roomPrompts(inboxOfUserId: string | null, userId: string, messages: { id: string }[]): Promise<PromptView[] | null> {
-  if (!inboxOfUserId || inboxOfUserId !== userId || !proactiveOn()) return null
+  if (!inboxOfUserId || inboxOfUserId !== userId || !(await proactiveOn())) return null
   return promptsForMessages(userId, messages.map((m) => m.id))
 }
 

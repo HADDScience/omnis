@@ -7,12 +7,11 @@
 #   scripts/maintenance.sh off                 끄기
 #
 # 필요: vercel CLI 로그인(vercel whoami). 쓰기 한 번 = Global Config 쓰기 1회(Hobby 월 100회).
-# 스토어 이름은 MAINTENANCE_STORE(기본 omnis-switch), 팀은 VERCEL_SCOPE 로 바꾼다.
+# 스토어 이름은 MAINTENANCE_STORE(기본 omnis-switch), 팀은 VERCEL_SCOPE(기본 hadd-science — 스토어는 회사 팀에 있다)로 바꾼다.
 set -euo pipefail
 
 STORE="${MAINTENANCE_STORE:-omnis-switch}"
-SCOPE_ARGS=()
-[ -n "${VERCEL_SCOPE:-}" ] && SCOPE_ARGS=(--scope "$VERCEL_SCOPE")
+SCOPE_ARGS=(--scope "${VERCEL_SCOPE:-hadd-science}")
 
 cmd="${1:-status}"
 message="${2:-}"

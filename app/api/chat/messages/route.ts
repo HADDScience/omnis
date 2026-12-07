@@ -12,7 +12,7 @@ import { callOmnisFromRoom } from "@/lib/omnis-mention"
 import { AttachFileIdsSchema, ChatClientIdSchema } from "@/lib/schemas/chat-room"
 import { decideClientId, isUniqueViolation } from "@/lib/chat-client-id"
 import { changedSince, FIRST_CHANGE_LOOKBACK_MS, newerThan, olderThan, parseCursor, pollSince } from "@/lib/chat-cursor"
-import { collectAfterPost, collectMode } from "@/lib/objects/collect"
+import { collectAfterPost, collectOn } from "@/lib/objects/collect"
 
 // 응답 뒤 AI 재구성(after)이 이 함수 수명 안에서 돈다 — 실측 8~13초, 넉넉히 둔다
 export const maxDuration = 60
@@ -273,7 +273,7 @@ export async function POST(req: NextRequest) {
     })
   }
   // 글마다 처리(옴니스 코어 C2) — OMNIS_COLLECT 가 off(기본)면 아무것도 걸지 않는다
-  if (message && collectMode() !== "off") after(() => collectAfterPost(message.id))
+  if (message && (await collectOn())) after(() => collectAfterPost(message.id))
 
   return NextResponse.json(
     { ...message, _taskUpdate: taskUpdate, _rebuild: rebuild ? "queued" : null },

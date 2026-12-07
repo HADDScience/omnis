@@ -8,13 +8,13 @@ import { cn } from "@/lib/utils"
 
 /**
  * 관리자 페이지 메뉴 — PC 는 왼쪽 세로 목록, 폰은 위쪽 가로 탭. 둘 다 떠 있는 nav 와 같은 유리(.glass)다.
- * 탭 넷이 320px 에서도 한 줄에 들어가게 폰 탭은 짧은 이름(short)을 쓴다.
+ * 탭 다섯이 320px 에서도 한 줄에 들어가게 폰 탭은 짧은 이름(short)을 쓴다.
  */
 export function AdminNav() {
   const pathname = usePathname()
   return (
     <nav aria-label="관리자 메뉴" data-admin-nav className="md:sticky md:top-4 md:self-start">
-      <ul className="glass grid grid-cols-4 gap-0.5 rounded-full p-1 md:flex md:flex-col md:gap-1 md:rounded-2xl md:p-2">
+      <ul className="glass grid grid-cols-5 gap-0.5 rounded-full p-1 md:flex md:flex-col md:gap-1 md:rounded-2xl md:p-2">
         {ADMIN_SECTIONS.map((s) => {
           const active = pathname === s.href || pathname.startsWith(`${s.href}/`)
           return (

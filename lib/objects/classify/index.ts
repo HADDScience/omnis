@@ -11,6 +11,7 @@ import { prisma } from "@/lib/db"
 import { GeminiQuotaError } from "@/lib/gemini-usage"
 import { loadBudget, recordBigRun } from "@/lib/ai-budget"
 import { classifyConfig, type ClassifyConfig } from "./config"
+import { flagEnv } from "@/lib/flags"
 import { classify, StopRun, type Caller, type RunResult } from "./pipeline"
 import { loadClassifyInput } from "./source"
 import { applyActions, newRunId, writeRunLog } from "./store"
@@ -49,7 +50,7 @@ export interface ClassifyRunOut {
 export async function runClassify(
   opts: { trigger: string; now?: Date; env?: Record<string, string | undefined>; deadline?: number } = { trigger: "chat_daily" }
 ): Promise<ClassifyRunOut> {
-  const cfg = classifyConfig(opts.env)
+  const cfg = classifyConfig(opts.env ?? (await flagEnv()))
   if (cfg.mode === "off") return { runId: null, skipped: "off", result: null, applied: null }
   const now = opts.now ?? new Date()
   const input = await loadClassifyInput(prisma, { since: new Date(now.getTime() - cfg.lookbackDays * 86_400_000), until: now, now, lookbackDays: cfg.lookbackDays, sources: cfg.sources })

@@ -11,7 +11,7 @@ import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { configuredReviewerIds } from "@/lib/hr/reviewers"
 import { requireAdminPage } from "@/lib/admin-access-server"
 import { loadSurveyCounts } from "@/lib/admin-users-server"
-import { surveyAllowed } from "@/lib/ai-survey/access"
+import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 
 export const metadata: Metadata = { title: "운영" }
 export const dynamic = "force-dynamic"
@@ -33,7 +33,7 @@ export default async function AdminOperationsPage() {
     configuredReviewerIds(),
     prisma.user.findMany({ where: { id: { not: SYSTEM_USER_ID }, ...ACTIVE_MEMBER_WHERE }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ])
-  const surveyOpen = surveyAllowed(adminId)
+  const surveyOpen = await surveyAllowedNow(adminId)
 
   return (
     <>
