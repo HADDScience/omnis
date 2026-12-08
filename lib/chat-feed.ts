@@ -1,5 +1,6 @@
 // 채팅 피드 읽기 — 화면(app/api/chat/feed)과 MCP(list_chat)가 같은 길을 쓴다.
 // 라우트에서 그대로 옮겼다(2026-09-16). 보기(view)마다 무엇을 모으는지가 여기 한 곳에 있다.
+import { effectiveCollect, isCollectKind } from "@/lib/room-collect-rules"
 import { prisma } from "@/lib/db"
 import { kakaoMissingAttachment, type MissingAttachment } from "@/lib/kakao-placeholder"
 import { listRooms, PUBLIC_MESSAGE_WHERE, roomAccess } from "@/lib/chat-rooms"
@@ -92,7 +93,7 @@ export async function readableRooms(userId: string): Promise<PickableRoom[]> {
     orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
     take: 300,
     select: {
-      id: true, kind: true, name: true, dmKey: true, createdAt: true, lastMessageAt: true,
+      id: true, kind: true, name: true, dmKey: true, createdAt: true, lastMessageAt: true, collect: true,
       members: { orderBy: [{ joinedAt: "asc" }, { userId: "asc" }], select: { user: { select: { id: true, name: true } } } },
     },
   })
@@ -106,6 +107,8 @@ export async function readableRooms(userId: string): Promise<PickableRoom[]> {
       // 옴니스 세션도 참여자로 고르지 않는다 — 공유 세션은 연 방과 참여자가 같아 members 로 고르면 그 방과 겹친다(이름 · ID 로 고른다)
       members: r.kind === "COMPANY" || r.kind === "OMNIS_DM" ? [] : people,
       lastAt: r.lastMessageAt ?? r.createdAt,
+      // 수집(새벽 분류 · 글마다 처리)이 읽는가 — 옴니스 1:1 은 방마다 두지 않아 undefined(lib/room-collect-rules.ts)
+      collect: isCollectKind(r.kind) ? effectiveCollect(r) : undefined,
     }
   })
 }

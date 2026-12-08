@@ -12,6 +12,8 @@ import { deletableNotifications, deleteNotifications, getNotificationPrefs, mark
 import { deleteWeeklyReport } from "@/lib/weekly-report"
 import { findOrCreateProject } from "@/lib/project-resolve"
 import { mergeProjects } from "@/lib/project-merge"
+import { getRoomCollect, setRoomCollect } from "@/lib/room-collect"
+import { collectLabel } from "@/lib/room-collect-rules"
 import { blocked, clip, kstDate, str, type Planner, type WritePlan } from "./planned"
 import type { WorkReadName, WorkWriteName } from "./defs-work"
 
@@ -163,7 +165,8 @@ const planManageRoom: Planner = async (args, caller) => {
       },
     }
   }
-  if (!["rename", "invite", "leave"].includes(action)) return blocked("대화방", "", "action 은 open · rename · invite · leave 중 하나입니다")
+  if (action === "collect") return planRoomCollect(args, caller)
+  if (!["rename", "invite", "leave"].includes(action)) return blocked("대화방", "", "action 은 open · rename · invite · leave · collect 중 하나입니다")
   const room = str(args.room) ? await loadPeopleRoom(str(args.room), caller.userId) : null
   const TITLE: Record<string, string> = { rename: "단톡방 이름 바꾸기", invite: "단톡방에 초대", leave: "단톡방 나가기" }
   if (!room) return blocked(TITLE[action], str(args.room) || "(방 없음)", "방을 찾을 수 없거나 내가 참여자가 아닌 방입니다 — list_rooms 의 방 ID 를 넣으세요")
@@ -206,6 +209,33 @@ const planManageRoom: Planner = async (args, caller) => {
     run: async () => {
       const r = await leavePeopleRoom(room.id, caller.userId)
       return r.ok ? { ok: true, id: room.id, text: `「${room.title}」 에서 나왔습니다.` } : { ok: false, error: r.error }
+    },
+  }
+}
+
+/** manage_room action=collect — 화면(방 서랍 「설정」)과 같은 서버 함수 · 같은 권한 */
+const planRoomCollect: Planner = async (args, caller) => {
+  const TITLE = "방 수집 설정"
+  const ref = str(args.room)
+  // 방 ID 가 아니면 list_rooms 와 같은 규칙(이름 일부)으로 하나를 고른다
+  const hits = ref ? pickByRef(await readableRooms(caller.userId), ref) : []
+  const roomId = hits.length === 1 ? hits[0].id : ref
+  if (typeof args.collect !== "boolean") return blocked(TITLE, roomId || "(방 없음)", "collect 에 true(켬) · false(끔)를 주세요")
+  const want = args.collect
+  const view = roomId ? await getRoomCollect(roomId, { userId: caller.userId }) : null
+  if (!view) return blocked(TITLE, roomId || "(방 없음)", "방을 찾을 수 없거나 볼 수 없는 방입니다 — list_rooms 의 방 ID 를 넣으세요")
+  if (view === "unsupported") return blocked(TITLE, roomId, "옴니스 1:1 은 방마다 수집을 정하지 않습니다 — 관리자 › 스위치의 「분류가 읽는 곳」")
+  if (!view.canEdit) return blocked(TITLE, view.title, view.kind === "COMPANY" ? "전사방 수집은 관리자만 바꿀 수 있습니다" : "이 방의 참여자만 바꿀 수 있습니다")
+  return {
+    title: TITLE, target: view.title,
+    changes: [{ label: "수집", before: collectLabel(view.collect) + (view.isDefault ? "(기본값)" : ""), after: collectLabel(want) }],
+    risk: want
+      ? "이 방 글을 새벽 분류 · 글마다 처리가 읽고 AI(Gemini)에 보냅니다. 전사방 밖 글로 만든 제안은 이 방 참여자만 보고 늘 사람이 확인합니다."
+      : "이 방 글은 이제 분류가 읽지 않습니다. 이미 만든 제안은 그대로 남습니다.",
+    ...(view.collect === want && !view.isDefault ? { problem: `이미 ${collectLabel(want)}입니다` } : {}),
+    run: async () => {
+      const r = await setRoomCollect(view.roomId, { userId: caller.userId }, want)
+      return r.ok ? { ok: true, id: view.roomId, text: `「${view.title}」 수집을 ${want ? "켰습니다" : "껐습니다"}.` } : { ok: false, error: r.error }
     },
   }
 }

@@ -102,6 +102,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "chat/photos GET": ["list_room_files"],
   "chat/prefs PATCH": system(UI),
   "chat/rooms/[roomId]/ask POST": system(AGENT),
+  "chat/rooms/[roomId]/collect GET": ["list_rooms"],
+  "chat/rooms/[roomId]/collect PATCH": ["manage_room"],
   "chat/rooms GET": ["list_rooms"],
   "chat/rooms POST": system(AGENT),
   "chat/rooms/running GET": system("채팅 목록의 실행 중 표시 — 화면이 몇 초마다 묻는 상태값"),

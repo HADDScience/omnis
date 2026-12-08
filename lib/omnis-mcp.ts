@@ -896,7 +896,7 @@ export const OMNIS_TOOLS = [
   {
     name: "list_rooms",
     description: [
-      "내가 참여자인 채팅방 목록(전사방 · 단톡방 · 1:1 · 옴니스 1:1) — 이름 · 종류 · 참여자 · 마지막 글 시각 · 안 읽은 수 · 방 ID. 최근 글 순.",
+      "내가 참여자인 채팅방 목록(전사방 · 단톡방 · 1:1 · 옴니스 1:1) — 이름 · 종류 · 참여자 · 마지막 글 시각 · 안 읽은 수 · 수집(분류가 읽는가, manage_room action=collect 로 바꾼다) · 방 ID. 최근 글 순.",
       "단톡방 · 1:1 대화를 읽으려면 여기서 방을 찾고 list_chat(view=room)에 room 을 준다. 업무방은 list_tasks · get_task.",
     ].join(" "),
     inputSchema: {
@@ -3396,7 +3396,8 @@ export async function runTool(
           ...shown.map(
             (r) =>
               roomLine(r) +
-              ` · 마지막 ${kst(r.lastAt, true)}${r.unread ? ` · 안 읽음 ${r.unread}` : ""}`
+              ` · 마지막 ${kst(r.lastAt, true)}${r.unread ? ` · 안 읽음 ${r.unread}` : ""}` +
+              (r.collect === undefined ? "" : ` · 수집 ${r.collect ? "켬" : "끔"}`)
           ),
         ].join("\n"),
       }

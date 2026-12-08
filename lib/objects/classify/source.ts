@@ -51,21 +51,25 @@ export interface ClassifyInput {
    * 단계 A 를 거치지 않고, 본 글(seen)에 넣지 않는다. 있으면 msgs 의 짧은 대답도 거르지 않는다. 새벽 분류는 넣지 않는다
    */
   context?: ClassifyMsg[]
-  /** 같은 범위에 원천(전사방) 밖에 쓰인 글 수 — 실행 기록에만 남긴다(C0). 분류에는 쓰지 않는다 */
+  /** 같은 범위에 원천(수집이 켜진 방) 밖에 쓰인 글 수 — 실행 기록에만 남긴다(C0). 분류에는 쓰지 않는다 */
   outside?: OutsideSummary
 }
 
 /**
- * 분류가 읽는 글의 방 조건.
- * - company: 전사방 글(업무 글 포함)
+ * 분류가 읽는 글의 방 조건(새벽 분류 · 글마다 처리가 같이 쓴다).
+ * - 방별 수집(ChatRoom.collect, 2026-12-08): 수집이 켜진 전사방 · 단톡방 · 1:1 의 글. 값이 없으면 전사방만 켬(lib/room-collect-rules.ts).
+ *   단톡방 · 1:1 은 옴니스의 답(작성자 system)을 뺀다. 전사방은 지금까지처럼 모든 글
  * - omnis: 옴니스 1:1 방의 본인 글. 옴니스의 답(작성자 system)은 빼고, 방 만든 사람이 쓴 글만
- * 사람 1:1 · 단톡방은 넣지 않는다(사용자 결정 2026-12-04 — 상대가 동의하지 않은 내용이 전사에 공개될 수 있다).
- * 1:1 방 글로 만든 제안은 근거 범위가 room:<방> 이라 그 방 사람만 보고, needsWiden 이라 자동 승인하지 않는다(pipeline 단계 E).
+ * 사람 1:1 · 단톡방은 방에서 켰을 때만 넣는다(2026-12-04 결정 — 상대가 동의하지 않은 내용이 전사에 공개될 수 있다 — 을 방 참여자가 정하게 바꿨다).
+ * 전사방 밖 글로 만든 제안은 근거 범위가 room:<방> 이라 그 방 사람만 보고, needsWiden 이라 자동 승인하지 않는다(pipeline 단계 E).
  */
 export function sourceWhere(sources: readonly ClassifySource[]): Prisma.ChatMessageWhereInput {
-  const parts: Prisma.ChatMessageWhereInput[] = [PUBLIC_MESSAGE_WHERE]
+  const parts: Prisma.ChatMessageWhereInput[] = [
+    { room: { kind: "COMPANY", OR: [{ collect: null }, { collect: true }] } },
+    { room: { kind: { in: ["GROUP", "DM"] }, collect: true }, authorId: { not: SYSTEM_USER_ID } },
+  ]
   if (sources.includes("omnis")) parts.push({ room: { kind: "OMNIS_DM" }, authorId: { not: SYSTEM_USER_ID }, externalSpeakerId: null })
-  return parts.length === 1 ? parts[0] : { OR: parts }
+  return { OR: parts }
 }
 
 export async function loadClassifyInput(

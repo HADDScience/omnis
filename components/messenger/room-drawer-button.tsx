@@ -28,7 +28,7 @@ export function RoomDrawerButton({ drawer }: { drawer: DrawerControl }) {
       variant="ghost"
       size="icon-sm"
       className="touch-target"
-      aria-label="서랍 — 사진 · 파일 · 링크 · 참여자"
+      aria-label="서랍 — 사진 · 파일 · 링크 · 참여자 · 설정"
       aria-expanded={drawer.open}
       title="서랍"
       data-room-drawer-button
