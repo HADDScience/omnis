@@ -6,7 +6,7 @@ import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { sourceWhere } from "./source"
 
 const COMPANY = { room: { kind: "COMPANY", OR: [{ collect: null }, { collect: true }] } }
-const PEOPLE = { room: { kind: { in: ["GROUP", "DM"] }, collect: true }, authorId: { not: SYSTEM_USER_ID } }
+const PEOPLE = { room: { kind: { in: ["GROUP", "DM"] }, collect: true }, NOT: { authorId: SYSTEM_USER_ID, externalSpeakerId: null } }
 
 test("원천 조건 — company 만이면 수집이 켜진 방(값 없는 전사방 · 켠 단톡방 · 1:1)", () => {
   assert.deepEqual(sourceWhere(["company"]), { OR: [COMPANY, PEOPLE] })

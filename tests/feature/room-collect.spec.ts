@@ -7,7 +7,7 @@ import { login } from "./_setup"
 
 /**
  * 방별 수집 설정(2026-12-08) — 방 서랍 「설정」 의 수집 토글 · PATCH /api/chat/rooms/[roomId]/collect · 분류 원천.
- * 지키는 것: 단톡방은 기본 끔이라 분류가 읽지 않고, 참여자가 켜면 읽는다(옴니스 답은 빼고).
+ * 지키는 것: 단톡방은 기본 끔이라 분류가 읽지 않고, 참여자가 켜면 읽는다(옴니스 답은 빼고, 카톡 바깥 사람 글은 넣고).
  * 참여자가 아니면 없는 방과 같고(404), 전사방은 관리자만 바꾼다(403). 바꾸면 ActivityLog(room.collect)가 남는다.
  * 분류는 tests/feature/_classify-run.ts — 모델을 가짜로 바꿔 Gemini 를 부르지 않는다.
  */
@@ -18,6 +18,8 @@ test.describe("방별 수집 설정", () => {
   let groupId = ""
   let post = ""
   let aiReply = ""
+  let kakaoPost = ""
+  let speakerId = ""
   let since = ""
 
   const run = () => {
@@ -35,6 +37,9 @@ test.describe("방별 수집 설정", () => {
     groupId = group.id
     post = (await prisma.chatMessage.create({ data: { roomId: group.id, authorId: owner.id, content } })).id
     aiReply = (await prisma.chatMessage.create({ data: { roomId: group.id, authorId: system.id, content: `축하드립니다. ${content}` } })).id
+    // 카톡에서 옮긴 바깥 사람 글 — 작성자는 system, 화자가 따로 있다(import-tools). 옴니스 답과 달리 읽어야 한다
+    speakerId = (await prisma.externalSpeaker.create({ data: { id: `test-speaker-${tag}`, name: `시험 바깥사람 ${tag}` } })).id
+    kakaoPost = (await prisma.chatMessage.create({ data: { roomId: group.id, authorId: system.id, externalSpeakerId: speakerId, content: `바깥에서 본 ${content}` } })).id
   })
 
   test.afterAll(async () => {
@@ -42,6 +47,7 @@ test.describe("방별 수집 설정", () => {
     await prisma.chatMessage.deleteMany({ where: { roomId: groupId } })
     await prisma.chatRoomMember.deleteMany({ where: { roomId: groupId } })
     await prisma.chatRoom.deleteMany({ where: { id: groupId } })
+    await prisma.externalSpeaker.deleteMany({ where: { id: speakerId } })
     await prisma.$disconnect()
   })
 
@@ -64,6 +70,7 @@ test.describe("방별 수집 설정", () => {
     const on = run()
     expect(on.msgIds).toContain(post)
     expect(on.msgIds).not.toContain(aiReply)
+    expect(on.msgIds).toContain(kakaoPost)
   })
 
   test("참여자가 아니면 404, 전사방은 관리자만", async ({ browser }) => {
