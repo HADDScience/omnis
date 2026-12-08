@@ -9,6 +9,8 @@ export interface PickableRoom {
   /** 참여자. 전사방은 비어 있다(참여자 행이 없다) */
   members: { id: string; name: string }[]
   lastAt: Date
+  /** 수집이 이 방 글을 읽는가(lib/room-collect-rules.ts). 옴니스 1:1 · 모름은 undefined */
+  collect?: boolean
 }
 
 /** 이름 끝의 호칭을 뗀다 — findUsers(lib/omnis-mcp.ts)와 같은 목록 */

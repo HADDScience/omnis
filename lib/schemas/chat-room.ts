@@ -53,3 +53,6 @@ export const CreatePeopleRoomSchema = z.object({ userIds, name: peopleRoomName.o
 export const RenamePeopleRoomSchema = z.object({ name: peopleRoomName })
 /** 단톡방에 초대 */
 export const InvitePeopleSchema = z.object({ userIds })
+
+/** 방별 수집 켜기 · 끄기(PATCH /api/chat/rooms/[roomId]/collect) — lib/room-collect.ts */
+export const RoomCollectSchema = z.object({ collect: z.boolean({ error: "collect 는 true · false 입니다" }) })

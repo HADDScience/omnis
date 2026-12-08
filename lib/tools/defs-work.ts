@@ -85,12 +85,15 @@ export const WORK_TOOLS = [
       "action=open: members(정식 이름) 1명이면 1:1 을 열거나(있으면 그 방) 만들고, 2명 이상이면 단톡방을 새로 만든다(name 은 단톡방 이름).",
       "action=rename: 단톡방 이름 바꾸기. action=invite: 단톡방에 members 초대. action=leave: 단톡방에서 내가 나가기(1:1 은 나갈 수 없다).",
       "rename · invite · leave 는 room(방 ID — list_rooms)에 **내가 참여자인 단톡방**만 된다.",
+      "action=collect: 이 방 글을 수집(새벽 분류 · 글마다 처리)이 읽을지 켜고 끈다 — 방 서랍 「설정」 과 같다. room 에 방 ID, collect 에 true · false.",
+      "전사방은 관리자만, 단톡방 · 1:1 은 참여자만 바꾼다. 옴니스 1:1 은 방마다 두지 않는다. 지금 값은 list_rooms 의 「수집」 표시.",
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["open", "rename", "invite", "leave"] },
-        room: { type: "string", description: "방 ID(list_rooms) — rename · invite · leave" },
+        action: { type: "string", enum: ["open", "rename", "invite", "leave", "collect"] },
+        room: { type: "string", description: "방 ID(list_rooms) — rename · invite · leave · collect" },
+        collect: { type: "boolean", description: "collect — true 면 수집 켬, false 면 끔" },
         members: { type: "array", items: { type: "string" }, description: "정식 이름(list_members) — open · invite" },
         name: { type: "string", description: "단톡방 이름 — open(2명 이상) · rename" },
         confirm: CONFIRM_PROP,

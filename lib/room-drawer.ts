@@ -1,9 +1,9 @@
 /**
- * 방 서랍(사진 · 파일 · 링크 · 참여자)과 「N개 받기」 의 규칙 — 순수 함수만. 시험: room-drawer.test.ts
+ * 방 서랍(사진 · 파일 · 링크 · 참여자 · 설정)과 「N개 받기」 의 규칙 — 순수 함수만. 시험: room-drawer.test.ts
  * 서버(lib/room-drawer-server.ts · /api/chat/drawer)와 화면(components/messenger/room-drawer.tsx)이 같은 답을 쓴다.
  */
 
-export type DrawerTab = "photos" | "files" | "links" | "members"
+export type DrawerTab = "photos" | "files" | "links" | "members" | "settings"
 export type DrawerPeriod = "week" | "month" | "all"
 /** 종류 필터 — 사진 탭은 photo · gif, 파일 탭은 나머지 */
 export type DrawerKind = "all" | "photo" | "gif" | "doc" | "sheet" | "slide" | "pdf" | "video" | "audio" | "archive" | "other"
@@ -13,6 +13,7 @@ export const DRAWER_TABS: { id: DrawerTab; label: string }[] = [
   { id: "files", label: "파일" },
   { id: "links", label: "링크" },
   { id: "members", label: "참여자" },
+  { id: "settings", label: "설정" },
 ]
 export const DRAWER_PERIODS: { id: DrawerPeriod; label: string }[] = [
   { id: "week", label: "이번 주" },

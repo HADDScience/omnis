@@ -122,7 +122,7 @@ export async function collectMessage(
   const cfg = { ...classifyConfig(env), mode }
   const now = deps.now ?? new Date()
 
-  // 원천 — 새벽 분류와 같은 조건(전사방, 켜 두면 옴니스 1:1 방의 본인 글). 사람 1:1 · 단톡방 · 옴니스 답은 여기서 끝난다
+  // 원천 — 새벽 분류와 같은 조건(수집이 켜진 방, 켜 두면 옴니스 1:1 방의 본인 글). 수집을 끈 방 · 옴니스 답은 여기서 끝난다
   const msg = await prisma.chatMessage.findFirst({ where: { AND: [{ id: messageId, kind: "NORMAL", deletedAt: null }, sourceWhere(cfg.sources)] }, select: SELECT })
   if (!msg) return { runId: null, skipped: "원천 밖" }
   // 비용은 글쓴이 몫(사용자 결정 3) — 하루 · 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다

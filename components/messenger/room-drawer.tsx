@@ -1,10 +1,11 @@
 "use client"
 
 // 방 서랍 — 방 머리 오른쪽 ≡ 에서 연다. PC 는 오른쪽에서 밀려 나오는 칸, 폰은 전체 시트.
-// 탭: 사진(격자 · 최신순 · 누르면 뷰어) / 파일 / 링크 / 참여자. 사진 · 파일은 기간 · 종류 필터, 다중 선택, 「N개 받기 · 총 크기」.
+// 탭: 사진(격자 · 최신순 · 누르면 뷰어) / 파일 / 링크 / 참여자 / 설정(수집 켜기 · 끄기 — lib/room-collect.ts). 사진 · 파일은 기간 · 종류 필터, 다중 선택, 「N개 받기 · 총 크기」.
 // 받기는 브라우저에서 묶는다(lib/room-download/client.ts). 1GB 를 넘으면 나눠 받기 단추로 묶음을 고른다.
 // 예전 사진 모아보기(components/photo-viewer/room-photo-grid.tsx)는 서랍이 없는 화면(업무 스레드)에서만 남는다.
 import { useCallback, useEffect, useMemo, useState } from "react"
+import { toast } from "sonner"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Cancel01Icon,
@@ -22,6 +23,7 @@ import {
 import { ThumbImage } from "@/components/chat/thumb-image"
 import { AuthorAvatar } from "@/components/chat/message-parts"
 import { Spinner } from "@/components/ui/spinner"
+import { Switch } from "@/components/ui/switch"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import {
@@ -204,6 +206,7 @@ function DrawerBody({ roomId, roomName, tab, onTab, onClose, onPickPhoto, onGoTo
         )}
         {tab === "links" && <LinksTab key={period} roomId={roomId} period={period} onGoToMessage={onGoToMessage} />}
         {tab === "members" && <MembersTab roomId={roomId} />}
+        {tab === "settings" && <SettingsTab roomId={roomId} />}
       </div>
     </>
   )
@@ -515,6 +518,60 @@ function MembersTab({ roomId }: { roomId: string }) {
       )}
       {loading && <Spinner className="mx-auto my-6 size-5" />}
       {!loading && error && <Empty>불러오지 못했습니다</Empty>}
+    </div>
+  )
+}
+
+/** 방 설정 — 수집 켜기 · 끄기. 바꿀 수 없는 사람(전사방의 구성원 · 참여자가 아닌 사람)에게는 값만 보인다 */
+function SettingsTab({ roomId }: { roomId: string }) {
+  const [view, setView] = useState<{ collect: boolean; canEdit: boolean } | null>(null)
+  const [error, setError] = useState(false)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let alive = true
+    fetch(apiUrl(`/api/chat/rooms/${roomId}/collect`), { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok) throw new Error(String(res.status))
+        const body = (await res.json()) as { collect: boolean; canEdit: boolean }
+        if (alive) setView(body)
+      })
+      .catch(() => alive && setError(true))
+    return () => {
+      alive = false
+    }
+  }, [roomId])
+
+  async function toggle(next: boolean) {
+    if (!view) return
+    setBusy(true)
+    setView({ ...view, collect: next })
+    try {
+      const res = await fetch(apiUrl(`/api/chat/rooms/${roomId}/collect`), {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ collect: next }),
+      })
+      const body = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(body.error ?? "바꾸지 못했습니다")
+      setView({ collect: body.collect, canEdit: body.canEdit })
+    } catch (e) {
+      setView({ ...view, collect: !next })
+      toast.error(e instanceof Error ? e.message : "바꾸지 못했습니다")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="h-full overflow-y-auto px-4 pt-2 pb-[max(var(--safe-bottom,0px),16px)]">
+      {view && (
+        <label className="glass flex min-h-14 items-center gap-3 rounded-2xl px-4 py-3" data-room-collect>
+          <span className="min-w-0 flex-1 text-[14.5px] font-medium">수집</span>
+          <Switch checked={view.collect} disabled={!view.canEdit || busy} onCheckedChange={(v) => void toggle(v)} aria-label="수집" />
+        </label>
+      )}
+      {!view && !error && <Spinner className="mx-auto my-6 size-5" />}
+      {error && <Empty>불러오지 못했습니다</Empty>}
     </div>
   )
 }
