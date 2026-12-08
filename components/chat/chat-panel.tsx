@@ -19,7 +19,8 @@ import { noteRoomFirstMessage, noteAttachAttempt, noteUiSend, trackUi } from "@/
 import { ChatSearch } from "@/components/chat/chat-search"
 import { ChatPhotoViewer, type DrawerControl } from "@/components/photo-viewer/chat-photo-viewer"
 import { serverTimeOf, writeSnapshot } from "@/lib/room-snapshot"
-import { applyChanges, encodeCursor, laterOf, mergeIncoming } from "@/lib/chat-cursor"
+import { applyChanges, encodeCursor, mergeIncoming } from "@/lib/chat-cursor"
+import { afterNewer, afterPoll, beginJump, isJumped, landJump, newerCursor, pollAccepted, restart, sameGen, startCursors, type FeedCursors } from "@/lib/chat-jump"
 import { anchoredMessageId } from "@/lib/answer-actions"
 import { REPLY_TARGET_MISSING, aroundFailureMessage, replyJump } from "@/lib/reply-jump"
 
@@ -154,8 +155,8 @@ export function ChatPanel({
   /** 사진을 올리는 동안 다음 글을 보내도 쓴 순서대로 서버에 닿는다 */
   const sendQueue = useRef(createSerialQueue())
   // 검색 결과 보기 — 최신이 아닌 자리를 보고 있다. 폴링을 멈추고, 아래로 스크롤하면 뒤를 이어 붙인다
+  // 점프 중인지는 커서(feed.jumpEnd)가 정한다 — 이 상태는 화면 표시용
   const [jumped, setJumped] = useState(false)
-  const jumpedRef = useRef(false)
   const [hasMoreNewer, setHasMoreNewer] = useState(false)
   const [loadingNewer, setLoadingNewer] = useState(false)
   const [highlight, setHighlight] = useState<{ id: string; n: number; typing?: boolean } | null>(null)
@@ -222,9 +223,10 @@ export function ChatPanel({
     return () => cancelAnimationFrame(frame)
   }, [hasMessages])
 
-  // 마지막으로 받은 글. 비어 있으면 다음 읽기가 최신 한 페이지로 갈아 끼운다
-  const lastFetchedAt = useRef<CursorEdge | null>(
-    initialMessages.length > 0 ? edgeOf(initialMessages[initialMessages.length - 1]) : null
+  // 폴링 커서 · 점프 목록의 끝 · 세대(lib/chat-jump.ts). 폴링 커서가 비어 있으면 다음 읽기가 최신 한 페이지로 갈아 끼운다.
+  // 목록을 갈아 끼울 때마다 세대를 올린다 — 그 전에 떠난 요청의 응답은 버린다(점프 뒤에 온 폴링이 구멍을 냈다, 2026-12-08)
+  const feed = useRef<FeedCursors>(
+    startCursors(initialMessages.length > 0 ? edgeOf(initialMessages[initialMessages.length - 1]) : null)
   )
 
   // 남이 고치거나 지운 글을 마지막으로 물어본 서버 시각 — 화면 시계가 아니라 서버가 돌려준 값을 쓴다
@@ -236,11 +238,13 @@ export function ChatPanel({
   const [seenIds] = useState(() => new Set(initialMessages.map((m) => m.id)))
 
   const fetchMessages = useCallback(async () => {
-    if (sendsInFlight.current > 0 || jumpedRef.current) return
+    if (sendsInFlight.current > 0 || isJumped(feed.current)) return
+    const gen = feed.current.gen
+    const cursor = feed.current.poll
     try {
       const params = new URLSearchParams({ roomId })
-      if (lastFetchedAt.current) {
-        params.set("after", encodeCursor(lastFetchedAt.current))
+      if (cursor) {
+        params.set("after", encodeCursor(cursor))
         params.set("changes", "1")
         if (changesCheckedAt.current) params.set("changesSince", changesCheckedAt.current)
       }
@@ -259,12 +263,14 @@ export function ChatPanel({
       }
       if (!res.ok) return
       const body = await res.json()
+      // 떠난 뒤에 목록이 바뀌었다(점프 · 최신으로 · 업무 바꿈) — 이 응답은 지금 목록의 것이 아니다
+      if (!pollAccepted(feed.current, gen)) return
       // 폴링(changes=1)은 { messages, changed, checkedAt }, 첫 읽기는 배열
       const newMsgs: Message[] = Array.isArray(body) ? body : body.messages
       // 저장 시각 뒤로 글이나 고친 글이 응답 한도만큼 쌓였으면 이어 붙이지 않고 최신 한 페이지로 갈아 끼운다
       if (resumeRef.current && !resumeChecked.current && !Array.isArray(body) && (newMsgs.length >= POLL_LIMIT || body.changed.length >= POLL_LIMIT)) {
         resumeChecked.current = true
-        lastFetchedAt.current = null
+        feed.current = restart(feed.current)
         void fetchRef.current?.()
         return
       }
@@ -281,18 +287,16 @@ export function ChatPanel({
         if (body.changed.length > 0) setMessages((prev) => applyChanges(prev, body.changed as Message[]))
       }
 
-      if (!lastFetchedAt.current) {
+      if (!cursor) {
         // 초기 로드: 최신 페이지로 교체. 보내는 중 · 보내지 못한 말풍선은 남긴다 — 빈 방에서 보낸 글은 커서가 없어
         // 다음 폴링이 이 길로 와서, 예전에는 실패 말풍선까지 지워 다시 보낼 길이 사라졌다
         setMessages((prev) => dropEchoed([...newMsgs, ...prev.filter(isLocal)]))
-        if (newMsgs.length > 0) {
-          lastFetchedAt.current = edgeOf(newMsgs[newMsgs.length - 1])
-        }
+        feed.current = afterPoll(feed.current, newMsgs.map(edgeOf))
         setHasMoreOlder(newMsgs.length >= CHAT_PAGE_SIZE)
       } else if (newMsgs.length > 0) {
         // 이후: 새 메시지만 추가. 서버는 커서보다 조금 앞부터 겹쳐 준다 — 늦게 커밋된 글은 제자리에 끼운다
         setMessages((prev) => dropEchoed(mergeIncoming(prev, newMsgs, isLocal)))
-        lastFetchedAt.current = laterOf(lastFetchedAt.current, edgeOf(newMsgs[newMsgs.length - 1]))
+        feed.current = afterPoll(feed.current, newMsgs.map(edgeOf))
       }
     } catch {
       /* ignore */
@@ -308,12 +312,15 @@ export function ChatPanel({
     const oldest = messages.find((m) => !isLocal(m))
     if (!oldest) return
     setLoadingOlder(true)
+    const gen = feed.current.gen
     try {
       const params = new URLSearchParams({ roomId, before: encodeCursor(oldest) })
       if (filterTaskId) params.set("taskId", filterTaskId)
       const res = await fetch(apiUrl(`/api/chat/messages?${params.toString()}`))
       if (!res.ok) return
       const older: Message[] = await res.json()
+      // 그 사이 목록을 갈아 끼웠다 — 옛 목록 앞의 글을 새 목록에 붙이면 사이가 빈다
+      if (!sameGen(feed.current, gen)) return
       if (older.length < CHAT_PAGE_SIZE) setHasMoreOlder(false)
       if (older.length > 0) {
         setMessages((prev) => {
@@ -333,7 +340,7 @@ export function ChatPanel({
   useVisibleInterval(fetchMessages, 3000)
 
   const endJump = useCallback(() => {
-    jumpedRef.current = false
+    feed.current = { ...feed.current, jumpEnd: null }
     setJumped(false)
     setHasMoreNewer(false)
   }, [])
@@ -352,7 +359,7 @@ export function ChatPanel({
       return
     }
     endJump()
-    lastFetchedAt.current = null
+    feed.current = restart(feed.current)
     setMessages([])
     setWaitingFirst(true)
     setHasMoreOlder(true)
@@ -365,7 +372,7 @@ export function ChatPanel({
   const backToLatest = useCallback(() => {
     endJump()
     setHighlight(null)
-    lastFetchedAt.current = null
+    feed.current = restart(feed.current)
     setMessages([])
     setWaitingFirst(true)
     setHasMoreOlder(true)
@@ -386,22 +393,29 @@ export function ChatPanel({
       typing = false,
       failMessage: (status: number | null) => string = () => "그 메시지를 불러오지 못했습니다",
     ) => {
+      // 보내는 순간 세대를 올린다 — 이미 떠난 폴링이 점프 목록에 최신 글을 끼우지 못하게
+      feed.current = beginJump(feed.current)
+      const gen = feed.current.gen
       const params = new URLSearchParams({ roomId, ...query })
       if (filterTaskId) params.set("taskId", filterTaskId)
       const res = await fetch(apiUrl(`/api/chat/messages?${params.toString()}`)).catch(() => null)
+      // 그 사이 다른 점프 · 최신으로 돌아가기가 있었다 — 늦게 온 이 응답으로 목록을 덮지 않는다
+      if (!sameGen(feed.current, gen)) return
       if (!res?.ok) {
         toast.error(failMessage(res?.status ?? null))
         return
       }
       const data: { targetId: string; messages: Message[]; hasMoreOlder: boolean; hasMoreNewer: boolean } =
         await res.json()
-      // 뒤가 더 없으면 최신까지 다 받은 것이다 — 평소 목록과 같으니 폴링을 그대로 둔다
-      jumpedRef.current = data.hasMoreNewer
+      if (!sameGen(feed.current, gen)) return
+      // 뒤가 더 없으면 최신까지 다 받은 것이다 — 평소 목록과 같으니 폴링이 그 끝에서 잇는다.
+      // 뒤가 있으면 점프 중 — 폴링은 쉬고, 아래로 굴리면 loadNewer 가 이 목록의 끝에서 잇는다
+      const last = data.messages.at(-1)
+      feed.current = landJump(feed.current, last ? edgeOf(last) : null, data.hasMoreNewer)
       setJumped(data.hasMoreNewer)
       setHasMoreNewer(data.hasMoreNewer)
       setHasMoreOlder(data.hasMoreOlder)
       setMessages(data.messages)
-      if (data.messages.length > 0) lastFetchedAt.current = edgeOf(data.messages[data.messages.length - 1])
       setHighlight((prev) => ({ id: data.targetId, n: (prev?.n ?? 0) + 1, typing }))
     },
     [roomId, filterTaskId],
@@ -446,30 +460,35 @@ export function ChatPanel({
     if (wasSearchOpen.current && !searchOpen) {
       setSearchText("")
       setHighlight(null)
-      if (jumpedRef.current) backToLatest()
+      if (isJumped(feed.current)) backToLatest()
     }
     wasSearchOpen.current = searchOpen
   }, [searchOpen, backToLatest])
 
-  // 검색 결과 보기에서 아래로 — 한 페이지씩 붙이고, 다 따라잡으면 평소 목록(폴링)으로 돌아간다
+  // 검색 결과 보기에서 아래로 — 점프 목록의 끝에서 한 페이지씩 붙이고, 최신까지 이었을 때만 평소 목록(폴링)으로 돌아간다.
+  // 폴링 커서를 쓰지 않는다 — 폴링 커서가 앞서 있으면 그 사이를 건너뛴다(2026-12-08 전사방 233건)
   const loadNewer = useCallback(async () => {
-    if (loadingNewer || !hasMoreNewer || !lastFetchedAt.current) return
+    const from = newerCursor(feed.current)
+    if (loadingNewer || !hasMoreNewer || !from) return
     setLoadingNewer(true)
+    const gen = feed.current.gen
     try {
-      const params = new URLSearchParams({ roomId, after: encodeCursor(lastFetchedAt.current), take: String(CHAT_PAGE_SIZE) })
+      const params = new URLSearchParams({ roomId, after: encodeCursor(from), take: String(CHAT_PAGE_SIZE) })
       if (filterTaskId) params.set("taskId", filterTaskId)
       const res = await fetch(apiUrl(`/api/chat/messages?${params.toString()}`))
       if (!res.ok) return
       const newer: Message[] = await res.json()
+      if (!sameGen(feed.current, gen)) return
       if (newer.length > 0) {
         setMessages((prev) => {
           const ids = new Set(prev.map((m) => m.id))
           const fresh = newer.filter((m) => !ids.has(m.id))
           return fresh.length > 0 ? [...prev, ...fresh] : prev
         })
-        lastFetchedAt.current = edgeOf(newer[newer.length - 1])
       }
-      if (newer.length < CHAT_PAGE_SIZE) endJump()
+      const next = afterNewer(feed.current, newer.map(edgeOf), CHAT_PAGE_SIZE)
+      feed.current = next.cursors
+      if (next.ended) endJump()
     } catch {
       /* ignore */
     } finally {
@@ -664,10 +683,10 @@ export function ChatPanel({
       noteUiSend()
       noteAttachAttempt()
       // 옛 자리를 보다가 보내면 새 글이 엉뚱한 자리에 붙는다 — 최신 목록으로 돌아가서 보낸다(handleSend 와 같다)
-      if (jumpedRef.current) {
+      if (isJumped(feed.current)) {
         endJump()
         setHighlight(null)
-        lastFetchedAt.current = null
+        feed.current = restart(feed.current)
         setMessages([])
         setHasMoreOlder(true)
       }
@@ -731,11 +750,11 @@ export function ChatPanel({
       noteUiSend()
       if (files?.length || nasPaths?.length) noteAttachAttempt()
       // 옛 자리를 보다가 보내면 새 글이 엉뚱한 자리에 붙는다 — 최신 목록으로 돌아가서 보낸다.
-      // 폴링은 보내는 동안 멈춰 있다가, 끝나면 lastFetchedAt 이 비어 있어 최신 한 페이지로 갈아 끼운다
-      if (jumpedRef.current) {
+      // 폴링은 보내는 동안 멈춰 있다가, 끝나면 폴링 커서가 비어 있어 최신 한 페이지로 갈아 끼운다
+      if (isJumped(feed.current)) {
         endJump()
         setHighlight(null)
-        lastFetchedAt.current = null
+        feed.current = restart(feed.current)
         setMessages([])
         setHasMoreOlder(true)
       }
