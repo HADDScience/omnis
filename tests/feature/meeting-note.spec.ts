@@ -20,7 +20,8 @@ const prisma = LOCAL_DB ? new PrismaClient() : (null as unknown as PrismaClient)
 const SHOTS = process.env.E2E_SHOTS_DIR
 /** 시트 화면 — 시험 결과에 붙인다(CI 판정용 보고서에 남는다). E2E_SHOTS_DIR 를 주면 파일로도 남긴다 */
 const shot = async (page: Page, name: string) => {
-  const body = await page.screenshot(SHOTS ? { path: path.join(SHOTS, name) } : {})
+  // 단계가 열리는 움직임(200ms)을 끝낸 모습으로 찍는다 — 움직이는 중에 찍으면 새 단계가 흐리게 남는다
+  const body = await page.screenshot({ animations: "disabled", ...(SHOTS ? { path: path.join(SHOTS, name) } : {}) })
   await test.info().attach(name, { body, contentType: "image/png" })
 }
 /** 펼쳐진 단계 번호들 — 미리보기는 "preview" */
@@ -79,7 +80,7 @@ test.describe("회의록 @chat", () => {
     await sheet.getByLabel("외부 참석자 소속").fill("시험 기관")
     await sheet.getByRole("button", { name: "외부 참석자 더하기" }).click()
     await next(sheet, 3).click()
-    await expect(folded(sheet, 3)).toContainText("손님")
+    await expect(folded(sheet, 3)).toContainText("팀장, 손님")
 
     // ④ 는 꼭 채운다 — 안건이 없으면 넘어가지 못하고 건너뛰기도 없다
     await expect.poll(() => openSteps(sheet)).toEqual(["4"])
@@ -172,10 +173,9 @@ test.describe("회의록 폰 @chat @mobile", () => {
     await page.goto("/chat/default-room")
     await page.locator("[data-composer-pill] textarea").first().waitFor({ timeout: 30_000 })
     const sheet = await openMeetingNote(page)
-    // 서랍은 화면 아래에 붙고 폭을 넘지 않는다
-    const box = (await sheet.boundingBox())!
-    expect(Math.round(box.y + box.height)).toBe(844)
-    expect(box.width).toBeLessThanOrEqual(390)
+    // 서랍은 (올라오는 움직임이 끝나면) 화면 아래에 붙고 폭을 넘지 않는다
+    await expect.poll(async () => { const b = (await sheet.boundingBox())!; return Math.round(b.y + b.height) }).toBe(844)
+    expect((await sheet.boundingBox())!.width).toBeLessThanOrEqual(390)
     await expect.poll(() => openSteps(sheet)).toEqual(["1"])
     await shot(page, "meeting-step1-phone.png")
 

@@ -117,7 +117,8 @@ function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: Meeting
   const [endTime, setEndTime] = useState("")
   const [place, setPlace] = useState("")
   const [orgText, setOrgText] = useState("")
-  const [inside, setInside] = useState<string[]>(() => (target.meId && users.some((u) => u.id === target.meId) ? [target.meId] : []))
+  // 나는 처음부터 참석자 — 사람 목록(/api/users)이 늦게 와도 빠지지 않게 목록과 상관없이 넣는다
+  const [inside, setInside] = useState<string[]>(() => (target.meId ? [target.meId] : []))
   const [outside, setOutside] = useState<{ name: string; affiliation: string }[]>([])
   const [outName, setOutName] = useState("")
   const [outAff, setOutAff] = useState("")
@@ -189,7 +190,7 @@ function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: Meeting
   const summary: Record<StepNo, string> = {
     1: kind ? MEETING_KIND_LABEL[kind] : "",
     2: [title, [meetingDateLabel(date), timeText].filter(Boolean).join(" "), place, external ? orgText : ""].filter(Boolean).join(" · "),
-    3: [...inside.map(nameOf), ...outside.map((o) => o.name)].join(", ") || "건너뜀",
+    3: [...inside.map(nameOf), ...outside.map((o) => o.name)].filter(Boolean).join(", ") || "건너뜀",
     4: input.agenda.length ? `${input.agenda[0].title}${input.agenda.length > 1 ? ` 외 ${input.agenda.length - 1}건` : ""}` : "",
     5: files.length ? files.map((f) => f.name).join(", ") : "건너뜀",
   }
