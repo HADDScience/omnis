@@ -11,7 +11,13 @@ export function meetingDateLabel(date: string): string {
   return `${date.replaceAll("-", ".")}(${wd})`
 }
 
-/** 서울 기준 날짜 · 시각 → 시각. 시각이 없으면 그날 0시(서울) */
+/** 일시 — 시각이 없으면 종일(캘린더 일정 표기와 같은 말, lib/notify-rules.ts whenLabel). "2026.12.09(수) 종일" · "2026.12.09(수) 10:00~11:30" */
+export function meetingWhenLabel(date: string, startTime: string | null, endTime: string | null): string {
+  if (!startTime) return `${meetingDateLabel(date)} 종일`
+  return `${meetingDateLabel(date)} ${startTime}${endTime ? `~${endTime}` : ""}`
+}
+
+/** 서울 기준 날짜 · 시각 → 시각. 시각이 없으면(종일) 그날 0시(서울) */
 export function seoulInstant(date: string, time: string | null): Date {
   return new Date(`${date}T${time ?? "00:00"}:00+09:00`)
 }
@@ -26,11 +32,11 @@ export function formatMeetingNote(note: MeetingNoteInput, ctx: MeetingFormatCont
   const out: string[] = []
   out.push(`[회의록 · ${MEETING_KIND_LABEL[note.kind]}] ${note.title}`)
 
-  const when = [meetingDateLabel(note.date), note.startTime ? `${note.startTime}${note.endTime ? `~${note.endTime}` : ""}` : null].filter(Boolean).join(" ")
-  const head: string[] = [`- 일시: ${when}`]
+  const head: string[] = [`- 일시: ${meetingWhenLabel(note.date, note.startTime, note.endTime)}`]
   if (note.place) head.push(`- 장소: ${note.place}`)
   if (isExternalKind(note.kind) && note.orgText) head.push(`- 기관: ${note.orgText}`)
-  const inside = note.attendees.flatMap((a) => ("userId" in a ? [ctx.nameOf(a.userId)] : []))
+  // 이름을 아직 모르는 사람(시트에서 사람 목록이 늦게 올 때)은 빼고 적는다 — 빈 「참석:」 줄을 남기지 않는다. 서버는 DB 이름으로 다시 만든다
+  const inside = note.attendees.flatMap((a) => ("userId" in a ? [ctx.nameOf(a.userId)] : [])).filter(Boolean)
   const outside = note.attendees.flatMap((a) => ("name" in a ? [a.affiliation ? `${a.name}(${a.affiliation})` : a.name] : []))
   if (inside.length) head.push(`- 참석: ${inside.join(", ")}`)
   if (outside.length) head.push(`- 외부 참석: ${outside.join(", ")}`)

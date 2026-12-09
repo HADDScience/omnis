@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { formatMeetingNote, meetingDateLabel, meetingUserIds, meetingVisibility, seoulInstant } from "./meeting-note-format"
+import { formatMeetingNote, meetingDateLabel, meetingWhenLabel, meetingUserIds, meetingVisibility, seoulInstant } from "./meeting-note-format"
 import { CreateMeetingNoteSchema, MeetingNoteInputSchema, type MeetingNoteInput } from "./schemas/meeting-note"
 import { visibilityOf } from "./objects/change"
 import { meetingType } from "./objects/types/meeting"
@@ -22,6 +22,13 @@ test("날짜 이름표 · 서울 시각", () => {
   assert.equal(meetingDateLabel("2026-12-09"), "2026.12.09(수)")
   assert.equal(seoulInstant("2026-12-09", "10:30").toISOString(), "2026-12-09T01:30:00.000Z")
   assert.equal(seoulInstant("2026-12-09", null).toISOString(), "2026-12-08T15:00:00.000Z")
+})
+
+test("종일 — 시각이 없으면 캘린더 일정처럼 「종일」 로 적는다", () => {
+  assert.equal(meetingWhenLabel("2026-12-09", null, null), "2026.12.09(수) 종일")
+  assert.equal(meetingWhenLabel("2026-12-09", "10:00", null), "2026.12.09(수) 10:00")
+  assert.equal(meetingWhenLabel("2026-12-09", "10:00", "11:30"), "2026.12.09(수) 10:00~11:30")
+  assert.match(formatMeetingNote(base(), ctx), /\n- 일시: 2026\.12\.09\(수\) 종일\n/)
 })
 
 test("내부 회의 — 사람별 묶음, 참석자 순서, 담당 없는 안건은 맨 앞", () => {
@@ -74,6 +81,8 @@ test("입력 규칙 — 안건 하나 이상, 시각 순서, 같은 사람 두 �
   assert.equal(bad({ agenda: [] }).success, false)
   assert.equal(bad({ title: "  " }).success, false)
   assert.equal(bad({ startTime: "11:00", endTime: "10:00" }).success, false)
+  // 끝이 시작과 같으면 받지 않는다 — 시트는 같은 시각을 「끝 없음」 으로 바꿔 보낸다
+  assert.equal(bad({ startTime: "11:43", endTime: "11:43" }).success, false)
   assert.equal(bad({ endTime: "10:00" }).success, false)
   assert.equal(bad({ date: "2026/12/09" }).success, false)
   assert.equal(bad({ attendees: [{ userId: "u1" }, { userId: "u1" }] }).success, false)

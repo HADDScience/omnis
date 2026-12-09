@@ -55,7 +55,7 @@ const AgendaItemSchema = z.object({
 })
 export type MeetingAgendaItem = z.infer<typeof AgendaItemSchema>
 
-/** 날짜 · 시각은 서울 기준 글자로 받는다 — 화면의 date · time 칸 값 그대로 */
+/** 날짜 · 시각은 서울 기준 글자로 받는다 — 화면의 date · time 칸 값 그대로. 시작 시각이 없으면 종일(MeetingNote.allDay) */
 const DATE = /^\d{4}-\d{2}-\d{2}$/
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/
 
@@ -85,7 +85,7 @@ export const MeetingNoteInputSchema = z
   })
   .superRefine((v, ctx) => {
     if (v.endTime && !v.startTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "시작 시각을 먼저 골라 주세요" })
-    if (v.startTime && v.endTime && v.endTime < v.startTime) ctx.addIssue({ code: "custom", path: ["endTime"], message: "끝 시각이 시작보다 빨라요" })
+    if (v.startTime && v.endTime && v.endTime <= v.startTime) ctx.addIssue({ code: "custom", path: ["endTime"], message: "끝 시각은 시작보다 늦어야 해요" })
     const external = v.attendees.filter((a) => "name" in a).length
     if (external > MEETING_EXTERNAL_MAX) ctx.addIssue({ code: "custom", path: ["attendees"], message: `외부 참석자는 ${MEETING_EXTERNAL_MAX}명까지 적을 수 있어요` })
     const ids = v.attendees.flatMap((a) => ("userId" in a ? [a.userId] : []))

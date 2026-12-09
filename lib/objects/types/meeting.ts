@@ -17,6 +17,7 @@ export const meetingType = defineType({
   fields: [
     { key: "title", label: "제목", dataType: "text", frame: "title", column: "title", required: true, filterable: true },
     { key: "kind", label: "종류", dataType: "option", optionSetKey: "meeting_kind", column: "kind", required: true, filterable: true },
+    { key: "all_day", label: "종일", dataType: "bool", column: "allDay", filterable: true, llmDescription: "시각 없이 날짜만 적은 회의록 — 시작은 그날 서울 자정, 끝은 비어 있다" },
     { key: "starts_at", label: "시작", dataType: "datetime", frame: "startsOn", column: "startsAt", required: true, filterable: true, sortable: true },
     { key: "ends_at", label: "끝", dataType: "datetime", frame: "endsOn", column: "endsAt", sortable: true },
     { key: "place", label: "장소", dataType: "text", column: "place", filterable: true },

@@ -3095,6 +3095,8 @@ model MeetingNote {
   /// internal 내부 회의 · external_meeting 외부 미팅 · event 행사·교육·세미나 · consult 상담·방문
   kind       String
   title      String
+  /// 시각 없이 날짜만 — startsAt 은 그날 서울 자정, endsAt 은 비운다
+  allDay     Boolean     @default(false)
   startsAt   DateTime
   endsAt     DateTime?
   place      String?

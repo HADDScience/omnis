@@ -62,6 +62,8 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
         authorId: user.id,
         kind: note.kind,
         title: note.title,
+        // 종일 — 시각 없이 그날 서울 자정, 끝은 비운다(캘린더 종일 일정과 같은 기준점)
+        allDay: note.startTime === null,
         startsAt: seoulInstant(note.date, note.startTime),
         endsAt: note.endTime ? seoulInstant(note.date, note.endTime) : null,
         place: note.place,
