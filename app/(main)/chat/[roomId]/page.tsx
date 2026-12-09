@@ -3,7 +3,7 @@ import { auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { CHAT_PAGE_SIZE } from "@/lib/constants"
 import { roomAccess } from "@/lib/chat-rooms"
-import { MESSAGE_INCLUDE, shapeMessage } from "@/lib/chat-message-shape"
+import { MESSAGE_INCLUDE, shapeMessages } from "@/lib/chat-message-shape"
 import { loadAgentRoom } from "@/lib/agent/service"
 import { OmnisRoom } from "@/components/messenger/omnis-room"
 import { CompanyRoom } from "@/components/messenger/company-room"
@@ -86,5 +86,5 @@ async function recentMessages(roomId: string) {
     include: MESSAGE_INCLUDE,
   })
   // 날짜를 글자로 — 폴링이 주는 글과 같은 모양이 된다
-  return { checkedAt, messages: JSON.parse(JSON.stringify(recent.reverse().map(shapeMessage))) }
+  return { checkedAt, messages: JSON.parse(JSON.stringify(await shapeMessages(recent.reverse()))) }
 }

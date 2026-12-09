@@ -5,6 +5,7 @@ import { prisma } from "@/lib/db"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { roomMuted } from "@/lib/chat-prefs"
+import { MEETING_CARD_SELECT, meetingCardOf, meetingCardUserIds } from "@/lib/meeting-card"
 
 export async function loadTaskRoom(taskId: string, userId: string) {
   const [task, rows, muted] = await Promise.all([
@@ -16,11 +17,18 @@ export async function loadTaskRoom(taskId: string, userId: string) {
         author: { select: { id: true, name: true } },
         files: { select: { id: true, name: true, path: true, size: true, mimeType: true } },
         replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
+        meetingNote: { select: MEETING_CARD_SELECT },
       },
     }),
     roomMuted(userId, `task:${taskId}`),
   ])
   if (!task) return null
+
+  // 회의록 글은 카드로 — 카드의 사람 이름을 한 번에 찾는다(lib/chat-message-shape.ts shapeMessages 와 같은 규칙)
+  const userIds = [...new Set(rows.flatMap((m) => (m.meetingNote && !m.deletedAt ? meetingCardUserIds(m.meetingNote) : [])))]
+  const names = new Map(
+    (userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name])
+  )
 
   // 업무 상세(app/(main)/tasks/[taskId]/page.tsx)와 같은 규칙 — 지운 글은 자리만
   const messages = rows.map((m) => ({
@@ -32,6 +40,7 @@ export async function loadTaskRoom(taskId: string, userId: string) {
     isTaskInstruction: m.isTaskInstruction,
     kind: m.kind,
     files: m.deletedAt ? [] : m.files,
+    meeting: m.meetingNote && !m.deletedAt ? meetingCardOf(m.meetingNote, (id) => names.get(id)) : null,
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,

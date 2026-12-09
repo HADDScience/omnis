@@ -40,6 +40,8 @@ import { kakaoMissingAttachment, missingAttachmentRest } from "@/lib/kakao-place
 import { MissingAttachmentTile } from "@/components/chat/missing-attachment"
 import { FileCard } from "@/components/chat/file-card"
 import { attachAwareText, visibleBody } from "@/lib/attachment-text"
+import type { MeetingCard } from "@/lib/meeting-card"
+import { MeetingNoteCard } from "@/components/chat/meeting-card"
 export interface FileInfo {
   id: string
   name: string
@@ -81,6 +83,8 @@ interface Message {
   replyTo?: { id: string; authorName: string; content: string; deleted?: boolean } | null
   /** 사람 방의 @옴니스 안내(시작 · 끝 줄)가 가리키는 옴니스 세션 — 알약에 「열기」 를 붙인다 */
   sessionRoomId?: string | null
+  /** 회의록 글 — 말풍선 대신 회의록 카드로 그린다(components/chat/meeting-card.tsx). 본문은 검색 · 알림 · AI 용으로 그대로 있다 */
+  meeting?: MeetingCard | null
 }
 
 /** 말풍선 안에서 검색어가 걸린 자리들. 링크 · 칩 경계를 넘는 일치는 잡지 않는다 */
@@ -488,6 +492,8 @@ export function MessageList({
             const sideMark = markBeside ? mark : null
             const rowMark = markBeside ? null : mark
             const changeLine = !msg.deletedAt ? collectLine?.(msg.id) : null
+            // 회의록 글은 카드 — 말풍선 바탕 · 여백을 걷고 카드만 놓는다. 고치는 중에는 글 칸이 나온다
+            const meetingCard = !msg.deletedAt && editingId !== msg.id && msg.meeting ? msg.meeting : null
             const flashing = flashId === msg.id
             const pending = msg.id.startsWith("temp-")
             const fresh = !msg._settled && new Date(msg.createdAt).getTime() > mountedAt
@@ -561,7 +567,7 @@ export function MessageList({
                       } ${pending && !split ? "opacity-70" : ""} ${msg.deletedAt ? "bg-muted/50 italic text-muted-foreground" : ""} ${
                         // 첨부가 든 글 — PC 도 폰처럼 글 말풍선과 카드를 따로 놓는다(한 말풍선에 글 + 파일 목록을 넣지 않는다)
                         split ? `max-md:in-data-[messenger]:max-w-none! md:in-data-[chat-room-chrome]:flex md:in-data-[chat-room-chrome]:flex-col md:in-data-[chat-room-chrome]:gap-[6px] md:in-data-[chat-room-chrome]:bg-transparent! md:in-data-[chat-room-chrome]:p-0 md:in-data-[chat-room-chrome]:ring-0 ${mine ? "md:in-data-[chat-room-chrome]:items-end" : "md:in-data-[chat-room-chrome]:items-start"}` : ""
-                      } transition-opacity duration-300`}
+                      } ${meetingCard ? "max-w-none! bg-transparent! p-0! ring-0!" : ""} transition-opacity duration-300`}
                     >
                       {editingId === msg.id ? (
                         // 고치기는 말풍선 자리에서 한다 — 창을 띄우면 앞뒤 대화가 가려진다
@@ -588,6 +594,8 @@ export function MessageList({
                           />
                           <span className="text-[10.5px] opacity-70 in-data-[messenger]:text-[12.5px]">Enter 저장 · Esc 취소</span>
                         </div>
+                      ) : meetingCard ? (
+                        <MeetingNoteCard meeting={meetingCard} files={msg.files ?? []} messageId={msg.id} />
                       ) : (
                         <>
                           {/* 폰 메신저는 글 칸이 말풍선이고 사진 · 파일은 그 아래 따로 놓는다. 글 없는 첨부면 말풍선이 없다 */}
@@ -669,7 +677,8 @@ export function MessageList({
                           </button>
                         )}
                         {/* 카톡에서 옮겨 온 글은 카톡 원문과 같아야 해 고치지 않는다(lib/message-edit.ts) */}
-                        {isMe && onEdit && !isKakaoMessage(msg) && (
+                        {/* 회의록 글은 글을 고치면 카드(회의록 행)와 어긋나 고치지 않는다 */}
+                        {isMe && onEdit && !isKakaoMessage(msg) && !msg.meeting && (
                           <button
                             type="button"
                             aria-label="수정"

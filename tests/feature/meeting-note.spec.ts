@@ -140,18 +140,24 @@ test.describe("회의록 @chat", () => {
 
     await post.click()
     await expect(sheet).toBeHidden({ timeout: 30_000 })
-    const bubble = page.locator("[data-message-id]").filter({ hasText: title })
-    await expect(bubble).toBeVisible({ timeout: 30_000 })
-    // 말풍선은 맨 글자 — 마크다운 표시가 그대로 보이지 않는다
-    await expect(bubble).toContainText(`[회의록 · 외부 미팅] ${title}`)
-    await expect(bubble).not.toContainText("**")
-    await shot(page, "fix-pc-8-posted.png")
+    // 채팅에는 글자 대신 회의록 카드 — 종류 배지 · 제목, 일시 · 장소 · 기관 · 참석 한 줄씩, 사진은 카드 안 썸네일
+    const card = page.locator("[data-meeting-card]").filter({ hasText: title })
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText("회의록 · 외부 미팅")
+    await expect(card.locator("[data-meeting-card-title]")).toHaveText(title)
+    for (const t of ["10:00~11:30", "본사 2층 회의실", "시험 기관", "손님(시험 기관)", "공동 실험 범위", "샘플 두 종 먼저", "장비 담당과 먼저 연락"]) await expect(card).toContainText(t)
+    await expect(card.locator("[data-meeting-card-files] img")).toHaveCount(1)
+    await expect(card).not.toContainText("- 일시:")
+    await card.scrollIntoViewIfNeeded()
+    await shot(page, "card-pc-1-external.png")
 
     const note = await prisma.meetingNote.findFirstOrThrow({ where: { title }, include: { message: { include: { files: true } } } })
     expect(note).toMatchObject({ kind: "external_meeting", roomId: "default-room", visibility: "internal", allDay: false, place: "본사 2층 회의실", orgText: "시험 기관", takeaways: "장비 담당과 먼저 연락" })
     expect(note.endsAt!.getTime() - note.startsAt.getTime()).toBe(90 * 60_000)
     expect(note.attendees).toEqual(expect.arrayContaining([{ name: "손님", affiliation: "시험 기관" }]))
     expect(note.message.files.map((f) => f.name)).toEqual(["현장.png"])
+    // 글 본문은 그대로 — 검색 · 알림 · AI 가 읽는다
+    expect(note.message.content.startsWith(`[회의록 · 외부 미팅] ${title}\n`)).toBe(true)
   })
 
   // 지키는 것: 단톡방에서 쓴 회의록은 그 방 참여자만 보고(공개 범위 room:<방>), 첨부도 그 방 참여자만 보는 파일이다. ② 를 건너뛰면 오늘 종일로 남는다
@@ -182,7 +188,10 @@ test.describe("회의록 @chat", () => {
     await expect(sheet.locator("[data-meeting-preview]")).toContainText(" 종일")
     await sheet.locator("[data-meeting-post]").click()
     await expect(sheet).toBeHidden({ timeout: 30_000 })
-    await expect(page.locator("[data-message-id]").filter({ hasText: agendaTitle })).toBeVisible({ timeout: 30_000 })
+    const card = page.locator("[data-meeting-card]").filter({ hasText: agendaTitle })
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText(" 종일")
+    await expect(card).toContainText("[사원1]")
 
     const note = await prisma.meetingNote.findFirstOrThrow({ where: { roomId: groupId }, orderBy: { createdAt: "desc" }, include: { message: { include: { files: true } } } })
     const me = await prisma.user.findFirstOrThrow({ where: { name: "팀장" } })
@@ -250,6 +259,11 @@ test.describe("회의록 폰 @chat @mobile", () => {
     await expect(step(sheet, 5).getByLabel("제목")).toHaveValue("")
     await step(sheet, 5).getByLabel("제목").fill("세미나 다녀옴")
     await sheet.getByLabel("안건 1", { exact: true }).fill("세미나 요약")
+    // 안건이 많으면 카드는 처음 세 개만 보인다 — 네 개를 적는다
+    for (const [i, t] of [[2, "질의응답"], [3, "후속 연락처"], [4, "다음 행사 일정"]] as const) {
+      await sheet.getByRole("button", { name: "안건 더하기" }).tap()
+      await sheet.getByLabel(`안건 ${i}`, { exact: true }).fill(t)
+    }
     await shot(page, "fix-phone-5-what.png")
     await next(sheet, 5).tap()
     await expect(step(sheet, 6)).toBeVisible()
@@ -262,5 +276,23 @@ test.describe("회의록 폰 @chat @mobile", () => {
     await expect(preview).toContainText(/일시: \d{4}\.\d{2}\.\d{2}\(.\) 11:43\n/)
     await preview.scrollIntoViewIfNeeded()
     await shot(page, "fix-phone-7-preview.png")
+
+    // 올리면 채팅에 회의록 카드 — 안건은 세 개만, 나머지는 펼친다
+    await sheet.locator("[data-meeting-post]").tap()
+    await expect(sheet).toBeHidden({ timeout: 30_000 })
+    const card = page.locator("[data-meeting-card]").filter({ hasText: "세미나 다녀옴" }).last()
+    await expect(card).toBeVisible({ timeout: 30_000 })
+    await expect(card).toContainText("회의록 · 행사 · 교육 · 세미나")
+    await expect(card.locator("[data-meeting-card-agenda]")).toHaveCount(3)
+    await expect(card).not.toContainText("다음 행사 일정")
+    const box = (await card.boundingBox())!
+    expect(box.x + box.width).toBeLessThanOrEqual(390)
+    await card.scrollIntoViewIfNeeded()
+    await shot(page, "card-phone-1-folded.png")
+    await card.locator("[data-meeting-card-more]").tap()
+    await expect(card.locator("[data-meeting-card-agenda]")).toHaveCount(4)
+    await expect(card).toContainText("다음 행사 일정")
+    await card.scrollIntoViewIfNeeded()
+    await shot(page, "card-phone-2-open.png")
   })
 })

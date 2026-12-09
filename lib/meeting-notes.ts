@@ -8,6 +8,7 @@ import { loadPeopleRoom, postPeopleMessage } from "@/lib/chat-people"
 import { PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
 import { ATTACH_MAX } from "@/lib/file-access"
 import { formatMeetingNote, meetingUserIds, meetingVisibility, seoulInstant } from "@/lib/meeting-note-format"
+import { meetingPushText } from "@/lib/meeting-card"
 import type { CreateMeetingNote } from "@/lib/schemas/meeting-note"
 
 export type CreateMeetingResult =
@@ -38,16 +39,18 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
   const names = new Map(users.map((u) => [u.id, u.name]))
   const content = formatMeetingNote(note, { nameOf: (id) => names.get(id) ?? "" })
   if (people && content.length > PEOPLE_MESSAGE_MAX) return { ok: false, status: 400, error: `회의록이 너무 길어요 — ${PEOPLE_MESSAGE_MAX}자 이내로 줄여 주세요` }
+  // 푸시 · 멘션 알림 미리보기는 제목만 — 본문(일시 · 참석 · 안건 줄)은 채팅 글과 검색에 그대로 남는다
+  const pushText = meetingPushText(note)
 
   let messageId: string
   let rebuild: RebuildJob | null = null
   if (people) {
-    const posted = await postPeopleMessage(user, people, { content, fileIds })
+    const posted = await postPeopleMessage(user, people, { content, fileIds, pushText })
     if (!posted.ok) return posted
     messageId = posted.message.id
   } else {
     // 전사방 글의 첨부는 공개 파일만 붙는다(postChatMessage 의 PUBLIC_FILE_WHERE). 내 파일인지까지는 채팅 글 API 와 같이 보지 않는다
-    const posted = await postChatMessage({ user, roomId, content, taskId, fileIds }, { deferRebuild: true })
+    const posted = await postChatMessage({ user, roomId, content, taskId, fileIds, pushText }, { deferRebuild: true })
     if (!posted.message) return { ok: false, status: 500, error: "글을 올리지 못했습니다" }
     messageId = posted.message.id
     rebuild = posted.rebuild
@@ -75,6 +78,8 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
       },
       select: { id: true },
     })
+    // 글을 먼저 읽어 간 화면(폴링)도 카드로 다시 그리게 — 회의록 행은 글보다 늦게 생긴다
+    await prisma.chatMessage.update({ where: { id: messageId }, data: { changedAt: new Date() } }).catch(() => {})
     return { ok: true, noteId: created.id, messageId, company: !people, rebuild }
   } catch (err) {
     // 속을 못 남겼으면 겉 글을 거둔다 — 회의록 없는 「회의록」 글이 남지 않게(첨부는 글과 함께 지워진 것으로 보인다)
