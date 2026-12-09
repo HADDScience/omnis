@@ -99,7 +99,8 @@ export function visibleColumnValues(
 ): { column: string; values: string[] } | null {
   if (def.visibilityPolicy !== "column") return null
   const f = def.fields.find((x) => x.frame === "visibility")
-  if (!f?.column) return null
+  // 토큰 글자 칸(meeting)은 선택지가 없다 — DB 에서 미리 거르지 않고 행마다 canSeeRow 로만 거른다
+  if (!f?.column || f.dataType !== "option") return null
   const values = options.filter((o) => o.legacyValue !== undefined && canSee(viewer, optionTokens(o.key))).map((o) => o.legacyValue!)
   return { column: f.column, values }
 }
