@@ -299,5 +299,11 @@ export function checkTypeDef(
     if (a.kind === "delete" && a.risk !== "destructive") errs.push(`${at}.${a.key}: 지우기 Action 은 destructive`)
     if (def.storage === "ledger" && a.risk === "write") errs.push(`${at}.${a.key}: 장부 쓰기는 ledger 또는 destructive`)
   }
+  // 장부는 늘 사람이 본다(설계 §2-5) — 자동 승인 · AI 제안 · 제안에만 있는 칸을 둘 수 없다
+  if (def.storage === "ledger") {
+    if (def.autoApply) errs.push(`${at}: 장부 유형은 자동 승인(autoApply)을 켤 수 없다`)
+    if (def.aiPropose) errs.push(`${at}: 장부 유형은 AI 제안(aiPropose)을 켤 수 없다`)
+    if (def.proposalFields?.length) errs.push(`${at}: 장부 유형은 제안 칸을 둘 수 없다`)
+  }
   return errs
 }

@@ -15,6 +15,8 @@ export interface ActionArgs {
   fields?: Readonly<Record<string, ArgTarget>>
   /** 칸이 아닌 도구 인자 — 이름 그대로 넘긴다 */
   extra?: readonly string[]
+  /** 늘 같은 값으로 넘기는 도구 인자 — 도구 하나가 여러 동작을 맡을 때(ip_progress_edit 의 action). 입력으로는 받지 않는다 */
+  fixed?: Readonly<Record<string, string>>
 }
 
 const ORG: ArgTarget = { arg: "org", refColumn: "code" }
@@ -70,6 +72,35 @@ export const ACTION_ARGS: Readonly<Record<string, Readonly<Record<string, Action
     create: { fields: SAMPLE, extra: ["quantity", "contact", "create_org", "org_type"] },
     update: { id: "sample_id", fields: SAMPLE, extra: ["quantity", "sent"] },
     delete: { id: "sample_id", extra: ["keep_shipments"] },
+  },
+  // ─── 장부(P10) — 감싼 도구가 확인 · 미리보기를 그대로 맡는다 ───
+  // 방향(direction)은 칸으로 받지 않는다 — record_stock 은 입고 · 출고 · 실사(count)를 mode 로 받고, 실사는 방향이 결과로 정해진다
+  stock_move: {
+    record: { fields: { moved_at: "date", product: "product_id", concentration_pct: "concentration", ...same("quantity", "note") }, extra: ["mode"] },
+    delete: { id: "move_id" },
+  },
+  // 올리기는 파일(upload_file)로만 — 칸 값으로 세금계산서를 만들지 않는다. 잇기는 견적 칸만(빈 값이면 끊기)
+  tax_invoice: {
+    import: { extra: ["file", "accept_vision", "twin_is_different", "keep_original", "skip"] },
+    link: { id: "invoice_id", fields: { quote: "quote_id" } },
+    delete: { id: "invoice_id" },
+  },
+  payment: {
+    record: { fields: { invoice: "invoice_id", paid_on: "date", ...same("amount", "note") } },
+    settle: { extra: ["invoice_ids"] },
+    delete: { id: "payment_id" },
+  },
+  // add_progress 는 read_guide 확인 코드(guide)가 있어야 쓴다 — 그대로 넘긴다. 상태 · 번호는 도구가 사건에서 정한다
+  ip_progress: {
+    add: {
+      fields: {
+        occurred_on: "date", entity_kind: "entityKind", entity_id: "entityId", next_turn: "nextTurn", due_on: "dueOn", app_no: "appNo", reg_no: "regNo",
+        ...same("event", "status", "direction", "counterpart", "probability", "note"),
+      },
+      extra: ["raw", "source", "guide"],
+    },
+    turn: { id: "id", fields: same("next_turn", "due_on"), fixed: { action: "turn" } },
+    delete: { id: "id", fixed: { action: "delete" } },
   },
 }
 
@@ -163,5 +194,5 @@ export async function toToolArgs(
     args[arg] = c.value
   }
   if (needsId(action, m) && !input.some(([k, v]) => k === "id" && String(v).trim())) return { error: "id 가 필요합니다 — list_objects 줄의 [ ] 안 값" }
-  return { args }
+  return { args: { ...args, ...m.fixed } }
 }

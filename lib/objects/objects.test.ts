@@ -85,7 +85,7 @@ test("c_ 접두어 — 제품 기본 유형은 못 쓰고, 회사가 만든 유�
 // ─── 등록 유형 정의 ───
 
 test("등록 유형이 정의 규칙을 지난다", () => {
-  assert.deepEqual(OBJECT_TYPES.map((t) => t.key), ["record", "grant_decision", "org", "card", "quote", "shipment", "sample", "contact", "meeting"])
+  assert.deepEqual(OBJECT_TYPES.map((t) => t.key), ["record", "grant_decision", "org", "card", "quote", "shipment", "sample", "contact", "meeting", "stock_move", "tax_invoice", "payment", "ip_progress"])
   for (const t of OBJECT_TYPES) assert.deepEqual(checkTypeDef(t, CTX), [], t.key)
 })
 
@@ -191,7 +191,8 @@ test("DMMF — 거부되어야 하는 매핑", () => {
 })
 
 test("DMMF — 비울 수 없는 칼럼은 빠짐없이 칸이 있거나 기본값이 있다", () => {
-  for (const t of OBJECT_TYPES) {
+  // 장부는 제안으로 만들지 않는다 — 감싼 도구만 만든다(세금계산서 검산 결과 checks 는 올리기 도구가 채운다). ip 스키마는 Prisma 밖
+  for (const t of OBJECT_TYPES.filter((x) => x.storage !== "ledger")) {
     const model = DM.models.find((m) => m.name === backingModel(t.backing!))!
     // 제안에만 있는 칸이 칼럼을 맡으면(카드 본문 Json) 그 칼럼도 채택 때 채운다
     const mapped = new Set([...t.fields.map((f) => f.column), ...(t.proposalFields ?? []).map((f) => f.column)])
@@ -249,6 +250,28 @@ test("Action — 기존 도구 이름만 쓰고, 그 도구는 쓰기 도구다"
       sample: ["record_sample", "update_sample", "delete_sample"],
       contact: ["create_contact"],
       meeting: [],
+      stock_move: ["record_stock", "delete_stock_move"],
+      tax_invoice: ["import_tax_invoice", "link_tax_invoice", "delete_tax_invoice"],
+      payment: ["record_payment", "settle_payments", "delete_payment"],
+      ip_progress: ["add_progress", "ip_progress_edit", "ip_progress_edit"],
     }
   )
+})
+
+// ─── 장부(P10) ───
+
+test("장부 — 자동 승인 · AI 제안 · 제안 칸을 둘 수 없고, 쓰기는 ledger · 지우기는 destructive", () => {
+  const ledger = OBJECT_TYPES.filter((t) => t.storage === "ledger")
+  assert.deepEqual(ledger.map((t) => t.key), ["stock_move", "tax_invoice", "payment", "ip_progress"])
+  for (const t of ledger) {
+    assert.ok(!t.autoApply && !t.aiPropose && !t.proposalFields?.length, t.key)
+    for (const a of t.actions) assert.equal(a.risk, a.kind === "delete" ? "destructive" : "ledger", `${t.key}.${a.key}`)
+  }
+  const stock = ledger[0]
+  for (const [name, def, re] of [
+    ["자동 승인", { ...stock, autoApply: { groupBy: ["direction"], minDecided: 5, minRate: 0.9, streak: 3 } }, /자동 승인/],
+    ["AI 제안", { ...stock, aiPropose: true }, /AI 제안/],
+    ["제안 칸", { ...stock, proposalFields: [{ key: "grade", label: "등급", dataType: "text" as const }] }, /제안 칸/],
+  ] as const)
+    assert.match(checkTypeDef(def, CTX).join("\n"), re, name)
 })

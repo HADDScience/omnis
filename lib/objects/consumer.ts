@@ -17,21 +17,13 @@ import { Prisma } from "@/generated/prisma/client"
 import { indexTextOf, objectSourceId, revisionsOf, visibilityOf, type ChangeRow } from "./change"
 import type { TypeDef } from "./define"
 import { OBJECT_TYPES, OPTION_SET_MAP } from "./index"
-import { backingModel } from "./backing"
+import { tableReader } from "./store"
 import type { AuthorKind } from "./records"
 
 export const MAX_ATTEMPTS = 5
 const EMBED_BATCH = 100
 
 const byBacking = new Map(OBJECT_TYPES.map((t) => [t.backing!, t]))
-
-/** Prisma 모델 이름 → 위임 객체(CompanyRecord → prisma.companyRecord) */
-function delegateOf(def: TypeDef): { findUnique: (a: { where: { id: string } }) => Promise<Record<string, unknown> | null>; findMany: () => Promise<Record<string, unknown>[]> } {
-  const model = backingModel(def.backing!)
-  if (!model) throw new Error(`${def.key}: Prisma 밖 표는 아직 소비하지 않는다`)
-  const name = model[0].toLowerCase() + model.slice(1)
-  return (prisma as unknown as Record<string, ReturnType<typeof delegateOf>>)[name]
-}
 
 const hashOf = (s: string) => createHash("sha256").update(s).digest("hex")
 
@@ -176,7 +168,7 @@ export async function processObjectChanges(opts: { limit?: number; budgetMs?: nu
 
       // 2) 색인 — 마지막 상태 하나로. 실패해도 이력은 남는다(lastError 만)
       try {
-        const row = await delegateOf(def).findUnique({ where: { id: rowId } })
+        const row = await tableReader(def).get(rowId)
         if (row) {
           const w = await writeChunks([wantFor(def, row)], embed)
           res.embedded += w.embedded
@@ -212,7 +204,7 @@ export async function processObjectChanges(opts: { limit?: number; budgetMs?: nu
 export async function reconcileObjectIndex(embed: EmbedFn = geminiEmbed): Promise<{ rows: number; embedded: number; unchanged: number; removed: number }> {
   let rows = 0, embedded = 0, unchanged = 0, removed = 0
   for (const def of OBJECT_TYPES) {
-    const all = await delegateOf(def).findMany()
+    const all = await tableReader(def).all()
     rows += all.length
     const w = await writeChunks(all.map((r) => wantFor(def, r)), embed)
     embedded += w.embedded

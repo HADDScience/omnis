@@ -112,4 +112,45 @@ export const meetingKind = defineOptionSet({
   ],
 })
 
-export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus, meetingKind] as const
+/** CrmStockMove.direction(enum CrmStockDirection) — 재고 장부의 방향. 현재고 = Σ 입고 − Σ 출고 */
+export const stockDirection = defineOptionSet({
+  key: "stock_direction",
+  label: "재고 방향",
+  options: [
+    { key: "in", label: "입고", legacyValue: "IN" },
+    { key: "out", label: "출고", legacyValue: "OUT" },
+  ],
+})
+
+/** TaxInvoice.direction(enum TaxInvoiceDirection) — 매출(받을 돈) · 매입(줄 돈) */
+export const taxInvoiceDirection = defineOptionSet({
+  key: "tax_invoice_direction",
+  label: "세금계산서 방향",
+  options: [
+    { key: "sale", label: "매출", legacyValue: "SALE" },
+    { key: "purchase", label: "매입", legacyValue: "PURCHASE" },
+  ],
+})
+
+/** ip.progress_entries.next_turn(text, CHECK us · firm · none) — 지금 누구 차례인지 */
+export const ipNextTurn = defineOptionSet({
+  key: "ip_next_turn",
+  label: "차례",
+  options: [
+    { key: "us", label: "우리", legacyValue: "us" },
+    { key: "firm", label: "사무소", legacyValue: "firm" },
+    { key: "none", label: "없음", legacyValue: "none" },
+  ],
+})
+
+/** ip.progress_entries.entity_kind(text, CHECK trademark · patent) */
+export const ipEntityKind = defineOptionSet({
+  key: "ip_entity_kind",
+  label: "지식재산권 종류",
+  options: [
+    { key: "trademark", label: "상표", legacyValue: "trademark" },
+    { key: "patent", label: "특허", legacyValue: "patent" },
+  ],
+})
+
+export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus, meetingKind, stockDirection, taxInvoiceDirection, ipNextTurn, ipEntityKind] as const
