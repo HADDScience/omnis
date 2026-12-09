@@ -76,14 +76,17 @@ test.describe("폰", () => {
     expect(await box(page).evaluate((el) => document.activeElement === el)).toBe(true)
   })
 
-  test("업무 지시 항목", async ({ page }) => {
+  test("업무 지시 항목 — 업무 지시 폼을 쓰던 글로 시작한다", async ({ page }) => {
+    // 지키는 것: ＋ 의 「업무 지시」 는 한 단계씩 묻는 폼을 열고, 쓰던 글이 「무엇을」 의 처음 값이다(입력칸 글은 보낼 때까지 그대로)
     await open(page)
     await box(page).fill("보고서")
     await plus(page).tap()
     await sheet(page).getByRole("button", { name: "업무 지시" }).tap()
     await expect(sheet(page)).toBeHidden()
-    await expect(box(page)).toHaveValue("/업무 보고서")
-    expect(await box(page).evaluate((el) => document.activeElement === el)).toBe(true)
+    const form = page.locator("[data-task-sheet]")
+    await expect(form).toBeVisible()
+    await expect(form.getByRole("textbox", { name: "할 일" })).toHaveValue("보고서")
+    await expect(box(page)).toHaveValue("보고서")
   })
 })
 

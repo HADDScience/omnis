@@ -15,16 +15,30 @@ export type CreateMeetingResult =
   | { ok: true; noteId: string; messageId: string; company: boolean; rebuild: RebuildJob | null }
   | { ok: false; status: number; error: string }
 
-export async function createMeetingNote(user: { id: string; name: string }, input: CreateMeetingNote): Promise<CreateMeetingResult> {
-  const { roomId, taskId, note, fileIds } = input
+export type MeetingRoomAccess =
+  | { ok: true; kind: "COMPANY" | "DM" | "GROUP"; people: Awaited<ReturnType<typeof loadPeopleRoom>> }
+  | { ok: false; status: number; error: string }
 
-  // 방 — 없는 방은 전사방으로 본다(postChatMessage 가 만든다, 채팅 글 API 와 같다)
+/**
+ * 이 방에 회의록을 남길 수 있나 — 저장(createMeetingNote)과 /회의록 나누기(app/api/ai/structure-meeting)가 같이 본다.
+ * 없는 방은 전사방으로 본다(postChatMessage 가 만든다, 채팅 글 API 와 같다). 옴니스 방은 받지 않는다.
+ */
+export async function meetingRoomAccess(roomId: string, userId: string): Promise<MeetingRoomAccess> {
   const row = await prisma.chatRoom.findUnique({ where: { id: roomId }, select: { kind: true } })
   const kind = row?.kind ?? "COMPANY"
   if (kind !== "COMPANY" && kind !== "DM" && kind !== "GROUP") return { ok: false, status: 403, error: "이 방에는 회의록을 올릴 수 없습니다" }
-  const people = kind === "DM" || kind === "GROUP" ? await loadPeopleRoom(roomId, user.id) : null
+  const people = kind === "DM" || kind === "GROUP" ? await loadPeopleRoom(roomId, userId) : null
   // 참여자가 아니면 없는 방과 같은 404 — 403 이면 그 id 의 방이 있다는 것이 샌다
   if (kind !== "COMPANY" && !people) return { ok: false, status: 404, error: "방을 찾을 수 없습니다" }
+  return { ok: true, kind, people }
+}
+
+export async function createMeetingNote(user: { id: string; name: string }, input: CreateMeetingNote): Promise<CreateMeetingResult> {
+  const { roomId, taskId, note, fileIds } = input
+
+  const access = await meetingRoomAccess(roomId, user.id)
+  if (!access.ok) return access
+  const { kind, people } = access
   if (people && taskId) return { ok: false, status: 400, error: "이 방에는 업무 스레드가 없습니다" }
   if (people && fileIds.length > ATTACH_MAX) return { ok: false, status: 400, error: `파일은 한 번에 ${ATTACH_MAX}개까지 붙일 수 있어요` }
 

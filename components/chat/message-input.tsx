@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { AtIcon, Attachment01Icon, ClipboardPenIcon, Task01Icon } from "@hugeicons/core-free-icons"
-import { SLASH_COMMANDS } from "./slash-command-parser"
+import { SLASH_COMMANDS, slashArgGhost } from "./slash-command-parser"
 import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { toast } from "sonner"
 import { attachLimitBytes, isLargeUpload } from "@/lib/large-upload/rules"
@@ -15,6 +15,10 @@ import { useChatDraft } from "@/hooks/use-chat-draft"
 import { reportIncident } from "@/lib/report-client-error"
 import { AttachChips, ComposerPlus, RoomComposer, type PickedFile } from "./room-composer"
 import { MeetingNoteSheet, type MeetingNoteTarget } from "./meeting-note-sheet"
+import { TaskFormSheet } from "./task-form-sheet"
+import { apiUrl } from "@/lib/base-path"
+import { meetingCommandBody, type MeetingDraft } from "@/lib/meeting-draft"
+import { whatFromDraft } from "@/lib/task-command"
 
 /** 자동완성 후보. `/`(명령) · `#`(업무) · `@`(사람·파일) 세 갈래가 같은 목록 UI를 쓴다. */
 interface MentionItem {
@@ -103,6 +107,11 @@ export function MessageInput({
 }: MessageInputProps) {
   const [content, setContent] = useState("")
   const [meetingOpen, setMeetingOpen] = useState(false)
+  /** 회의록 시트를 열 때마다 새로 — /회의록 명령이면 그 초안과 원래 글(올리면 입력칸에서 지운다)을 문다 */
+  const [meeting, setMeeting] = useState<{ seq: number; draft: MeetingDraft | null; source: string | null }>({ seq: 0, draft: null, source: null })
+  const [structuring, setStructuring] = useState(false)
+  /** ＋ 메뉴 「업무 지시」 폼 — 입력칸에 쓰던 글이 「무엇을」 의 처음 값이다 */
+  const [taskForm, setTaskForm] = useState<{ open: boolean; seq: number; what: string; source: string }>({ open: false, seq: 0, what: "", source: "" })
   /** 같은 순간 두 번 — 입력칸이 비는 것은 다음 그리기에야 보여, 표시 없이는 같은 글이 두 번 나간다. 그릴 때마다 푼다 */
   const justSent = useRef(false)
   useEffect(() => {
@@ -125,6 +134,7 @@ export function MessageInput({
       putBack(queued)
       return
     }
+    if (routeCommand(queued)) return
     onSend(queued)
       .catch(() => putBack(queued))
       .finally(() => {
@@ -148,12 +158,54 @@ export function MessageInput({
 
   // 데모에는 NAS 가 없어 파일을 받지 않는다 — 가짜 NAS 를 띄운 시험 빌드만 연다(lib/demo.ts E2E_ATTACH)
   const noFiles = (IS_DEMO && !E2E_ATTACH) || !attachments
+  /** 회의록(＋ 메뉴 · /회의록 명령) — 파일을 받는 곳에서만. 데모 배포본에는 파일 저장이 없다 */
+  const meetingOn = !!meetingNote && !noFiles
+
+  function openMeeting(draft: MeetingDraft | null, source: string | null) {
+    setMeeting((m) => ({ seq: m.seq + 1, draft, source }))
+    setMeetingOpen(true)
+  }
+
+  /**
+   * /회의록 명령 — 보내지 않는다. AI 가 회의록 칸으로 나눈 초안(POST /api/ai/structure-meeting)으로 회의록 시트를 미리보기까지 채워 연다.
+   * 올리기는 시트가 한다(＋ 메뉴 「회의록」 과 같은 POST /api/meeting-notes). 쓴 글은 올릴 때까지 입력칸에 남는다
+   */
+  async function structureMeeting(text: string) {
+    if (!meetingNote || structuring) return
+    setStructuring(true)
+    const t = toast.loading("회의록으로 나누는 중")
+    try {
+      const res = await fetch(apiUrl("/api/ai/structure-meeting"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ roomId: meetingNote.roomId, text }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data.error ?? "회의록으로 나누지 못했습니다")
+      if (data._fallback && data.message) toast.info(data.message)
+      openMeeting(data.draft as MeetingDraft, text)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : "회의록으로 나누지 못했습니다")
+    } finally {
+      toast.dismiss(t)
+      setStructuring(false)
+    }
+  }
+
+  /** 보내기 전에 가로채는 명령 — 가로챘으면 true. 지금은 /회의록 하나(/업무 는 방이 받는다 — chat-panel onSlashTaskCommand) */
+  function routeCommand(text: string): boolean {
+    if (!meetingOn || meetingCommandBody(text) === null) return false
+    void structureMeeting(text.trim())
+    return true
+  }
 
   const mentionItems = useMemo<MentionItem[]>(() => {
     if (!trigger) return []
     const query = trigger.query.toLowerCase()
     if (trigger.kind === "command") {
-      return SLASH_COMMANDS.filter((c) => c.name.slice(1).toLowerCase().startsWith(query)).map((c) => ({
+      // 쓸 수 있는 곳에서만 — /업무 는 명령을 받는 방(commands), /회의록 은 회의록을 받는 방(meetingOn)
+      const usable = (name: string) => (name === "/회의록" ? meetingOn : commands)
+      return SLASH_COMMANDS.filter((c) => usable(c.name) && c.name.slice(1).toLowerCase().startsWith(query)).map((c) => ({
         id: c.name.slice(1),
         label: c.name,
         hint: c.description,
@@ -183,7 +235,7 @@ export function MessageInput({
       .slice(0, 3)
       .map((f) => ({ id: f.name, label: f.name, type: "file" as const }))
     return [...matchedUsers, ...matchedFiles]
-  }, [trigger, tasks, files, users])
+  }, [trigger, tasks, files, users, commands, meetingOn])
 
   function openTrigger(next: ComposerTrigger | null) {
     setTrigger(next)
@@ -192,7 +244,7 @@ export function MessageInput({
 
   function handleChange(value: string, caret: number) {
     setContent(value)
-    openTrigger(composerTrigger(value.slice(0, caret), { commands }))
+    openTrigger(composerTrigger(value.slice(0, caret), { commands: commands || meetingOn }))
   }
 
   /** 커서를 특정 위치로 옮긴다. setContent 반영 이후여야 하므로 다음 프레임에 실행. */
@@ -229,11 +281,9 @@ export function MessageInput({
   }
 
   /** + 메뉴: 업무 지시 — "/업무 "를 문장 맨 앞에 붙인다. */
-  function startTaskCommand() {
-    const next = content.trimStart().startsWith("/업무") ? content : `/업무 ${content.trimStart()}`
-    setContent(next)
+  function openTaskForm() {
     openTrigger(null)
-    focusAt(next.length)
+    setTaskForm((f) => ({ open: true, seq: f.seq + 1, what: whatFromDraft(content), source: content.trim() }))
   }
 
   // 파일 추가 + 이미지 프리뷰 생성
@@ -301,6 +351,7 @@ export function MessageInput({
   async function handleSend() {
     const trimmed = content.trim()
     if ((!trimmed && attached.length === 0) || justSent.current) return
+    if (routeCommand(trimmed)) return
     justSent.current = true
     returned.current = ""
     const sent = attached
@@ -361,6 +412,8 @@ export function MessageInput({
       canSend={content.trim().length > 0 || attached.length > 0}
       placeholder={placeholder}
       ariaLabel={ariaLabel}
+      // 「/업무 」 · 「/회의록 」 처럼 명령만 있으면 뒤에 회색 자리표시 — 치기 시작하면 사라진다
+      ghost={slashArgGhost(content, (name) => (name === "/회의록" ? meetingOn : commands))}
       longPlaceholder
       disabled={disabled}
       // 답장 줄과 함께 감싼 쪽(chat-panel · thread-composer)이 선을 긋는다
@@ -374,12 +427,13 @@ export function MessageInput({
           disabled={disabled}
           files={noFiles ? undefined : { onFiles: addFiles, onNas: addNas, nasOpen: nasPickerOpen, onNasOpenChange: setNasPickerOpen }}
           actions={[
-            ...(commands ? [{ key: "task-command", icon: Task01Icon, label: "업무 지시", shortcut: "/업무", onSelect: startTaskCommand }] : []),
+            // 업무 지시 — 한 단계씩 묻는 폼. 보내면 `/업무 …` 를 쓴 것과 같은 길을 탄다(components/chat/task-form-sheet.tsx)
+            ...(commands ? [{ key: "task-command", icon: Task01Icon, label: "업무 지시", shortcut: "/업무", onSelect: openTaskForm }] : []),
             { key: "mention-user", icon: AtIcon, label: "사람 언급", shortcut: "@", onSelect: () => startMention("user") },
             // 사람끼리 방은 업무 목록을 받지 않는다(commands 와 함께 끈다)
             ...(taskMentions ? [{ key: "mention-task", icon: Task01Icon, label: "업무 언급", shortcut: "#", onSelect: () => startMention("task") }] : []),
             // 회의록 — 사진 · 파일을 받는 곳에서만(데모에는 파일 저장이 없다)
-            ...(meetingNote && !noFiles ? [{ key: "meeting-note", icon: ClipboardPenIcon, label: "회의록", onSelect: () => setMeetingOpen(true) }] : []),
+            ...(meetingOn ? [{ key: "meeting-note", icon: ClipboardPenIcon, label: "회의록", shortcut: "/회의록", onSelect: () => openMeeting(null, null) }] : []),
           ]}
         />
       }
@@ -416,7 +470,40 @@ export function MessageInput({
         ) : null
       }
     />
-    {meetingNote && !noFiles && <MeetingNoteSheet open={meetingOpen} onOpenChange={setMeetingOpen} target={meetingNote} users={users} />}
+    {meetingOn && meetingNote && (
+      <MeetingNoteSheet
+        key={meeting.seq}
+        open={meetingOpen}
+        onOpenChange={setMeetingOpen}
+        target={{
+          ...meetingNote,
+          // /회의록 으로 연 시트를 올리면 입력칸에 남겨 둔 그 글을 지운다(그 사이 고쳐 썼으면 둔다)
+          onPosted: () => {
+            meetingNote.onPosted?.()
+            const src = meeting.source
+            if (src) setContent((c) => (c.trim() === src ? "" : c))
+          },
+        }}
+        users={users}
+        draft={meeting.draft}
+      />
+    )}
+    {commands && (
+      <TaskFormSheet
+        key={taskForm.seq}
+        open={taskForm.open}
+        onOpenChange={(open) => setTaskForm((f) => ({ ...f, open }))}
+        users={users}
+        tasks={tasks}
+        initialWhat={taskForm.what}
+        onSubmit={async (raw) => {
+          // 입력창에서 보낸 것과 같은 길 — 방이 /업무 를 받아 업무 등록 창을 연다(chat-panel onSlashTaskCommand)
+          await onSend(raw)
+          const src = taskForm.source
+          if (src) setContent((c) => (c.trim() === src ? "" : c))
+        }}
+      />
+    )}
     </>
   )
 }

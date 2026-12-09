@@ -48,6 +48,7 @@ export function RoomComposer({
   beforeSend,
   onFiles,
   onKeyIntercept,
+  ghost,
   textareaProps,
 }: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>
@@ -88,6 +89,8 @@ export function RoomComposer({
   onFiles?: (files: File[]) => void
   /** 보내기보다 먼저 키를 본다(자동완성 목록). true 면 처리한 것이다 */
   onKeyIntercept?: (e: React.KeyboardEvent<HTMLTextAreaElement>) => boolean
+  /** 글 뒤에 회색으로 겹쳐 보이는 자리표시(슬래시 명령의 「<업무 내용>」). 글자가 아니라 보내지거나 복사되지 않는다 */
+  ghost?: string | null
   /** 입력칸에 더 붙일 것 — 방이 오기 전 입력창의 커서 · 포커스 기록 */
   textareaProps?: Pick<React.ComponentProps<"textarea">, "onSelect" | "onFocus" | "onBlur"> & { "data-entry-composer"?: boolean }
 }) {
@@ -160,6 +163,18 @@ export function RoomComposer({
           )}
         >
           {plus}
+          {/* 입력칸과 자리표시 겹치기 — 자리표시는 같은 글꼴 · 여백으로 글 바로 뒤에 놓인다 */}
+          <div className="relative flex min-w-0 flex-1">
+          {ghost && (
+            <div
+              aria-hidden
+              data-composer-ghost
+              className={cn("pointer-events-none absolute inset-0 overflow-hidden break-words whitespace-pre-wrap select-none", COMPOSER_TEXT)}
+            >
+              <span className="invisible">{value}</span>
+              <span className="text-muted-foreground">{ghost}</span>
+            </div>
+          )}
           <textarea
             {...textareaProps}
             ref={textareaRef}
@@ -192,10 +207,12 @@ export function RoomComposer({
             aria-label={ariaLabel}
             placeholder={placeholder}
             className={cn(
-              "max-h-40 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent py-[5px] text-[14px] leading-[22px] outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:text-[16px] in-data-[messenger]:max-h-48 in-data-[messenger]:min-h-[48px]! in-data-[messenger]:py-[11px]! in-data-[messenger]:text-[17px]! in-data-[messenger]:leading-[26px]! max-md:in-data-[messenger]:min-h-[44px]! max-md:in-data-[messenger]:text-[16px]! max-md:in-data-[messenger]:leading-[22px]!",
+              "max-h-40 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] in-data-[messenger]:max-h-48 in-data-[messenger]:min-h-[48px]! max-md:in-data-[messenger]:min-h-[44px]!",
+              COMPOSER_TEXT,
               longPlaceholder && "in-data-[messenger]:placeholder:text-[15px]",
             )}
           />
+          </div>
           {beforeSend}
           {/* 답하는 동안은 같은 자리 · 같은 크기의 중지 단추(■) — ChatGPT · Gemini 처럼. 입력칸은 그대로 써 둘 수 있다 */}
           {busy && onStop && (
@@ -431,3 +448,7 @@ export function AttachChips({ items, onRemove }: { items: PickedFile[]; onRemove
     </div>
   )
 }
+
+/** 입력칸 글자 모양(크기 · 줄 높이 · 위아래 여백) — 자리표시 겹침이 같은 자리에 오도록 입력칸과 같이 쓴다 */
+const COMPOSER_TEXT =
+  "py-[5px] text-[14px] leading-[22px] [@media(pointer:coarse)]:py-[11px] [@media(pointer:coarse)]:text-[16px] in-data-[messenger]:py-[11px]! in-data-[messenger]:text-[17px]! in-data-[messenger]:leading-[26px]! max-md:in-data-[messenger]:text-[16px]! max-md:in-data-[messenger]:leading-[22px]!"

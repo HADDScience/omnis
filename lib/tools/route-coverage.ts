@@ -71,6 +71,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "ai-survey/turn POST": system(AIHELP),
   "ai/revise-task-draft POST": system(AIHELP),
   "ai/structure-task POST": system(AIHELP),
+  "ai/structure-meeting POST": system(AIHELP),
   "auth/[...nextauth] GET": system(AUTH),
   "auth/[...nextauth] POST": system(AUTH),
   "bookmarks/[id] DELETE": ["manage_bookmarks"],
