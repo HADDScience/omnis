@@ -8,7 +8,7 @@
  */
 import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
-import { quickLogin } from "./_setup"
+import { quickLogin, peopleRoomId } from "./_setup"
 
 const COMPANY = "/chat/default-room"
 const PILL = "[data-composer-pill]"
@@ -23,9 +23,7 @@ async function peopleRoom(page: Page) {
   const list = (await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]
   const other = list.find((u) => u.name === "사원1")
   expect(other).toBeTruthy()
-  const res = await page.request.post("/api/chat/people-rooms", { data: { userIds: [other!.id] } })
-  expect(res.ok()).toBe(true)
-  return `/chat/${((await res.json()) as { roomId: string }).roomId}`
+  return `/chat/${await peopleRoomId(page, [other!.id])}`
 }
 
 async function taskRoom(page: Page) {

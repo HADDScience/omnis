@@ -3,7 +3,7 @@
  * Element.animate 를 감싸 재생 횟수와 그때의 위치를 잰다 — 눈으로 보는 움직임은 캡처로 잡히지 않는다.
  */
 import { expect, test, type Page } from "@playwright/test"
-import { quickLogin } from "./_setup"
+import { quickLogin, peopleRoomId } from "./_setup"
 
 type Play = { messageId: string | null; inList: boolean }
 const COMPANY = "default-room"
@@ -38,9 +38,7 @@ async function post(page: Page, roomId: string, content: string) {
 
 async function peopleRoom(page: Page) {
   const users = (await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]
-  const res = await page.request.post("/api/chat/people-rooms", { data: { userIds: [users.find((u) => u.name === "사원1")!.id] } })
-  expect(res.ok()).toBe(true)
-  return ((await res.json()) as { roomId: string }).roomId
+  return peopleRoomId(page, [users.find((u) => u.name === "사원1")!.id])
 }
 
 async function openSearch(page: Page, roomId: string) {

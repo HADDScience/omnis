@@ -47,10 +47,20 @@ export const AskOmnisRoomSchema = z.union([
 const peopleRoomName = z.string().trim().min(1, "방 이름을 입력해 주세요").max(40, "40자 이내로 입력해 주세요")
 const userIds = z.array(z.string().min(1).max(64)).min(1, "한 명 이상 골라 주세요").max(30, "한 번에 30명까지 고를 수 있어요")
 
-/** 「사람과 대화」 — 고른 사람으로 방을 열거나(1:1 이 있으면 그 방) 만든다. name 은 단톡방만 */
-export const CreatePeopleRoomSchema = z.object({ userIds, name: peopleRoomName.optional() })
-/** 단톡방 이름 바꾸기 */
-export const RenamePeopleRoomSchema = z.object({ name: peopleRoomName })
+/** 첫 글 — 방과 함께 저장한다. 글이나 첨부 중 하나는 있어야 한다. 글자 수 상한은 lib/chat-people-rules.ts PEOPLE_MESSAGE_MAX 와 같다 */
+const firstMessage = z
+  .object({ content: z.string().max(4000, "4000자 이내로 입력해 주세요"), fileIds: AttachFileIdsSchema.optional(), clientId: ChatClientIdSchema.optional() })
+  .refine((m) => m.content.trim().length > 0 || (m.fileIds?.length ?? 0) > 0, "글이나 파일을 넣어 주세요")
+
+/**
+ * 「사람과 대화」 — 고른 사람(userIds) 또는 나와의 대화(self). name 은 단톡방만.
+ * message 가 없으면 있는 1:1 만 열고, 없는 방은 만들지 않는다(임시 방). message 와 함께 오면 방과 첫 글을 같이 만든다
+ */
+export const CreatePeopleRoomSchema = z
+  .object({ userIds: userIds.optional(), self: z.literal(true).optional(), name: peopleRoomName.optional(), message: firstMessage.optional() })
+  .refine((b) => !!b.self !== !!b.userIds, "userIds 와 self 중 하나만 주세요")
+/** 단톡방 이름 바꾸기 — 비우면 참여자 이름 나열로 돌아간다 */
+export const RenamePeopleRoomSchema = z.object({ name: z.string().trim().max(40, "40자 이내로 입력해 주세요") })
 /** 단톡방에 초대 */
 export const InvitePeopleSchema = z.object({ userIds })
 

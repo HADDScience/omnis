@@ -18,7 +18,7 @@ export async function GET(_req: NextRequest, { params }: Props) {
   return NextResponse.json(room)
 }
 
-/** 단톡방 이름 바꾸기 — { name } */
+/** 단톡방 이름 바꾸기 — { name }. 비우면 참여자 이름 나열. 바뀌면 방에 안내 한 줄 */
 export async function PATCH(req: NextRequest, { params }: Props) {
   const session = await auth()
   if (!session?.user?.id) return apiError(401, "인증 필요")
@@ -27,7 +27,7 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   const parsed = RenamePeopleRoomSchema.safeParse(body)
   if (!parsed.success) return apiError(400, parsed.error.issues[0]?.message ?? "잘못된 요청입니다")
   const { roomId } = await params
-  const result = await renamePeopleRoom(roomId, session.user.id, parsed.data.name)
+  const result = await renamePeopleRoom(roomId, { id: session.user.id, name: session.user.name ?? "" }, parsed.data.name)
   if (!result.ok) return apiError(result.status, result.error)
-  return NextResponse.json({ ok: true })
+  return NextResponse.json({ ok: true, ...result.value })
 }

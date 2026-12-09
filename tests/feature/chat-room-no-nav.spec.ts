@@ -3,7 +3,7 @@
  * 입력창은 화면 아래 안전 영역에 붙는다. 안전 영역은 시험 브라우저에 없어 변수를 34px 로 준다.
  */
 import { expect, test, type Page } from "@playwright/test"
-import { quickLogin } from "./_setup"
+import { quickLogin, peopleRoomId } from "./_setup"
 
 const NAV = 'nav[aria-label="주 메뉴"]'
 const BACK = 'section a[aria-label="채팅방 목록으로"]'
@@ -11,14 +11,14 @@ const PILL = "section [data-composer-pill]"
 
 async function roomUrls(page: Page) {
   const users = (await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]
-  const res = await page.request.post("/api/chat/people-rooms", { data: { userIds: [users.find((u) => u.name === "사원1")!.id] } })
-  const group = await page.request.post("/api/chat/people-rooms", { data: { userIds: users.filter((u) => u.name === "사원1" || u.name === "사원2").map((u) => u.id) } })
+  const dm = await peopleRoomId(page, [users.find((u) => u.name === "사원1")!.id])
+  const group = await peopleRoomId(page, users.filter((u) => u.name === "사원1" || u.name === "사원2").map((u) => u.id))
   const data = (await (await page.request.get("/api/tasks")).json()) as { id: string }[] | { tasks: { id: string }[] }
   const tasks = Array.isArray(data) ? data : data.tasks
   return {
     전사: "/chat/default-room",
-    "1:1": `/chat/${((await res.json()) as { roomId: string }).roomId}`,
-    단톡: `/chat/${((await group.json()) as { roomId: string }).roomId}`,
+    "1:1": `/chat/${dm}`,
+    단톡: `/chat/${group}`,
     업무: `/chat/task/${tasks[0].id}`,
     옴니스: "/chat/new",
   }

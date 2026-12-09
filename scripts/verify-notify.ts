@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs"
 import { prisma } from "../lib/db"
 import { postChatMessage } from "../lib/chat-post"
-import { loadPeopleRoom, openPeopleRoom, postPeopleMessage } from "../lib/chat-people"
+import { loadPeopleRoom, postPeopleMessage, startPeopleRoom } from "../lib/chat-people"
 import { dispatchAgentPush, dispatchChatPush } from "../lib/chat-push"
 import { settleAfterResponse } from "../lib/after-response"
 import { updateTask } from "../lib/task-update"
@@ -111,32 +111,38 @@ async function main() {
 
   // ─── 3. 사람 방 ───
   console.log("\n[3] 사람 1:1 · 단톡방 — 참여자만, 멘션 받는 사람은 멘션으로 한 번")
-  const dm = await openPeopleRoom(A, { userIds: [B.id] })
+  // 1:1 은 첫 글과 함께 생긴다(startPeopleRoom)
+  const dm = await startPeopleRoom(A, { userIds: [B.id] }, { content: "점심 같이 해요" })
   if (!dm.ok) throw new Error(dm.error)
-  made.rooms.push(dm.value.roomId)
-  await postPeopleMessage(A, (await loadPeopleRoom(dm.value.roomId, A.id))!, { content: "점심 같이 해요" })
+  if ("draft" in dm.value) throw new Error("방이 만들어지지 않았다")
+  const dmId = dm.value.roomId
+  made.rooms.push(dmId)
   lines = await take()
   check("1:1 은 상대(B)만 · 제목 = 보낸 사람 · 본문 = 앞부분", lines.length === 1 && lines[0].userId === B.id && lines[0].title === A.name && lines[0].body === "점심 같이 해요", lines)
 
-  const group = await openPeopleRoom(A, { userIds: [B.id, D.id, F.id], name: "시험 단톡" })
+  // 단톡방도 첫 글과 함께 — 이 첫 글의 알림은 아래 take() 앞에서 비운다
+  const group = await startPeopleRoom(A, { userIds: [B.id, D.id, F.id], name: "시험 단톡" }, { content: "단톡 시작" })
   if (!group.ok) throw new Error(group.error)
-  made.rooms.push(group.value.roomId)
+  if ("draft" in group.value) throw new Error("방이 만들어지지 않았다")
+  const groupId = group.value.roomId
+  made.rooms.push(groupId)
+  await take()
   const dName = D.name
-  await postPeopleMessage(A, (await loadPeopleRoom(group.value.roomId, A.id))!, { content: `@${dName} 자료 확인 부탁해요` })
+  await postPeopleMessage(A, (await loadPeopleRoom(groupId, A.id))!, { content: `@${dName} 자료 확인 부탁해요` })
   lines = await take()
-  const chatOnly = ids(lines, (l) => l.tag === `omnis:chat:room:${group.value.roomId}`)
-  const mention = lines.filter((l) => l.tag === `omnis:${group.value.roomId}`)
+  const chatOnly = ids(lines, (l) => l.tag === `omnis:chat:room:${groupId}`)
+  const mention = lines.filter((l) => l.tag === `omnis:${groupId}`)
   check(`단톡방 채팅 푸시 = {B, F} (D 는 멘션으로) — 실제 ${names(chatOnly)}`, eqSet(chatOnly, [B.id, F.id]))
-  check("D 는 멘션 푸시 한 번(chat 종류 · 그 방 주소 · 벨 행 있음)", mention.length === 1 && mention[0].userId === D.id && mention[0].category === "chat" && mention[0].roomPath === `/chat/${group.value.roomId}`, mention)
+  check("D 는 멘션 푸시 한 번(chat 종류 · 그 방 주소 · 벨 행 있음)", mention.length === 1 && mention[0].userId === D.id && mention[0].category === "chat" && mention[0].roomPath === `/chat/${groupId}`, mention)
   check("D 의 벨에 chat_mention 이 남는다", (await prisma.notification.count({ where: { userId: D.id, type: "chat_mention" } })) === 1)
   check("D 에게 같은 글로 두 번 가지 않는다", lines.filter((l) => l.userId === D.id).length === 1)
 
   // 방을 꺼도 멘션은 간다
-  await prisma.chatRoomPref.create({ data: { userId: D.id, roomKey: `room:${group.value.roomId}`, muted: true } })
-  await postPeopleMessage(A, (await loadPeopleRoom(group.value.roomId, A.id))!, { content: `@${dName} 한 번 더` })
+  await prisma.chatRoomPref.create({ data: { userId: D.id, roomKey: `room:${groupId}`, muted: true } })
+  await postPeopleMessage(A, (await loadPeopleRoom(groupId, A.id))!, { content: `@${dName} 한 번 더` })
   lines = await take()
-  check("방을 끈 D 도 멘션 푸시는 받는다", lines.some((l) => l.userId === D.id && l.tag === `omnis:${group.value.roomId}`))
-  await postPeopleMessage(A, (await loadPeopleRoom(group.value.roomId, A.id))!, { content: "멘션 없는 글" })
+  check("방을 끈 D 도 멘션 푸시는 받는다", lines.some((l) => l.userId === D.id && l.tag === `omnis:${groupId}`))
+  await postPeopleMessage(A, (await loadPeopleRoom(groupId, A.id))!, { content: "멘션 없는 글" })
   lines = await take()
   check(`방을 끈 D 는 일반 글을 받지 않는다 — 실제 ${names(ids(lines))}`, eqSet(ids(lines), [B.id, F.id]))
 
