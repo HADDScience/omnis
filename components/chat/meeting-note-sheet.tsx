@@ -1,6 +1,6 @@
 "use client"
 
-import { useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Attachment01Icon, Cancel01Icon, Image01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
@@ -18,7 +18,7 @@ import { ATTACH_MAX } from "@/lib/file-access"
 import { PHONE_TOUCH_QUERY } from "@/lib/keyboard-viewport"
 import { isLargeUpload } from "@/lib/large-upload/rules"
 import { startLargeUpload } from "@/lib/large-upload/client"
-import { formatMeetingNote } from "@/lib/meeting-note-format"
+import { formatMeetingNote, meetingDateLabel } from "@/lib/meeting-note-format"
 import { MEETING_FILES_MAX, MEETING_KINDS, MEETING_KIND_LABEL, MeetingNoteInputSchema, isExternalKind, type MeetingKind } from "@/lib/schemas/meeting-note"
 import { cn } from "@/lib/utils"
 
@@ -53,12 +53,16 @@ const lines = (s: string) =>
     .map((l) => l.replace(/^\s*[-·•]\s*/, "").trim())
     .filter(Boolean)
 
+const STEPS = [1, 2, 3, 4, 5] as const
+type StepNo = (typeof STEPS)[number]
+
 let agendaSeq = 0
 const newAgenda = (owner: string | null = null): AgendaDraft => ({ key: ++agendaSeq, owner, title: "", notes: "" })
 
 /**
  * 회의록 시트 — 채팅 ＋ 메뉴에서 연다(설계 omnis-reports/meeting-notes-form-design-261209.md §3-2).
- * ① 자리 → ② 언제 · 어디서 → ③ 누가 → ④ 안건 → ⑤ 사진 · 자료 → ⑥ 미리보기. 앞의 답이 정해지면 다음 칸이 열린다.
+ * ① 자리 → ② 언제 · 어디서 → ③ 누가 → ④ 안건 → ⑤ 사진 · 자료 → ⑥ 미리보기. 처음엔 ①만 보이고, 한 단계를 마치면 다음 단계가 아래에 열린다.
+ * 마친 단계는 한 줄 요약으로 접혀 남고 누르면 다시 펼친다. ① · ④ 는 꼭 채우고 ② · ③ · ⑤ 는 건너뛸 수 있다. 미리보기와 올리기는 ④까지 마친 뒤에 나온다.
  * 올리면 그 방의 글 한 개가 된다(POST /api/meeting-notes). PC 는 가운데 창, 터치 폰은 ＋ 시트와 같은 아래 서랍.
  * 유리는 크롬(바깥 판 · 머리 · 아래 단추 줄)에만, 칸이 놓인 속은 불투명 바탕이다.
  */
@@ -74,7 +78,7 @@ export function MeetingNoteSheet({
   users: { id: string; name: string }[]
 }) {
   const phone = useMediaQuery(PHONE_TOUCH_QUERY)
-  const body = <MeetingNoteForm target={target} users={users} onDone={() => onOpenChange(false)} />
+  const body = <MeetingNoteForm target={target} users={users} autoFocus={!phone} onDone={() => onOpenChange(false)} />
 
   if (phone) {
     return (
@@ -105,7 +109,7 @@ export function MeetingNoteSheet({
   )
 }
 
-function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget; users: { id: string; name: string }[]; onDone: () => void }) {
+function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: MeetingNoteTarget; users: { id: string; name: string }[]; autoFocus: boolean; onDone: () => void }) {
   const [kind, setKind] = useState<MeetingKind | null>(null)
   const [title, setTitle] = useState("")
   const [date, setDate] = useState(seoulToday)
@@ -145,16 +149,53 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
   }
   const parsed = MeetingNoteInputSchema.safeParse(input)
 
-  const show2 = kind !== null
-  const show3 = show2 && title.trim().length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date)
-  const show5 = show3 && input.agenda.length > 0
-  const show6 = show5
+  // 한 단계씩 — 마친(건너뛴) 단계는 한 줄로 접히고, 누르면 다시 펼친다. 1 · 4 는 꼭 채우고 2 · 3 · 5 는 건너뛸 수 있다
+  const [done, setDone] = useState<ReadonlySet<StepNo>>(() => new Set())
+  const [editing, setEditing] = useState<StepNo | null>(null)
+  const current = STEPS.find((n) => !done.has(n)) ?? null
+  const showPreview = done.has(1) && done.has(2) && done.has(3) && done.has(4)
+  const bodyRef = useRef<HTMLDivElement>(null)
+
+  const valid: Record<StepNo, boolean> = {
+    1: kind !== null,
+    2: title.trim().length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(date) && !(startTime && endTime && endTime <= startTime),
+    3: true,
+    4: input.agenda.length > 0,
+    5: uploading === 0,
+  }
+
+  function finish(n: StepNo) {
+    setDone((d) => new Set(d).add(n))
+    setEditing(null)
+  }
+
+  // 새로 열린 단계(또는 미리보기)를 속 화면 안으로 데려온다
+  const focusKey = editing ?? (showPreview && current === null ? "preview" : current)
+  useEffect(() => {
+    const t = setTimeout(() => {
+      bodyRef.current?.querySelector(`[data-meeting-step="${focusKey}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" })
+    }, 60)
+    return () => clearTimeout(t)
+  }, [focusKey])
 
   function pickKind(k: MeetingKind) {
     setKind(k)
     // 제목이 비었거나 앞서 고른 종류 이름 그대로면 새 종류 이름으로 바꿔 둔다
     if (!title.trim() || (MEETING_KINDS as readonly string[]).some((x) => MEETING_KIND_LABEL[x as MeetingKind] === title)) setTitle(MEETING_KIND_LABEL[k])
+    finish(1)
   }
+
+  const timeText = startTime ? `${startTime}${endTime ? `~${endTime}` : ""}` : ""
+  const summary: Record<StepNo, string> = {
+    1: kind ? MEETING_KIND_LABEL[kind] : "",
+    2: [title, [meetingDateLabel(date), timeText].filter(Boolean).join(" "), place, external ? orgText : ""].filter(Boolean).join(" · "),
+    3: [...inside.map(nameOf), ...outside.map((o) => o.name)].join(", ") || "건너뜀",
+    4: input.agenda.length ? `${input.agenda[0].title}${input.agenda.length > 1 ? ` 외 ${input.agenda.length - 1}건` : ""}` : "",
+    5: files.length ? files.map((f) => f.name).join(", ") : "건너뜀",
+  }
+  /** 이 단계를 펼쳐 둘까 — 지금 차례이거나, 고치려고 다시 연 단계 */
+  const expanded = (n: StepNo) => n === current || editing === n
+  const reached = (n: StepNo) => done.has(n) || n === current
 
   function addOutside() {
     const name = outName.trim()
@@ -221,10 +262,11 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
   return (
     <>
       {/* 속 — 불투명 바탕. 유리는 바깥 판과 머리 · 아래 줄만 */}
-      <div data-meeting-body className="mx-2 min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3.5 py-4">
+      <div ref={bodyRef} data-meeting-body className="mx-2 min-h-0 flex-1 overflow-y-auto rounded-xl bg-background px-3.5 py-4">
         <div className="flex flex-col gap-5">
-          <Step label="① 어떤 자리였나요?">
-            <div className="grid grid-cols-2 gap-2">
+          {reached(1) && !expanded(1) && <Folded n={1} label="① 어떤 자리였나요?" text={summary[1]} onOpen={() => setEditing(1)} />}
+          <Step show={expanded(1)} label="① 어떤 자리였나요?">
+            <div data-meeting-step="1" className="grid grid-cols-2 gap-2">
               {MEETING_KINDS.map((k) => (
                 <Pill key={k} data-meeting-kind={k} pressed={kind === k} onClick={() => pickKind(k)}>
                   {MEETING_KIND_LABEL[k]}
@@ -233,8 +275,9 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
             </div>
           </Step>
 
-          <Step show={show2} autoFocus label="② 언제 · 어디서였나요?">
-            <div className="flex flex-col gap-2">
+          {reached(2) && !expanded(2) && <Folded n={2} label="② 언제 · 어디서였나요?" text={summary[2]} onOpen={() => setEditing(2)} />}
+          <Step show={expanded(2)} autoFocus={autoFocus} label="② 언제 · 어디서였나요?" hint={<SkipButton onClick={() => {if (!title.trim() && kind) setTitle(MEETING_KIND_LABEL[kind]); finish(2)}} />}>
+            <div data-meeting-step="2" className="flex flex-col gap-2">
               <Input value={title} onChange={(e) => setTitle(e.target.value)} aria-label="제목" placeholder="제목" maxLength={120} />
               <div className="grid grid-cols-2 gap-2">
                 <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} aria-label="날짜" className="col-span-2" />
@@ -243,11 +286,13 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
               </div>
               <Input value={place} onChange={(e) => setPlace(e.target.value)} aria-label="장소" placeholder="장소" maxLength={100} />
               {external && <Input value={orgText} onChange={(e) => setOrgText(e.target.value)} aria-label="상대 기관" placeholder="상대 기관" maxLength={100} />}
+              <NextButton disabled={!valid[2]} onClick={() => finish(2)} />
             </div>
           </Step>
 
-          <Step show={show3} label="③ 누가 있었나요?" hint="선택">
-            <div className="flex flex-col gap-2.5">
+          {reached(3) && !expanded(3) && <Folded n={3} label="③ 누가 있었나요?" text={summary[3]} onOpen={() => setEditing(3)} />}
+          <Step show={expanded(3)} autoFocus={autoFocus} label="③ 누가 있었나요?" hint={<SkipButton onClick={() => {finish(3)}} />}>
+            <div data-meeting-step="3" className="flex flex-col gap-2.5">
               {users.length > 0 && (
                 <div className="flex flex-wrap gap-1.5" role="group" aria-label="사내 참석자">
                   {users.map((u) => (
@@ -281,11 +326,13 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
                   <HugeiconsIcon icon={PlusSignIcon} size={16} />
                 </Button>
               </div>
+              <NextButton disabled={!valid[3]} onClick={() => finish(3)} />
             </div>
           </Step>
 
-          <Step show={show3} label="④ 무슨 이야기를 했나요?">
-            <div className="flex flex-col gap-3">
+          {reached(4) && !expanded(4) && <Folded n={4} label="④ 무슨 이야기를 했나요?" text={summary[4]} onOpen={() => setEditing(4)} />}
+          <Step show={expanded(4)} autoFocus={autoFocus} label="④ 무슨 이야기를 했나요?">
+            <div data-meeting-step="4" className="flex flex-col gap-3">
               {agenda.map((a, i) => (
                 <div key={a.key} data-meeting-agenda={i} className="flex flex-col gap-1.5 rounded-xl border p-2.5">
                   <div className="flex items-center gap-2">
@@ -319,11 +366,13 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
               {external && (
                 <Textarea value={takeaways} onChange={(e) => setTakeaways(e.target.value)} aria-label="참고할 점" placeholder="참고할 점" rows={2} maxLength={2000} className="text-[14px]" />
               )}
+              <NextButton disabled={!valid[4]} onClick={() => finish(4)} />
             </div>
           </Step>
 
-          <Step show={show5} label="⑤ 사진 · 자료" hint="선택">
-            <div className="flex flex-col gap-2">
+          {reached(5) && !expanded(5) && <Folded n={5} label="⑤ 사진 · 자료" text={summary[5]} onOpen={() => setEditing(5)} />}
+          <Step show={expanded(5)} label="⑤ 사진 · 자료" hint={<SkipButton onClick={() => {finish(5)}} />}>
+            <div data-meeting-step="5" className="flex flex-col gap-2">
               <input ref={photoRef} type="file" accept="image/*" multiple className="hidden" data-meeting-photo-input onChange={(e) => { void upload(e.target.files, true); e.target.value = "" }} />
               <input ref={fileRef} type="file" multiple className="hidden" data-meeting-file-input onChange={(e) => { void upload(e.target.files, false); e.target.value = "" }} />
               <div className="flex gap-2">
@@ -345,11 +394,12 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
                   ))}
                 </div>
               )}
+              <NextButton disabled={!valid[5]} onClick={() => finish(5)} />
             </div>
           </Step>
 
-          <Step show={show6} label="⑥ 이대로 올릴까요?">
-            <div data-meeting-preview className="max-h-72 overflow-y-auto rounded-xl border bg-muted/30 px-3 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
+          <Step show={showPreview} label="⑥ 이대로 올릴까요?">
+            <div data-meeting-step="preview" data-meeting-preview className="max-h-72 overflow-y-auto rounded-xl border bg-muted/30 px-3 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
               {parsed.success ? formatMeetingNote(parsed.data, { nameOf }) : parsed.error.issues[0]?.message}
             </div>
           </Step>
@@ -360,12 +410,45 @@ function MeetingNoteForm({ target, users, onDone }: { target: MeetingNoteTarget;
         <Button type="button" variant="ghost" onClick={onDone}>
           닫기
         </Button>
-        <Button type="button" data-meeting-post disabled={!show6 || !parsed.success || posting || uploading > 0} onClick={post}>
-          {posting && <Spinner />}
-          올리기
-        </Button>
+        {showPreview && (
+          <Button type="button" data-meeting-post disabled={!parsed.success || posting || uploading > 0} onClick={post}>
+            {posting && <Spinner />}
+            올리기
+          </Button>
+        )}
       </div>
     </>
+  )
+}
+
+/** 마친 단계 — 한 줄로 접혀 남는다. 누르면 다시 펼친다 */
+function Folded({ n, label, text, onOpen }: { n: StepNo; label: string; text: string; onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      data-meeting-folded={n}
+      onClick={onOpen}
+      className="-mx-1 flex min-h-9 items-baseline gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-muted/50"
+    >
+      <span className="shrink-0 text-[12px] font-medium text-muted-foreground">{label}</span>
+      <span className="min-w-0 flex-1 truncate text-[13.5px]">{text}</span>
+    </button>
+  )
+}
+
+function NextButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
+  return (
+    <Button type="button" variant="secondary" size="sm" data-meeting-next className="self-end" disabled={disabled} onClick={onClick}>
+      다음
+    </Button>
+  )
+}
+
+function SkipButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button type="button" data-meeting-skip onClick={onClick} className="underline underline-offset-2 hover:text-foreground">
+      건너뛰기
+    </button>
   )
 }
 
