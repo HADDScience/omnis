@@ -176,6 +176,27 @@ test.describe("업무 지시 폼 = /업무 명령 @chat", () => {
   })
 })
 
+test.describe("슬래시 명령 자리표시 @chat", () => {
+  // 지키는 것: 자동완성으로 「/업무」 를 고르면 입력칸에 「/업무 」 가 들어가고 뒤에 회색 「<업무 내용>」 이 보인다.
+  // 자리표시는 글자가 아니다(입력칸 값에 없다) — 한 글자라도 치면 사라진다
+  test("/업무 를 고르면 <업무 내용> 이 회색으로, 치기 시작하면 사라진다", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await enter(page)
+    await box(page).click()
+    await box(page).pressSequentially("/업")
+    await page.locator("[data-composer-autocomplete]").getByText("/업무", { exact: true }).click()
+    await expect(box(page)).toHaveValue("/업무 ")
+    const ghost = page.locator("[data-composer-pill] [data-composer-ghost]")
+    await expect(ghost).toHaveText("/업무 <업무 내용>")
+    await expect(ghost).toHaveAttribute("aria-hidden", "true")
+    await shot(page, "slash-hint-pc.png")
+    await box(page).press("보")
+    await expect(box(page)).toHaveValue("/업무 보")
+    await expect(ghost).toHaveCount(0)
+    await box(page).fill("")
+  })
+})
+
 test.describe("/회의록 명령 @chat", () => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 본다")
   test.skip(!process.env.E2E_FAKE_NAS_URL, "가짜 NAS 가 없다(E2E_FAKE_NAS_URL) — 시험 빌드가 아니면 회의록이 없다")

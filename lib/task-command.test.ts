@@ -55,3 +55,15 @@ test("입력창에 쓰던 글을 「무엇을」 로 — 앞의 /업무 는 뗀�
   assert.equal(whatFromDraft("/업무"), "")
   assert.equal(whatFromDraft("/업무보고"), "/업무보고")
 })
+
+test("슬래시 명령 자리표시 — 「/명령 」 뿐일 때만, 한 글자라도 치면 없다", async () => {
+  const { slashArgGhost } = await import("../components/chat/slash-command-parser")
+  assert.equal(slashArgGhost("/업무 "), "<업무 내용>")
+  assert.equal(slashArgGhost("/회의록 "), "<기록할 내용>")
+  assert.equal(slashArgGhost("/업무 보"), null)
+  assert.equal(slashArgGhost("/업무"), null)
+  assert.equal(slashArgGhost("/없는명령 "), null)
+  assert.equal(slashArgGhost("안녕 /업무 "), null)
+  // 그 입력창에서 쓸 수 없는 명령은 자리표시도 없다
+  assert.equal(slashArgGhost("/회의록 ", (n) => n !== "/회의록"), null)
+})

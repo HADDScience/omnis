@@ -29,6 +29,8 @@ export interface SlashCommand {
   description: string
   /** 입력 예시 */
   example: string
+  /** 명령을 고른 뒤 입력칸에 회색으로 보이는 자리표시 — 「<업무 내용>」 의 안쪽 글. 인자가 없는 명령은 비운다. 글자가 아니라 보내지거나 복사되지 않는다 */
+  argHint?: string
 }
 
 export const SLASH_COMMANDS: SlashCommand[] = [
@@ -36,11 +38,13 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     name: "/업무",
     description: "업무 카드 만들기 — 담당자·마감·체크리스트를 AI가 채웁니다",
     example: "/업무 @우창 이번주까지 판넬 최종본 정리",
+    argHint: "업무 내용",
   },
   {
     name: "/회의록",
     description: "회의록 남기기",
     example: "/회의록 주간회의 12/9 10시 · 1. 리플렛 최종본",
+    argHint: "기록할 내용",
   },
 ]
 
@@ -118,4 +122,15 @@ export function resolveDeadline(label: string): Date | null {
 
 export function isTaskCommand(text: string): boolean {
   return text.trim().startsWith("/업무")
+}
+
+/**
+ * 입력칸 자리표시 — 글이 「/명령 」(명령 + 빈칸 하나)뿐일 때 그 명령의 argHint 를 「<…>」 로. 한 글자라도 더 치면 없다.
+ * usable 로 그 입력창에서 쓸 수 없는 명령은 거른다
+ */
+export function slashArgGhost(content: string, usable: (name: string) => boolean = () => true): string | null {
+  const m = content.match(/^(\/\S+) $/)
+  if (!m) return null
+  const cmd = SLASH_COMMANDS.find((c) => c.name === m[1])
+  return cmd?.argHint && usable(cmd.name) ? `<${cmd.argHint}>` : null
 }

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { AtIcon, Attachment01Icon, ClipboardPenIcon, Task01Icon } from "@hugeicons/core-free-icons"
-import { SLASH_COMMANDS } from "./slash-command-parser"
+import { SLASH_COMMANDS, slashArgGhost } from "./slash-command-parser"
 import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { toast } from "sonner"
 import { attachLimitBytes, isLargeUpload } from "@/lib/large-upload/rules"
@@ -412,6 +412,8 @@ export function MessageInput({
       canSend={content.trim().length > 0 || attached.length > 0}
       placeholder={placeholder}
       ariaLabel={ariaLabel}
+      // 「/업무 」 · 「/회의록 」 처럼 명령만 있으면 뒤에 회색 자리표시 — 치기 시작하면 사라진다
+      ghost={slashArgGhost(content, (name) => (name === "/회의록" ? meetingOn : commands))}
       longPlaceholder
       disabled={disabled}
       // 답장 줄과 함께 감싼 쪽(chat-panel · thread-composer)이 선을 긋는다
