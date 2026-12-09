@@ -39,7 +39,12 @@ const ROWS: Record<string, Record<string, unknown>> = {
   "org:o-1": { id: "o-1", code: "ORG001", name: "기관" },
   "quote:q-1": { id: "q-1", code: "HADD1" },
   "t_ip:i-1": { id: "i-1", name: "ZQ-IP" },
+  "stock_move:sm-1": { id: "sm-1", note: "입고" },
+  "tax_invoice:ti-1": { id: "ti-1", approvalNo: "2026-ZQ" },
+  "payment:pm-1": { id: "pm-1", note: "입금" },
+  "ip_progress:ipp-1": { id: "ipp-1", stage: "의견제출통지 ZQ-IPP" },
 }
+const ipMember = viewerFrom({ userId: "u4", active: true, admin: false, ip: true, hr: false, roomIds: [] })
 
 function actionRig(viewer: Viewer, problem?: string) {
   const runs: { tool: string; args: Record<string, unknown>; caller: Caller }[] = []
@@ -151,6 +156,60 @@ test("질문 경로 — 감싼 도구가 미리보기로 열린 동작만, 지�
   assert.equal(rig.previews.length, 2)
 })
 
+// ─── 장부(P10) ───
+
+test("장부 — 확인하면 감싼 도구를 기존 도구와 같은 인자로 부른다(같은 입력 → 같은 호출)", async () => {
+  const cases: [Viewer, Record<string, unknown>, string, Record<string, unknown>][] = [
+    [member, { type: "stock_move", action: "record", input: { product: "P1", mode: "in", quantity: "3", moved_at: "2026-12-01", note: "원료 입고" } }, "record_stock", { product_id: "P1", mode: "in", quantity: 3, date: "2026-12-01", note: "원료 입고", confirm: true }],
+    [member, { type: "stock_move", action: "record", input: { product: "P2", mode: "count", quantity: "7.5", concentration_pct: "2" } }, "record_stock", { product_id: "P2", mode: "count", quantity: 7.5, concentration: 2, confirm: true }],
+    [member, { type: "stock_move", action: "delete", input: { id: "sm-1" } }, "delete_stock_move", { move_id: "sm-1", confirm: true }],
+    [member, { type: "payment", action: "record", input: { invoice: "ti-1", amount: "1,100,000", paid_on: "2026-12-02", note: "입금자" } }, "record_payment", { invoice_id: "ti-1", amount: 1100000, date: "2026-12-02", note: "입금자", confirm: true }],
+    [member, { type: "payment", action: "settle", input: { invoice_ids: '["ti-1"]' } }, "settle_payments", { invoice_ids: ["ti-1"], confirm: true }],
+    [member, { type: "payment", action: "delete", input: { id: "pm-1" } }, "delete_payment", { payment_id: "pm-1", confirm: true }],
+    [member, { type: "tax_invoice", action: "link", input: { id: "ti-1", quote: "q-1" } }, "link_tax_invoice", { invoice_id: "ti-1", quote_id: "q-1", confirm: true }],
+    [member, { type: "tax_invoice", action: "link", input: { id: "ti-1", quote: "" } }, "link_tax_invoice", { invoice_id: "ti-1", quote_id: "", confirm: true }],
+    [member, { type: "tax_invoice", action: "import", input: { file: "f-1", accept_vision: "true" } }, "import_tax_invoice", { file: "f-1", accept_vision: true, confirm: true }],
+    [member, { type: "tax_invoice", action: "delete", input: { id: "ti-1" } }, "delete_tax_invoice", { invoice_id: "ti-1", confirm: true }],
+    // add_progress 는 MCP 에서 바로 쓰는 도구(confirm 칸 없음) — confirm 은 run_action 만 받고, 확인 코드(guide)는 그대로 넘긴다
+    [ipMember, { type: "ip_progress", action: "add", input: { occurred_on: "2026-12-03", entity_kind: "trademark", entity_id: "TM-1", event: "의견제출통지", next_turn: "us", guide: "G-1" } }, "add_progress", { date: "2026-12-03", entityKind: "trademark", entityId: "TM-1", event: "의견제출통지", nextTurn: "us", guide: "G-1" }],
+    [ipMember, { type: "ip_progress", action: "turn", input: { id: "ipp-1", next_turn: "firm", due_on: "2026-12-31" } }, "ip_progress_edit", { id: "ipp-1", next_turn: "firm", due_on: "2026-12-31", action: "turn", confirm: true }],
+    [ipMember, { type: "ip_progress", action: "delete", input: { id: "ipp-1" } }, "ip_progress_edit", { id: "ipp-1", action: "delete", confirm: true }],
+  ]
+  for (const [viewer, args, tool, want] of cases) {
+    const rig = actionRig(viewer)
+    const r = await rig.call({ ...args, confirm: true })
+    assert.deepEqual(r, { text: "도구의 글" }, `${tool} ${JSON.stringify(args)}`)
+    assert.deepEqual(rig.runs, [{ tool, args: want, caller }], tool)
+  }
+})
+
+test("장부 — 도구가 여러 동작을 맡는 자리(action)는 입력으로 바꿀 수 없다", async () => {
+  const rig = actionRig(ipMember)
+  const r = await rig.call({ type: "ip_progress", action: "turn", input: { id: "ipp-1", action: "delete" }, confirm: true })
+  assert.ok("error" in r && r.error.includes("action"))
+  assert.equal(rig.runs.length, 0)
+})
+
+test("장부 — 질문 경로: 적기 · 잇기는 미리보기만, 지우기는 열리지 않는다(confirm 이 와도 쓰지 않는다)", async () => {
+  const rig = actionRig(member)
+  const ok = await rig.call({ type: "stock_move", action: "record", input: { product: "P1", mode: "in", quantity: "1" } }, askCaller)
+  assert.ok("text" in ok && ok.text.includes("아직 쓰지 않았습니다"))
+  assert.ok("error" in (await rig.call({ type: "stock_move", action: "record", input: { product: "P1", mode: "in", quantity: "1" }, confirm: true }, askCaller)))
+  for (const [type, action, id] of [["stock_move", "delete", "sm-1"], ["payment", "delete", "pm-1"], ["tax_invoice", "delete", "ti-1"]]) {
+    const r = await rig.call({ type, action, input: { id }, confirm: true }, askCaller)
+    assert.ok("error" in r && /쓸 수 없는 동작/.test(r.error) && !r.error.includes("delete"), `${type}.${action}`)
+  }
+  assert.equal(rig.runs.length, 0)
+})
+
+test("음성 권한 — 지식재산권 비구성원은 ip_progress 를 없는 유형과 같은 말로 듣고, 미리보기도 없다", async () => {
+  const rig = actionRig(member)
+  const a = await rig.call({ type: "ip_progress", action: "turn", input: { id: "ipp-1", next_turn: "us" }, confirm: true })
+  const b = await rig.call({ type: "no_type", action: "turn", input: { id: "ipp-1", next_turn: "us" }, confirm: true })
+  assert.ok("error" in a && "error" in b && a.error.replace("ip_progress", "?") === b.error.replace("no_type", "?"))
+  assert.equal(rig.runs.length + rig.previews.length, 0)
+})
+
 // ─── 이름표(argMap) ───
 
 test("argMap — 등록한 동작마다 있고, 인자 · 선택지 · 필수 인자가 기존 도구와 맞는다", () => {
@@ -161,7 +220,9 @@ test("argMap — 등록한 동작마다 있고, 인자 · 선택지 · 필수 �
       assert.ok(m, `${at}: argMap 이 없다`)
       const s = schemaOf(a.tool)
       const argName = (x: ArgTarget) => (typeof x === "string" ? x : x.arg)
-      const args = [...(m.id ? [argName(m.id)] : []), ...Object.values(m.fields ?? {}).map(argName), ...(m.extra ?? [])]
+      const args = [...(m.id ? [argName(m.id)] : []), ...Object.values(m.fields ?? {}).map(argName), ...(m.extra ?? []), ...Object.keys(m.fixed ?? {})]
+      // 늘 같은 값으로 넘기는 인자는 도구의 enum 안이어야 한다
+      for (const [k, v] of Object.entries(m.fixed ?? {})) assert.ok(!s.properties[k]?.enum || s.properties[k].enum!.includes(v), `${at}: ${k}=${v}`)
       for (const x of args) assert.ok(x in s.properties, `${at}: ${a.tool} 에 ${x} 가 없다`)
       assert.equal(new Set(args).size, args.length, `${at}: 인자가 겹친다`)
       assert.ok(!args.includes("confirm"), `${at}: confirm 은 바깥에서만`)

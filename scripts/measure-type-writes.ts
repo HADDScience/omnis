@@ -1,5 +1,5 @@
 /**
- * 옴니스 코어 P9 — 유형을 등록하며 건 트리거의 전후 쓰기 지연. 로컬 스냅숏 복제 DB 에서만 돈다(P4 의 measure-object-writes.ts 와 같은 방법).
+ * 옴니스 코어 P9 · P10(장부) — 유형을 등록하며 건 트리거의 전후 쓰기 지연. 로컬 스냅숏 복제 DB 에서만 돈다(P4 의 measure-object-writes.ts 와 같은 방법).
  *
  *   DATABASE_URL=…/omnis_p9 N=300 npx tsx scripts/measure-type-writes.ts quote before
  *   (마이그레이션 적용) …                                                     quote after
@@ -8,7 +8,8 @@
  */
 import "dotenv/config"
 import { prisma } from "@/lib/db"
-import { createContact, updateQuote, updateSampleRequest, updateShipment } from "@/lib/crm-ops"
+import { createContact, createPayment, createStockMove, deletePayment, deleteStockMove, linkTaxInvoice, updateQuote, updateSampleRequest, updateShipment } from "@/lib/crm-ops"
+import { setTurnAndDue } from "@/lib/ip-data"
 
 const TYPE = process.argv[2] ?? ""
 const LABEL = process.argv[3] ?? "run"
@@ -94,6 +95,61 @@ const CASES: Record<string, () => Promise<{ name: string; n: number; p50: number
       }),
     ]
     await prisma.crmContact.update({ where: { id: ct.id }, data: { note: ct.note } })
+    return out
+  },
+  // ─── P10 장부 ───
+  async stock_move() {
+    // 화면 「재고 › 입고」 와 같은 함수(createStockMove) + 지우기(deleteStockMove). 젤이 아닌 제품 하나로
+    const product = await prisma.crmProduct.findFirstOrThrow({ where: { gelType: null }, orderBy: { code: "asc" }, select: { id: true } })
+    return [
+      await timeIt("CrmStockMove createStockMove(화면 POST) + deleteStockMove", async (i) => {
+        const r = await createStockMove({ movedAt: new Date(), productId: product.id, direction: "IN", quantity: 1, note: `측정 ${LABEL} ${i}` })
+        if (!r.ok) throw new Error(JSON.stringify(r))
+        const d = await deleteStockMove(r.value.id)
+        if (!d.ok) throw new Error(JSON.stringify(d))
+      }),
+    ]
+  },
+  async payment() {
+    // 화면 「입금」 과 같은 함수(createPayment · deletePayment). 남은 금액이 있는 매출 세금계산서에 1원씩
+    const user = await prisma.user.findFirstOrThrow({ select: { id: true } })
+    const inv = await prisma.taxInvoice.findFirstOrThrow({ where: { direction: "SALE", payments: { none: {} }, originalApprovalNo: null }, orderBy: { issuedOn: "desc" }, select: { id: true } })
+    return [
+      await timeIt("CrmPayment createPayment(화면 POST) + deletePayment", async (i) => {
+        const r = await createPayment({ invoiceId: inv.id, paidOn: "2026-12-09", amountKrw: 1, note: `측정 ${LABEL} ${i}` }, user.id)
+        if (!r.ok) throw new Error(JSON.stringify(r))
+        const d = await deletePayment(r.value.id, user.id)
+        if (!d.ok) throw new Error(JSON.stringify(d))
+      }),
+    ]
+  },
+  async tax_invoice() {
+    // 화면 견적 상세의 「세금계산서 잇기 · 끊기」 와 같은 함수(linkTaxInvoice). 끝에 원래 연결 · 견적 발행일로 돌린다
+    const user = await prisma.user.findFirstOrThrow({ select: { id: true } })
+    const inv = await prisma.taxInvoice.findFirstOrThrow({ where: { direction: "SALE" }, orderBy: { issuedOn: "desc" }, select: { id: true, quoteId: true } })
+    const quote = await prisma.crmQuote.findFirstOrThrow({ orderBy: { createdAt: "asc" }, select: { id: true, taxInvoicedAt: true } })
+    const out = [
+      await timeIt("TaxInvoice linkTaxInvoice(화면 PATCH — 잇기 · 끊기 번갈아)", async (i) => {
+        const r = await linkTaxInvoice(inv.id, i % 2 ? null : quote.id, user.id)
+        if (!r.ok) throw new Error(JSON.stringify(r))
+      }),
+    ]
+    await prisma.taxInvoice.update({ where: { id: inv.id }, data: { quoteId: inv.quoteId } })
+    await prisma.crmQuote.update({ where: { id: quote.id }, data: { taxInvoicedAt: quote.taxInvoicedAt } })
+    await prisma.activityLog.deleteMany({ where: { action: "crm.invoice.linked", entityId: inv.id, createdAt: { gt: new Date(Date.now() - 30 * 60_000) } } })
+    return out
+  },
+  async ip_progress() {
+    // 화면 「차례 · 기한」 과 같은 함수(setTurnAndDue). 끝에 원래 값으로 돌린다
+    const user = await prisma.user.findFirstOrThrow({ select: { id: true } })
+    const [row] = await prisma.$queryRaw<{ id: string; next_turn: "us" | "firm" | "none"; due_on: string | null }[]>`
+      SELECT id::text AS id, next_turn, to_char(due_on, 'YYYY-MM-DD') AS due_on FROM ip.progress_entries ORDER BY occurred_on DESC LIMIT 1`
+    const out = [
+      await timeIt("ip.progress_entries setTurnAndDue(화면 PATCH — 차례 번갈아)", async (i) => {
+        await setTurnAndDue(user.id, row.id, i % 2 ? "us" : "firm", row.due_on)
+      }),
+    ]
+    await setTurnAndDue(user.id, row.id, row.next_turn, row.due_on)
     return out
   },
 }

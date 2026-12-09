@@ -83,24 +83,27 @@ const R3 = read("prisma/rollbacks/20261127235200_embedding_object_columns.down.s
 const strip = (s: string) => s.replace(/--.*$/gm, "")
 
 /** 트리거를 거는 마이그레이션 — P4 셋 + 유형을 더할 때마다 하나(P7 card). 되돌리기 파일이 짝으로 있다 */
-const TRIGGER_MIGRATIONS = ["20261127235000_object_change", "20261202120000_object_change_card", "20261202200000_object_change_quote", "20261202220000_object_change_shipment", "20261202210000_object_change_sample", "20261202230000_object_change_contact", "20261209120000_meeting_note"].map((name) => ({
+const TRIGGER_MIGRATIONS = ["20261127235000_object_change", "20261202120000_object_change_card", "20261202200000_object_change_quote", "20261202220000_object_change_shipment", "20261202210000_object_change_sample", "20261202230000_object_change_contact", "20261209100000_object_change_ledger", "20261209120000_meeting_note"].map((name) => ({
   name,
   up: strip(read(`prisma/migrations/${name}/migration.sql`)),
   down: strip(read(`prisma/rollbacks/${name}.down.sql`)),
 }))
 
 test("트리거를 건 표 = 등록 유형이 기대는 표(ChatMessage 는 아직 아니다)", () => {
-  const triggered = TRIGGER_MIGRATIONS.flatMap((m) => [...m.up.matchAll(/CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON "(\w+)"/g)].map((x) => x[1])).sort()
-  const backing = OBJECT_TYPES.map((t) => backingModel(t.backing!)!).sort()
+  // ON "표" 는 public, ON "스키마"."표" 는 그 스키마(ip.progress_entries)
+  const ON = /CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON ((?:"\w+"\.)?"\w+")/g
+  const qualified = (on: string) => (on.includes(".") ? on.replaceAll('"', "") : `public.${on.replaceAll('"', "")}`)
+  const triggered = TRIGGER_MIGRATIONS.flatMap((m) => [...m.up.matchAll(ON)].map((x) => qualified(x[1]))).sort()
+  const backing = OBJECT_TYPES.map((t) => t.backing!).sort()
   assert.deepEqual(triggered, backing)
-  assert.ok(!triggered.includes("ChatMessage"))
+  assert.ok(!triggered.includes("public.ChatMessage"))
   for (const m of TRIGGER_MIGRATIONS)
-    for (const [, t] of m.up.matchAll(/CREATE TRIGGER "omnis_capture_change" AFTER INSERT OR UPDATE OR DELETE ON "(\w+)"/g)) {
-      assert.ok(m.up.includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON "${t}";`), `${t}: 다시 걸기 전 DROP`)
-      assert.ok(m.down.includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON "${t}";`), `${t}: 되돌리기`)
+    for (const [, t] of m.up.matchAll(ON)) {
+      assert.ok(m.up.includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON ${t};`), `${t}: 다시 걸기 전 DROP`)
+      assert.ok(m.down.includes(`DROP TRIGGER IF EXISTS "omnis_capture_change" ON ${t};`), `${t}: 되돌리기`)
     }
-  // 트리거가 기대는 id 칼럼 — 세 모델 모두 문자열 id
-  for (const m of backing) {
+  // 트리거가 기대는 id 칼럼 — Prisma 모델은 모두 문자열 id(ip.progress_entries 는 uuid — 트리거가 ->> 로 글로 꺼낸다)
+  for (const m of OBJECT_TYPES.map((t) => backingModel(t.backing!)).filter((x): x is string => !!x)) {
     const id = Prisma.dmmf.datamodel.models.find((x) => x.name === m)!.fields.find((f) => f.name === "id")!
     assert.equal(id.type, "String", m)
   }
