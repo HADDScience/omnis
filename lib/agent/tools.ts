@@ -23,6 +23,7 @@ import { migrateContent } from "@/lib/omnis-types"
 import { sectionToText } from "@/lib/embeddings"
 import type { Caller } from "@/lib/omnis-mcp"
 import { AGENT_READ_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, legacyDescription, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
+import { READ_CONVERSATION_SPEC, readConversation } from "./conversation"
 import { format } from "date-fns"
 import { ko } from "date-fns/locale"
 
@@ -101,9 +102,10 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
       schema: { type: "object", properties: {} },
       risk: "read",
     },
+    READ_CONVERSATION_SPEC,
   ]
   for (const name of [...AGENT_READ_TOOLS, ...AGENT_WRITE_TOOLS]) {
-    if (name === "search_knowledge" || name === "ip_overview") continue
+    if (name === "search_knowledge" || name === "ip_overview" || name === READ_CONVERSATION_SPEC.name) continue
     const t = byName.get(name) ?? OMNIS_TOOLS.find((x) => x.name === name)
     if (!t) throw new Error(`에이전트 도구 ${name} 가 MCP 도구 목록에 없습니다`)
     const schema = structuredClone(t.inputSchema) as { type: string; properties?: Record<string, unknown>; required?: string[] }
@@ -141,9 +143,15 @@ export async function runReadTool(
   name: string,
   args: Record<string, unknown>,
   caller: Caller,
-  sources: AskSource[]
+  sources: AskSource[],
+  /** 이 실행의 대화방 — read_conversation 이 이 방만 읽는다 */
+  run?: { roomId: string }
 ): Promise<{ text: string; sources: AskSource[] }> {
   if (!(AGENT_READ_TOOLS as readonly string[]).includes(name)) return { text: `오류: 열려 있지 않은 도구입니다: ${name}`, sources }
+  if (name === READ_CONVERSATION_SPEC.name) {
+    if (!run) return { text: "오류: 대화방을 알 수 없습니다.", sources }
+    return { text: await readConversation(run.roomId, args), sources }
+  }
   if (name === "search_knowledge") {
     const q = typeof args.query === "string" && args.query.trim() ? args.query : ""
     if (!q) return { text: "오류: query 가 비어 있습니다.", sources }

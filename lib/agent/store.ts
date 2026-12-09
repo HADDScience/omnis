@@ -88,12 +88,12 @@ export async function loadContext(runId: string): Promise<AgentContext | { ok: f
 // ─── 도구 실행 ───────────────────────────────────────────────────────
 
 export async function readTool(runId: string, name: string, input: Record<string, unknown>): Promise<string> {
-  const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId }, select: { userId: true, sources: true, status: true } })
+  const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId }, select: { userId: true, roomId: true, sources: true, status: true } })
   // 사용자가 멈췄다 — 도구를 돌리지 않고, Workflow 의 stopWhen 이 이 값을 보고 모델을 더 부르지 않는다
   if (run.status === "STOPPED") return RUN_STOPPED_RESULT
   const caller = await callerFor(run.userId)
   const before = (run.sources as unknown as AskSource[]) ?? []
-  const r = await runReadTool(name, input, caller, before)
+  const r = await runReadTool(name, input, caller, before, { roomId: run.roomId })
   if (r.sources.length !== before.length) {
     await prisma.agentRun.update({ where: { id: runId }, data: { sources: r.sources as unknown as Prisma.InputJsonValue } })
   }

@@ -219,6 +219,7 @@ export const TOOL_LABEL: Record<string, string> = {
   list_todo: "지식재산권 할 일",
   read_guide: "지식재산권 기록 지침",
   read_file: "첨부 읽기",
+  read_conversation: "이 대화 앞 글 다시 읽기",
   list_rooms: "내 대화방",
   create_task: "업무 만들기 제안",
   update_task: "업무 고치기 제안",
