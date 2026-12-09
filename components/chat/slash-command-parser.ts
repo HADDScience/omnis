@@ -37,6 +37,11 @@ export const SLASH_COMMANDS: SlashCommand[] = [
     description: "업무 카드 만들기 — 담당자·마감·체크리스트를 AI가 채웁니다",
     example: "/업무 @우창 이번주까지 판넬 최종본 정리",
   },
+  {
+    name: "/회의록",
+    description: "회의록 남기기",
+    example: "/회의록 주간회의 12/9 10시 · 1. 리플렛 최종본",
+  },
 ]
 
 export function parseSlashTask(raw: string): ParsedTaskCommand | null {

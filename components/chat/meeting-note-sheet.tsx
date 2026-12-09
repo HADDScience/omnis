@@ -1,27 +1,24 @@
 "use client"
 
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react"
+import { useEffect, useRef, useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Attachment01Icon, Cancel01Icon, Image01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
-import { Drawer, DrawerContent, DrawerTitle } from "@/components/ui/drawer"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 // CRM 의 「한 번에 하나씩 묻는 칸」 — 가져다 쓰기만 한다(맞춤 화면 경로는 고치지 않는다)
 import { Step } from "@/components/crm/step"
-import { useMediaQuery } from "@/hooks/use-media-query"
 import { apiUrl } from "@/lib/base-path"
 import { ATTACH_MAX } from "@/lib/file-access"
-import { PHONE_TOUCH_QUERY } from "@/lib/keyboard-viewport"
 import { isLargeUpload } from "@/lib/large-upload/rules"
 import { startLargeUpload } from "@/lib/large-upload/client"
 import { formatMeetingNote, meetingWhenLabel } from "@/lib/meeting-note-format"
 import { MEETING_FILES_MAX, MEETING_KINDS, MEETING_KIND_LABEL, MeetingNoteInputSchema, isExternalKind, type MeetingKind } from "@/lib/schemas/meeting-note"
-import { cn } from "@/lib/utils"
+import type { MeetingDraft } from "@/lib/meeting-draft"
+import { Chip, Folded, NextButton, Pill, SkipButton, StepSheet, StepSheetBody, StepSheetFooter } from "./step-sheet"
 
 /** ＋ 메뉴 「회의록」 이 여는 자리 — 방(과 업무 스레드)마다 다르다 */
 export interface MeetingNoteTarget {
@@ -85,61 +82,54 @@ export function MeetingNoteSheet({
   onOpenChange,
   target,
   users,
+  draft,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   target: MeetingNoteTarget
   users: { id: string; name: string }[]
+  /** /회의록 명령이 나눈 초안 — 주면 채운 단계를 접고 미리보기까지 연 채로 시작한다. 꼭 채울 단계(① · ⑤)가 비면 그 단계를 펼쳐 둔다 */
+  draft?: MeetingDraft | null
 }) {
-  const phone = useMediaQuery(PHONE_TOUCH_QUERY)
-  const body = <MeetingNoteForm target={target} users={users} autoFocus={!phone} onDone={() => onOpenChange(false)} />
-
-  if (phone) {
-    return (
-      <Drawer open={open} onOpenChange={onOpenChange} repositionInputs={false} noBodyStyles>
-        <DrawerContent
-          data-meeting-sheet
-          aria-describedby={undefined}
-          overlayClassName="bg-black/40 supports-backdrop-filter:backdrop-blur-none"
-          className="glass max-h-[92dvh] pb-[var(--safe-bottom)] pl-[var(--safe-left)] pr-[var(--safe-right)]"
-        >
-          <DrawerTitle className="px-4 pt-2 pb-1 text-[16px] font-semibold">회의록</DrawerTitle>
-          {body}
-        </DrawerContent>
-      </Drawer>
-    )
-  }
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent
-        data-meeting-sheet
-        aria-describedby={undefined}
-        className="glass flex max-h-[88vh] w-[calc(var(--app-vw,100vw)-1.5rem)] max-w-lg flex-col gap-0 overflow-hidden rounded-2xl p-0"
-      >
-        <DialogTitle className="px-5 pt-4 pb-2 text-[16px] font-semibold">회의록</DialogTitle>
-        {body}
-      </DialogContent>
-    </Dialog>
+    <StepSheet open={open} onOpenChange={onOpenChange} title="회의록" marker="data-meeting-sheet">
+      {({ phone }) => <MeetingNoteForm target={target} users={users} draft={draft ?? null} autoFocus={!phone} onDone={() => onOpenChange(false)} />}
+    </StepSheet>
   )
 }
 
-function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: MeetingNoteTarget; users: { id: string; name: string }[]; autoFocus: boolean; onDone: () => void }) {
-  const [kind, setKind] = useState<MeetingKind | null>(null)
-  const [title, setTitle] = useState("")
-  const [date, setDate] = useState(seoulToday)
-  // 「시간」 스위치 — 끄면(기본) 종일, 켜면 시작 · 끝 칸이 나온다
-  const [timed, setTimed] = useState(false)
-  const [startTime, setStartTime] = useState("")
-  const [endTime, setEndTime] = useState("")
-  const [place, setPlace] = useState("")
-  const [orgText, setOrgText] = useState("")
+function MeetingNoteForm({
+  target,
+  users,
+  draft,
+  autoFocus,
+  onDone,
+}: {
+  target: MeetingNoteTarget
+  users: { id: string; name: string }[]
+  draft: MeetingDraft | null
+  autoFocus: boolean
+  onDone: () => void
+}) {
+  // 처음 값 — 빈 시트, 또는 /회의록 초안. 초안이 비운 칸은 시트 기본값(오늘 · 종일 · 나)을 그대로 쓴다
+  const [kind, setKind] = useState<MeetingKind | null>(draft?.kind ?? null)
+  const [title, setTitle] = useState(draft?.title ?? "")
+  const [date, setDate] = useState(() => draft?.date ?? seoulToday())
+  // 「시간」 스위치 — 끄면(기본) 종일, 켜면 시작 · 끝 칸이 나온다. 초안이 시각을 못 읽었으면 종일
+  const [timed, setTimed] = useState(!!draft?.startTime)
+  const [startTime, setStartTime] = useState(draft?.startTime ?? "")
+  const [endTime, setEndTime] = useState(draft?.endTime ?? "")
+  const [place, setPlace] = useState(draft?.place ?? "")
+  const [orgText, setOrgText] = useState(draft?.orgText ?? "")
   // 나는 처음부터 참석자 — 사람 목록(/api/users)이 늦게 와도 빠지지 않게 목록과 상관없이 넣는다
-  const [inside, setInside] = useState<string[]>(() => (target.meId ? [target.meId] : []))
-  const [outside, setOutside] = useState<{ name: string; affiliation: string }[]>([])
+  const [inside, setInside] = useState<string[]>(() => [...new Set([...(target.meId ? [target.meId] : []), ...(draft?.inside ?? [])])])
+  const [outside, setOutside] = useState<{ name: string; affiliation: string }[]>(() => (draft?.outside ?? []).map((o) => ({ name: o.name, affiliation: o.affiliation ?? "" })))
   const [outName, setOutName] = useState("")
   const [outAff, setOutAff] = useState("")
-  const [agenda, setAgenda] = useState<AgendaDraft[]>(() => [newAgenda()])
-  const [takeaways, setTakeaways] = useState("")
+  const [agenda, setAgenda] = useState<AgendaDraft[]>(() =>
+    draft?.agenda.length ? draft.agenda.map((a) => ({ ...newAgenda(a.ownerUserId), title: a.title, notes: a.notes.join("\n") })) : [newAgenda()]
+  )
+  const [takeaways, setTakeaways] = useState(draft?.takeaways ?? "")
   const [files, setFiles] = useState<UploadedDraft[]>([])
   const [uploading, setUploading] = useState(0)
   const [posting, setPosting] = useState(false)
@@ -171,7 +161,14 @@ function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: Meeting
   const parsed = MeetingNoteInputSchema.safeParse(input)
 
   // 한 단계씩 — 마친(건너뛴) 단계는 한 줄로 접히고, 누르면 다시 펼친다. 1 · 5 는 꼭 채우고 2 · 3 · 4 · 6 은 건너뛸 수 있다
-  const [done, setDone] = useState<ReadonlySet<StepNo>>(() => new Set())
+  // 초안으로 열면 건너뛸 수 있는 단계(② · ③ · ④ · ⑥)는 접힌 채로 — ① 종류 · ⑤ 제목 · 안건이 비었으면 그 단계가 펼쳐져 있다
+  const [done, setDone] = useState<ReadonlySet<StepNo>>(() => {
+    if (!draft) return new Set()
+    const filled = new Set<StepNo>([2, 3, 4, 6])
+    if (draft.kind) filled.add(1)
+    if (draft.title && draft.agenda.length) filled.add(5)
+    return filled
+  })
   const [editing, setEditing] = useState<StepNo | null>(null)
   const current = STEPS.find((n) => !done.has(n)) ?? null
   const showPreview = [1, 2, 3, 4, 5].every((n) => done.has(n as StepNo))
@@ -296,8 +293,7 @@ function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: Meeting
   return (
     <>
       {/* 속 — 불투명 바탕. 유리는 바깥 판과 머리 · 아래 줄만 */}
-      <div ref={bodyRef} data-meeting-body className="mx-2 min-h-0 flex-1 overflow-x-hidden overflow-y-auto rounded-xl bg-background px-3.5 py-4">
-        <div className="flex min-w-0 flex-col gap-5">
+      <StepSheetBody bodyRef={bodyRef} data-meeting-body>
           {reached(1) && !expanded(1) && <Folded n={1} label="① 어떤 자리였나요?" text={summary[1]} onOpen={() => setEditing(1)} />}
           <Step show={expanded(1)} label="① 어떤 자리였나요?">
             <div data-meeting-step="1" className="grid grid-cols-2 gap-2">
@@ -474,10 +470,9 @@ function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: Meeting
               {parsed.success ? formatMeetingNote(parsed.data, { nameOf }) : parsed.error.issues[0]?.message}
             </div>
           </Step>
-        </div>
-      </div>
+      </StepSheetBody>
 
-      <div className="flex items-center justify-end gap-2 px-4 py-3">
+      <StepSheetFooter>
         <Button type="button" variant="ghost" className="h-[44px]" onClick={onDone}>
           닫기
         </Button>
@@ -487,7 +482,7 @@ function MeetingNoteForm({ target, users, autoFocus, onDone }: { target: Meeting
             올리기
           </Button>
         )}
-      </div>
+      </StepSheetFooter>
     </>
   )
 }
@@ -507,66 +502,5 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       </span>
       {children}
     </div>
-  )
-}
-
-/** 마친 단계 — 한 줄로 접혀 남는다. 누르면 다시 펼친다 */
-function Folded({ n, label, text, onOpen }: { n: StepNo; label: string; text: string; onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      data-meeting-folded={n}
-      onClick={onOpen}
-      className="-mx-1 flex min-h-[44px] items-center gap-2 rounded-lg px-1 py-1 text-left transition-colors hover:bg-muted/50"
-    >
-      <span className="shrink-0 text-[12px] font-medium text-muted-foreground">{label}</span>
-      <span className="min-w-0 flex-1 truncate text-[13.5px]">{text}</span>
-    </button>
-  )
-}
-
-/** 다음 — 손가락으로 누르기 넉넉하게 44px 높이(폰은 글자 크기 기준이 13px 이라 rem(h-[44px])이 아니라 px 로 준다). 폰 폭에서는 가로 꽉 차는 주 단추, 넓은 화면에서는 오른쪽 */
-function NextButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return (
-    <Button type="button" data-meeting-next className="mt-1 h-[44px] w-full text-[15px] sm:w-auto sm:min-w-28 sm:self-end" disabled={disabled} onClick={onClick}>
-      다음
-    </Button>
-  )
-}
-
-function SkipButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" data-meeting-skip onClick={onClick} className="-my-2 px-1 py-2 underline underline-offset-2 hover:text-foreground">
-      건너뛰기
-    </button>
-  )
-}
-
-function Pill({ pressed, small, children, className, ...rest }: { pressed: boolean; small?: boolean; children: ReactNode } & Omit<ComponentProps<"button">, "type">) {
-  return (
-    <button
-      type="button"
-      aria-pressed={pressed}
-      className={cn(
-        "rounded-full border text-left transition-colors",
-        small ? "px-3 py-1 text-[13px]" : "min-h-[44px] px-3.5 py-2 text-[14px] font-medium",
-        pressed ? "border-primary bg-primary text-primary-foreground" : "bg-background hover:bg-muted/60",
-        className
-      )}
-      {...rest}
-    >
-      {children}
-    </button>
-  )
-}
-
-function Chip({ children, onRemove, removeLabel, ...rest }: { children: ReactNode; onRemove: () => void; removeLabel: string } & ComponentProps<"span">) {
-  return (
-    <span className="inline-flex items-center gap-1 rounded-full border bg-muted/40 py-0.5 pr-0.5 pl-2.5 text-[12.5px]" {...rest}>
-      {children}
-      <button type="button" aria-label={removeLabel} onClick={onRemove} className="rounded-full p-1 hover:bg-muted">
-        <HugeiconsIcon icon={Cancel01Icon} size={11} />
-      </button>
-    </span>
   )
 }
