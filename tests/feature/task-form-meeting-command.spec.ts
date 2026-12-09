@@ -225,12 +225,14 @@ test.describe("/회의록 명령 @chat", () => {
     await expect(sheet).toBeHidden()
     await expect(box(page)).toHaveValue("")
 
-    const note = await prisma.meetingNote.findFirstOrThrow({ where: { title }, select: { kind: true, place: true, agenda: true, attendees: true, startsAt: true, endsAt: true, messageId: true } })
+    const note = await prisma.meetingNote.findFirstOrThrow({ where: { title }, select: { kind: true, allDay: true, place: true, agenda: true, attendees: true, startsAt: true, endsAt: true, messageId: true } })
     const [me, a] = await Promise.all(["팀장", "사원1"].map((name) => prisma.user.findFirstOrThrow({ where: { name }, select: { id: true } })))
     expect(note.kind).toBe("internal")
     expect(note.place).toBe("본사 회의실")
     expect(note.attendees).toEqual([{ userId: me.id }, { userId: a.id }])
     expect((note.agenda as { title: string }[]).map((x) => x.title)).toEqual(["리플렛 최종본", "과제 결과 통보"])
+    // 시각을 읽었으니 종일이 아니다
+    expect(note.allDay).toBe(false)
     expect(note.endsAt!.getTime() - note.startsAt.getTime()).toBe(60 * 60_000)
     const msg = await prisma.chatMessage.findUniqueOrThrow({ where: { id: note.messageId }, select: { content: true, roomId: true } })
     expect(msg.content).toContain(title)
@@ -253,16 +255,28 @@ test.describe("폰 — 업무 지시 폼 · /회의록 @mobile", () => {
     expect(values.name).toBe(`${what} 결과물: 견적서 PDF`)
   })
 
-  // 지키는 것: 폰에서도 `/회의록 …` 은 채워진 회의록 시트를 연다
-  test("/회의록 — 채워진 미리보기", async ({ page }) => {
-    test.skip(!process.env.E2E_FAKE_NAS_URL, "가짜 NAS 가 없다(E2E_FAKE_NAS_URL)")
+  // 지키는 것: 폰에서도 `/회의록 …` 은 채워진 회의록 시트를 연다. 시각을 못 읽으면 종일로 연다(② 「시간」 스위치 꺼짐) — 올리면 allDay
+  test("/회의록 — 채워진 미리보기, 시각이 없으면 종일", async ({ page }) => {
+    test.skip(!process.env.E2E_FAKE_NAS_URL || !LOCAL_DB, "가짜 NAS · 시험 DB 가 있어야 한다")
+    test.setTimeout(90_000)
     await enter(page)
-    await box(page).fill(["/회의록 ZQ 폰 회의", "장소: 본사 회의실", "1. 리플렛 최종본"].join("\n"))
+    const title = `ZQ 폰 회의 ${Date.now()}`
+    await box(page).fill([`/회의록 ${title}`, "장소: 본사 회의실", "1. 리플렛 최종본"].join("\n"))
     await page.locator('[data-composer-pill] button[aria-label="보내기"]').first().tap()
     const sheet = page.locator("[data-meeting-sheet]")
     await expect(sheet.locator("[data-meeting-preview]")).toBeVisible({ timeout: 15_000 })
     // 「회의」 로 종류(내부 회의)까지 나뉘어 ① ~ ④ 가 접히고 미리보기가 열린다. 폰은 아래에 붙은 시트다
     await expect.poll(() => sheet.evaluate((el) => Math.round(el.getBoundingClientRect().bottom))).toBe(844)
+    await expect(sheet.locator("[data-meeting-preview]")).toContainText("종일")
     await shot(page, "meeting-command-phone-preview.png")
+    // ② 를 펼치면 「시간」 스위치가 꺼져 있다
+    await sheet.locator('[data-step-folded="2"]').tap()
+    await expect(sheet.locator('[data-meeting-step="2"]')).toBeVisible()
+    await expect(sheet.getByRole("textbox", { name: "시작 시각" }).or(sheet.locator('input[aria-label="시작 시각"]'))).toHaveCount(0)
+    await sheet.locator('[data-meeting-step="2"] [data-step-next]').tap()
+    await sheet.locator("[data-meeting-post]").tap()
+    await expect(sheet).toBeHidden({ timeout: 15_000 })
+    const note = await prisma.meetingNote.findFirstOrThrow({ where: { title }, select: { allDay: true, endsAt: true, place: true } })
+    expect(note).toEqual({ allDay: true, endsAt: null, place: "본사 회의실" })
   })
 })
