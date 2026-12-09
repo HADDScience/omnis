@@ -5,7 +5,7 @@
  * iOS 처럼 키보드가 레이아웃 위에 덮이는 경우를 흉내 낸다. 키보드 보조 막대 · 화면 밀기 애니메이션은 실기기에서만 보인다.
  */
 import { expect, test, type Page } from "@playwright/test"
-import { quickLogin } from "./_setup"
+import { quickLogin, peopleRoomId } from "./_setup"
 
 const COMPANY = "/chat/default-room"
 const PILL = "[data-composer-pill]"
@@ -50,14 +50,13 @@ async function roomUrls(page: Page) {
   const users = (await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]
   const other = users.find((u) => u.name === "사원1")
   expect(other).toBeTruthy()
-  const res = await page.request.post("/api/chat/people-rooms", { data: { userIds: [other!.id] } })
-  expect(res.ok()).toBe(true)
+  const dm = await peopleRoomId(page, [other!.id])
   const data = (await (await page.request.get("/api/tasks")).json()) as { id: string }[] | { tasks: { id: string }[] }
   const tasks = Array.isArray(data) ? data : data.tasks
   expect(tasks.length).toBeGreaterThan(0)
   return {
     전사: COMPANY,
-    사람: `/chat/${((await res.json()) as { roomId: string }).roomId}`,
+    사람: `/chat/${dm}`,
     업무: `/chat/task/${tasks[0].id}`,
     옴니스: "/chat/new",
   }

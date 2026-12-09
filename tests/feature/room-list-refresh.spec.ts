@@ -4,7 +4,7 @@
  */
 import { expect, test, type Browser, type Page } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
-import { login, type DemoUser } from "./_setup"
+import { login, type DemoUser, peopleRoomId } from "./_setup"
 
 const COMPANY = "default-room"
 const PILL = "[data-composer-pill]"
@@ -90,7 +90,7 @@ test("연달아 받은 글은 한 번으로 묶인다", async ({ page, browser }
 test("내가 보낸 글 — 전사 · 사람 · 업무 방 모두 왼쪽에 바로 맞춰지고, 연달아 보내도 묶인다", async ({ page }) => {
   await login(page, "팀장")
   const users = (await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]
-  const dm = (await (await page.request.post("/api/chat/people-rooms", { data: { userIds: [users.find((u) => u.name === "사원1")!.id] } })).json()) as { roomId: string }
+  const dm = { roomId: await peopleRoomId(page, [users.find((u) => u.name === "사원1")!.id]) }
   const tasksBody = (await (await page.request.get("/api/tasks")).json()) as { id: string }[] | { tasks: { id: string }[] }
   const task = (Array.isArray(tasksBody) ? tasksBody : tasksBody.tasks)[0]
   const seen = watch(page)

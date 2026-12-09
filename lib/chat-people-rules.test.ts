@@ -94,3 +94,23 @@ test("여럿이 쓰는 옴니스 방의 얼굴 — 주인이 먼저, 내가 주�
   assert.deepEqual(omnisFaceNames([me], "me", "me"), {})
   assert.deepEqual(omnisFaceNames([me, a], "me", null), { faceNames: ["가"] })
 })
+
+test("방 이름 바꾼 안내 — 누가 · 무엇으로", async () => {
+  const { renameNotice } = await import("./chat-people-rules")
+  assert.equal(renameNotice("정우창", "판넬 준비방"), "정우창 님이 방 이름을 「판넬 준비방」(으)로 바꿨습니다")
+})
+
+test("「사람과 대화」 요청 — userIds 와 self 중 하나, 첫 글은 글이나 파일 중 하나는 있어야", async () => {
+  const { CreatePeopleRoomSchema, RenamePeopleRoomSchema } = await import("./schemas/chat-room")
+  assert.equal(CreatePeopleRoomSchema.safeParse({ userIds: ["a"] }).success, true)
+  assert.equal(CreatePeopleRoomSchema.safeParse({ self: true }).success, true)
+  assert.equal(CreatePeopleRoomSchema.safeParse({}).success, false)
+  assert.equal(CreatePeopleRoomSchema.safeParse({ self: true, userIds: ["a"] }).success, false)
+  assert.equal(CreatePeopleRoomSchema.safeParse({ userIds: ["a"], message: { content: "안녕" } }).success, true)
+  assert.equal(CreatePeopleRoomSchema.safeParse({ userIds: ["a"], message: { content: "   " } }).success, false)
+  assert.equal(CreatePeopleRoomSchema.safeParse({ userIds: ["a"], message: { content: "", fileIds: ["0b3f7f9e-6c1a-4f53-9d55-1b5f0c1c2d3e"] } }).success, true)
+  assert.equal(CreatePeopleRoomSchema.safeParse({ userIds: ["a"], message: { content: "가".repeat(4001) } }).success, false)
+  // 이름을 비우면 참여자 이름 나열로 돌아간다 — 빈 이름도 받는다
+  assert.equal(RenamePeopleRoomSchema.safeParse({ name: "" }).success, true)
+  assert.equal(RenamePeopleRoomSchema.safeParse({ name: "가".repeat(41) }).success, false)
+})

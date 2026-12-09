@@ -4,7 +4,7 @@
  * 폰에서는 인용을 밀면 답장(#192)이고 원글로 가지 않는다.
  */
 import { expect, test, type Page } from "@playwright/test"
-import { quickLogin } from "./_setup"
+import { quickLogin, peopleRoomId } from "./_setup"
 
 type Play = { messageId: string | null; inList: boolean }
 const COMPANY = "default-room"
@@ -35,9 +35,7 @@ async function post(page: Page, roomId: string, content: string, replyToId?: str
 
 async function peopleRoom(page: Page) {
   const users = (await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]
-  const res = await page.request.post("/api/chat/people-rooms", { data: { userIds: [users.find((u) => u.name === "사원1")!.id] } })
-  expect(res.ok()).toBe(true)
-  return ((await res.json()) as { roomId: string }).roomId
+  return peopleRoomId(page, [users.find((u) => u.name === "사원1")!.id])
 }
 
 /** 화면에 보이는 인용 — PC 는 말풍선 위 한 줄, 폰 메신저는 말풍선 안 */

@@ -12,11 +12,13 @@ import { AuthorAvatar } from "@/components/chat/message-parts"
 import { RoomHeader } from "./room-header"
 import { PeoplePicker, type Person } from "./people-picker"
 import { useRoomListReload } from "./messenger-shell"
+import { DraftPeopleRoom, type DraftTarget } from "./draft-people-room"
+import type { PeopleDraft } from "@/lib/chat-people"
 
 /**
  * 「사람과 대화」 — 구성원을 고른다. 1명이면 1:1(이미 있으면 그 방이 열린다), 2명 이상이면 단톡방.
  * 단톡방 이름은 참여자 이름을 이은 것이 기본이고, 고친 뒤에는 사람을 더 골라도 덮어쓰지 않는다.
- * 빈 방을 만들어도 된다 — 옴니스 「새 대화」 와 달리 상대가 먼저 쓸 수도 있다.
+ * 없는 방은 바로 만들지 않는다 — 임시 방을 그리고 첫 글을 보낼 때 방과 글을 함께 만든다(빈 방이 남지 않게, 2026-12-09).
  */
 export function NewPeopleChat({ me }: { me: Person }) {
   const router = useRouter()
@@ -24,18 +26,32 @@ export function NewPeopleChat({ me }: { me: Person }) {
   const [selected, setSelected] = useState<Person[]>([])
   const [name, setName] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  /** 아직 없는 방 — 첫 글을 보내기 전까지는 화면에만 있다 */
+  const [draft, setDraft] = useState<{ draft: PeopleDraft; target: DraftTarget } | null>(null)
 
   const group = selected.length >= 2
   const autoName = defaultGroupName(selected.map((p) => p.name), me.name)
   const roomName = name ?? autoName
 
-  async function openSelf() {
+  /**
+   * 방을 연다 — 이미 있는 1:1 · 나와의 대화면 그 방으로 간다. 없는 방은 만들지 않고 임시 방을 그린다(첫 글과 함께 생긴다)
+   */
+  async function open(target: DraftTarget) {
     if (busy) return
     setBusy(true)
     try {
-      const res = await fetch(apiUrl("/api/chat/self-room"), { method: "POST" })
+      const res = await fetch(apiUrl("/api/chat/people-rooms"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(target),
+      })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error ?? "대화방을 열지 못했어요")
+      if (data.draft) {
+        setDraft({ draft: data.draft, target })
+        setBusy(false)
+        return
+      }
       reloadList()
       router.push(`/chat/${data.roomId}`)
     } catch (e) {
@@ -44,24 +60,13 @@ export function NewPeopleChat({ me }: { me: Person }) {
     }
   }
 
-  async function start() {
-    if (selected.length === 0 || busy) return
-    setBusy(true)
-    try {
-      const res = await fetch(apiUrl("/api/chat/people-rooms"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userIds: selected.map((p) => p.id), ...(group ? { name: roomName.trim() || autoName } : {}) }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data.error ?? "대화방을 열지 못했어요")
-      reloadList()
-      router.push(`/chat/${data.roomId}`)
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "대화방을 열지 못했어요")
-      setBusy(false)
-    }
+  const openSelf = () => open({ self: true })
+  const start = () => {
+    if (selected.length === 0) return
+    return open({ userIds: selected.map((p) => p.id), ...(group ? { name: roomName.trim() || autoName } : {}) })
   }
+
+  if (draft) return <DraftPeopleRoom draft={draft.draft} target={draft.target} />
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">

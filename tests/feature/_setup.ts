@@ -59,3 +59,18 @@ export async function openChatDock(page: Page) {
   }
   await expect(input).toBeVisible()
 }
+
+/**
+ * 사람끼리 방(1:1 · 단톡방)의 id — 방은 첫 글과 함께 생긴다(lib/chat-people.ts startPeopleRoom).
+ * 있는 1:1 이면 그 방, 없으면 첫 글(firstMessage)과 함께 만든다. 단톡방은 늘 새로 만든다
+ */
+export async function peopleRoomId(page: Page, userIds: string[], opts: { name?: string; firstMessage?: string } = {}): Promise<string> {
+  const base = { userIds, ...(opts.name ? { name: opts.name } : {}) }
+  const peek = await page.request.post("/api/chat/people-rooms", { data: base })
+  expect(peek.ok()).toBe(true)
+  const seen = (await peek.json()) as { roomId?: string; draft?: unknown }
+  if (seen.roomId) return seen.roomId
+  const made = await page.request.post("/api/chat/people-rooms", { data: { ...base, message: { content: opts.firstMessage ?? `방 시작 ${Date.now()}` } } })
+  expect(made.status()).toBe(201)
+  return ((await made.json()) as { roomId: string }).roomId
+}

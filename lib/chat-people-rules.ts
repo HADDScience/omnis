@@ -28,6 +28,11 @@ export const PEOPLE_ROOM_NAME_MAX = 40
 /** 한 번에 고르는 사람 수 상한(나 빼고) */
 export const PEOPLE_PICK_MAX = 30
 
+/** 방 이름을 바꾼 안내 한 줄(시스템 글) */
+export function renameNotice(who: string, name: string): string {
+  return `${who} 님이 방 이름을 「${name}」(으)로 바꿨습니다`
+}
+
 /** 단톡방 기본 이름 — 참여자 이름을 잇는다(나는 맨 뒤). 길면 「외 N명」 */
 export function defaultGroupName(otherNames: string[], myName: string): string {
   const names = [...otherNames, myName].filter(Boolean)

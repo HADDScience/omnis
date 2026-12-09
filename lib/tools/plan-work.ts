@@ -5,7 +5,8 @@ import type { Caller } from "@/lib/omnis-mcp"
 import { listActivity } from "@/lib/activity-read"
 import { readableRooms } from "@/lib/chat-feed"
 import { pickByRef } from "@/lib/chat-room-pick"
-import { invitePeople, leavePeopleRoom, loadPeopleRoom, openPeopleRoom, renamePeopleRoom } from "@/lib/chat-people"
+import { invitePeople, leavePeopleRoom, loadPeopleRoom, renamePeopleRoom, startPeopleRoom } from "@/lib/chat-people"
+import { dmKeyOf, PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
 import { drawerGate, listDrawerFiles, listDrawerLinks, listDrawerMembers } from "@/lib/room-drawer-server"
 import { isDrawerPeriod } from "@/lib/room-drawer"
 import { deletableNotifications, deleteNotifications, getNotificationPrefs, markNotificationsRead, setNotificationPrefs } from "@/lib/notification-manage"
@@ -151,17 +152,28 @@ const planManageRoom: Planner = async (args, caller) => {
     if (others.length === 0) return blocked("대화방 열기", names.join(", "), "나 말고 1명 이상이 필요합니다 — 「나와의 대화」 는 post_message room=\"me\"")
     const group = others.length > 1
     const roomName = str(args.name)
+    const message = str(args.message)
+    // 방은 첫 글과 함께 생긴다 — 화면(「사람과 대화」)과 같다. 이미 있는 1:1 은 글 없이도 연다
+    const existing = group ? null : await prisma.chatRoom.findUnique({ where: { dmKey: dmKeyOf(caller.userId, others[0]) }, select: { id: true } })
+    if (!existing && !message) {
+      return blocked(group ? "단톡방 만들기" : "1:1 대화 열기", names.join(", "), `${group ? "단톡방" : "이 1:1 대화"}은 아직 없습니다. 빈 방은 만들지 않습니다 — message 에 첫 글을 주면 그 글과 함께 만듭니다`)
+    }
+    if (message.length > PEOPLE_MESSAGE_MAX) return blocked("대화방 열기", names.join(", "), `첫 글은 ${PEOPLE_MESSAGE_MAX}자까지입니다 (지금 ${message.length}자)`)
     return {
-      title: group ? "단톡방 만들기" : "1:1 대화 열기",
+      title: existing ? "1:1 대화 열기" : group ? "단톡방 만들기" : "1:1 대화 시작",
       target: names.join(", "),
       changes: [
         { label: "참여자", before: null, after: [caller.name, ...names.filter((n) => n !== caller.name)].join(", ") },
         ...(group && roomName ? [{ label: "방 이름", before: null, after: roomName }] : []),
+        ...(message ? [{ label: "첫 글", before: null, after: message }] : []),
       ],
-      risk: group ? "새 단톡방이 생깁니다. 참여자 모두의 방 목록에 보입니다." : "그 사람과의 1:1 이 있으면 그 방을, 없으면 새로 엽니다.",
+      risk: existing ? "그 사람과의 1:1 을 엽니다." + (message ? " 첫 글을 그 방에 보냅니다." : "") : group ? "새 단톡방이 첫 글과 함께 생깁니다. 참여자 모두의 방 목록에 보이고 알림이 갑니다." : "새 1:1 대화가 첫 글과 함께 생기고 상대에게 알림이 갑니다.",
       run: async () => {
-        const r = await openPeopleRoom({ id: caller.userId, name: caller.name }, { userIds: ids, name: roomName || undefined })
-        return r.ok ? { ok: true, id: r.value.roomId, text: `${r.value.existing ? "있는 방을 열었습니다" : "만들었습니다"} · 방 ID ${r.value.roomId} — 글은 post_message room 에 이 ID` } : { ok: false, error: r.error }
+        const r = await startPeopleRoom({ id: caller.userId, name: caller.name }, { userIds: ids, name: roomName || undefined }, message ? { content: message } : undefined)
+        if (!r.ok) return { ok: false, error: r.error }
+        if ("draft" in r.value) return { ok: false, error: "방이 아직 없습니다 — message 에 첫 글을 주세요" }
+        const v = r.value
+        return { ok: true, id: v.roomId, text: `${v.existing ? "있는 방을 열었습니다" : "첫 글과 함께 만들었습니다"}${v.message ? " · 글을 보냈습니다" : ""} · 방 ID ${v.roomId} — 다음 글은 post_message room 에 이 ID` }
       },
     }
   }
@@ -177,10 +189,10 @@ const planManageRoom: Planner = async (args, caller) => {
     return {
       title: TITLE.rename, target: room.title,
       changes: [{ label: "방 이름", before: room.name || room.title, after: name }],
-      risk: "참여자 모두의 방 목록에서 이름이 바뀝니다.",
+      risk: "참여자 모두의 방 목록에서 이름이 바뀌고, 방에 「이름을 바꿨습니다」 안내 한 줄이 남습니다.",
       run: async () => {
-        const r = await renamePeopleRoom(room.id, caller.userId, name)
-        return r.ok ? { ok: true, id: room.id, text: `이름을 바꿨습니다: ${name}` } : { ok: false, error: r.error }
+        const r = await renamePeopleRoom(room.id, { id: caller.userId, name: caller.name }, name)
+        return r.ok ? { ok: true, id: room.id, text: r.value.changed ? `이름을 바꿨습니다: ${r.value.name}` : "이미 그 이름입니다" } : { ok: false, error: r.error }
       },
     }
   }

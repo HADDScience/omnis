@@ -37,7 +37,7 @@ type Messages = ComponentProps<typeof ChatPanel>["initialMessages"]
 /**
  * 사람끼리 방 — 1:1 · 단톡방. 대화 칸은 전사방과 같은 ChatPanel(폴링 · 검색 · 답장 · 고치기)을 쓰고,
  * @ 후보를 참여자로 좁히고 업무 명령 · 첨부를 끈다(people). 옴니스는 이 방에 없다.
- * 단톡방은 머리의 참여자 버튼에서 초대 · 이름 바꾸기 · 나가기. 1:1 에는 그 버튼이 없다.
+ * 단톡방은 머리의 이름이나 참여자 버튼에서 초대 · 이름 바꾸기 · 나가기. 1:1 에는 그 버튼이 없다.
  */
 export function PeopleRoom({
   room: initialRoom,
@@ -89,7 +89,16 @@ export function PeopleRoom({
     <div data-chat-room-chrome className="relative flex min-h-0 flex-1 flex-col">
       <RoomHeader
         capsule
-        title={room.title}
+        title={
+          group ? (
+            // 단톡방 이름을 누르면 방 설정(이름 · 참여자 · 초대 · 나가기)이 열린다
+            <button type="button" data-room-title-edit className="block max-w-full cursor-pointer truncate text-left hover:opacity-80 focus-visible:underline focus-visible:outline-none" onClick={() => setMembersOpen(true)}>
+              {room.title}
+            </button>
+          ) : (
+            room.title
+          )
+        }
         subtitle={room.self ? "나만 보는 방이에요 · 메모와 파일을 남겨 두세요" : group ? `단톡방 · ${room.members.length}명 · 참여자만 보여요` : "1:1 대화 · 두 사람만 보여요"}
         actions={
           <>
@@ -200,10 +209,12 @@ function MembersDialog({
     reloadList()
   }
 
+  // 비우고 바꾸면 참여자 이름 나열로 돌아간다(서버가 정한다). 바뀌면 방에 안내 한 줄이 남는다
   async function rename() {
-    if (!name.trim() || name.trim() === room.name) return
+    if (name.trim() === room.name) return
     const data = await call("rename", `/api/chat/people-rooms/${room.id}`, { method: "PATCH", body: JSON.stringify({ name }) })
     if (!data) return
+    setName(data.name ?? name)
     toast.success("방 이름을 바꿨어요")
     await onChanged()
     reloadList()
@@ -254,7 +265,8 @@ function MembersDialog({
                       variant="outline"
                       size="sm"
                       className="touch-target shrink-0"
-                      disabled={!name.trim() || name.trim() === room.name || busy !== null}
+                      data-room-rename
+                      disabled={name.trim() === room.name || busy !== null}
                       onClick={() => void rename()}
                     >
                       {busy === "rename" && <Spinner className="size-3.5" />}

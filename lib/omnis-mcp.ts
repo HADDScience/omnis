@@ -65,7 +65,7 @@ import {
 } from "@/lib/chat-room-pick"
 import {
   loadPeopleRoom,
-  openSelfRoom,
+  startPeopleRoom,
   postPeopleMessage,
 } from "@/lib/chat-people"
 import { PEOPLE_MESSAGE_MAX, SELF_ROOM_TITLE } from "@/lib/chat-people-rules"
@@ -2115,10 +2115,29 @@ export async function runTool(
                 ),
               ]
             : []
+          // 나와의 대화가 아직 없으면 이 글과 함께 만든다 — 빈 방을 먼저 만들지 않는다(화면과 같다)
+          if (target.kind === "self" && !target.room) {
+            if (content.length > PEOPLE_MESSAGE_MAX)
+              return { error: `나와의 대화 글은 ${PEOPLE_MESSAGE_MAX}자까지입니다 (지금 ${content.length}자).` }
+            const started = await startPeopleRoom(
+              { id: caller.userId, name: caller.name },
+              { self: true },
+              { content, fileIds: ids.length ? ids : undefined }
+            )
+            if (!started.ok) return { error: started.error }
+            if ("draft" in started.value || !started.value.message)
+              return { error: "나와의 대화를 만들지 못했습니다." }
+            const m = started.value.message
+            return {
+              text: [
+                `「${SELF_ROOM_TITLE}」 에 올렸습니다 (${kst(m.createdAt, true)} · ${caller.name}) · 방 ID ${started.value.roomId} · 글 ID ${m.id}.`,
+                ...(m.files.length ? [`첨부 ${m.files.length}: ${m.files.map((f) => f.name).join(", ")}`] : []),
+              ].join("\n"),
+            }
+          }
           const roomId =
             target.kind === "self"
-              ? (target.room?.id ??
-                (await openSelfRoom({ id: caller.userId })).roomId)
+              ? target.room!.id
               : target.kind === "room"
                 ? target.room.id
                 : ""
