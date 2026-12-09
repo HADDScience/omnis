@@ -51,6 +51,10 @@ test("규칙 나누기 — 머리말 · 번호 목록 · 들여 쓴 메모 · �
   ])
   assert.equal(d.takeaways, "장비 담당과 먼저 연락")
 
+  // 안건 속 「업체」 는 자리(외부 미팅)를 뜻하지 않는다
+  assert.equal(fallbackMeetingDraft("주간회의\n1. 인쇄 업체 두 곳 비교", people, TODAY).kind, "internal")
+  assert.equal(fallbackMeetingDraft("시험기관 미팅", people, TODAY).kind, "external_meeting")
+
   const bare = fallbackMeetingDraft("리플렛 시안 이야기함", people, TODAY)
   assert.equal(bare.title, "리플렛 시안 이야기함")
   assert.equal(bare.kind, null)

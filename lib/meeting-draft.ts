@@ -176,8 +176,10 @@ function timeInText(hhmm: string, text: string): boolean {
 function guessKind(text: string): MeetingKind | null {
   if (/세미나|교육|행사|설명회|박람회|포럼|컨퍼런스|웨비나/.test(text)) return "event"
   if (/상담|방문|내방|컨설팅/.test(text)) return "consult"
-  if (/외부\s*미팅|미팅|업체|고객사|기관\s*미팅/.test(text)) return "external_meeting"
-  if (/주간\s*회의|회의|미팅/.test(text)) return "internal"
+  // 「업체」 「고객사」 는 안건에도 흔히 나온다(「인쇄 업체 비교」) — 자리를 가리키는 말만 본다
+  if (/외부\s*(?:미팅|회의)/.test(text)) return "external_meeting"
+  if (/회의/.test(text)) return "internal"
+  if (/미팅/.test(text)) return "external_meeting"
   return null
 }
 
