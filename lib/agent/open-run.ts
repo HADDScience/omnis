@@ -3,7 +3,7 @@ import type { ModelMessage } from "ai"
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
-import { buildOmnisHistory, HISTORY_MAX_MESSAGES } from "@/lib/omnis-history"
+import { buildOmnisContext, HISTORY_FETCH_MESSAGES } from "@/lib/omnis-history"
 import { modelFor, modelKey } from "@/lib/ai-models"
 import { agentQuota, kstDayStart, quotaEnabled, quotaRefusal } from "./quota"
 import { budgetGate } from "@/lib/ai-budget"
@@ -55,6 +55,11 @@ export async function limitRefusal(db: Db, userId: string): Promise<Fail | null>
   return refusal ? { ok: false, status: refusal.status, error: refusal.error } : null
 }
 
+/** 답을 못 받은 앞 글 뒤에 두는 답 — 그 글은 문맥으로만 남고 다시 실행하지 않는다 */
+export const PENDING_ACK = "(이 글에는 오류 · 중지로 답하지 못했습니다. 사용자가 다시 요청하면 그때 답합니다)"
+/** 문맥 안내 뒤에 두는 짧은 답 — user/assistant 가 번갈아 오게 */
+const NOTE_ACK = "알겠습니다. 빠진 앞 글이 필요하면 read_conversation 으로 읽겠습니다."
+
 export interface RunQuestion {
   message: { id: string; content: string; createdAt: Date }
   files: { name: string; read: ReadAttachment }[]
@@ -69,20 +74,24 @@ export async function createRun(tx: Prisma.TransactionClient, input: { roomId: s
   const before = await tx.chatMessage.findMany({
     where: { roomId, deletedAt: null, createdAt: { lt: questions[0].message.createdAt }, id: { notIn: questions.map((q) => q.message.id) } },
     orderBy: { createdAt: "desc" },
-    take: HISTORY_MAX_MESSAGES * 2,
-    select: { content: true, authorId: true, files: { select: { name: true } } },
+    take: HISTORY_FETCH_MESSAGES,
+    select: { content: true, authorId: true, createdAt: true, files: { select: { name: true } } },
   })
-  // 앞 질문의 첨부는 이름만 문맥에 남긴다 — 이미지 · 본문을 질문마다 다시 보내면 입력 토큰이 쌓인다
-  const history = buildOmnisHistory(
-    before.reverse().map((m) => ({ fromOmnis: m.authorId === SYSTEM_USER_ID, content: historyWithAttachmentNames(m.content, m.files.map((f) => f.name)) })),
+  // 앞 질문의 첨부는 이름만 문맥에 남긴다 — 이미지 · 본문을 질문마다 다시 보내면 입력 토큰이 쌓인다.
+  // 글 수로는 자르지 않고 글자 예산으로 — 사용자 글을 마지막까지 남기고, 뺀 범위는 안내(note)로 알린다(lib/omnis-history.ts)
+  const context = buildOmnisContext(
+    before.reverse().map((m) => ({ fromOmnis: m.authorId === SYSTEM_USER_ID, content: historyWithAttachmentNames(m.content, m.files.map((f) => f.name)), at: m.createdAt })),
+    { hasOlder: before.length >= HISTORY_FETCH_MESSAGES },
   )
   // 이번 질문 — 첨부가 있으면 본문(비밀은 가리고 길이는 잘라) · 이미지를 함께(lib/agent/attachments.ts)
-  const asked = questionWithAttachments(
-    batchQuestion(questions.map((q) => ({ content: q.message.content, fileNames: q.files.map((f) => f.name) }))),
-    questions.flatMap((q) => q.files.map((f) => f.read)),
-  )
+  const batched = batchQuestion(questions.map((q) => ({ content: q.message.content, fileNames: q.files.map((f) => f.name) })))
+  const asked = questionWithAttachments(batched, questions.flatMap((q) => q.files.map((f) => f.read)))
   const messages: ModelMessage[] = [
-    ...history.map((t) => ({ role: t.role === "model" ? ("assistant" as const) : ("user" as const), content: t.text })),
+    ...(context.note ? [{ role: "user" as const, content: context.note }, { role: "assistant" as const, content: NOTE_ACK }] : []),
+    ...context.turns.map((t) => ({ role: t.role === "model" ? ("assistant" as const) : ("user" as const), content: t.text })),
+    // 답을 못 받은 앞 글(실패 · 중지)도 사용자가 보낸 원문이다 — 빼지 않고 문맥에 둔다.
+    // 이번 질문에 섞지 않고 「답하지 못함」 으로 닫아, 실패한 요청(쓰기 등)을 모델이 다시 하지 않게 한다
+    ...(context.pending ? [{ role: "user" as const, content: context.pending }, { role: "assistant" as const, content: PENDING_ACK }] : []),
     asked.images.length ? { role: "user", content: [{ type: "text", text: asked.text }, ...asked.images] } : { role: "user", content: asked.text },
   ]
   return tx.agentRun.create({

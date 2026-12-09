@@ -7,7 +7,7 @@ import { GeminiQuotaError } from "@/lib/gemini-usage"
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
 import { askOmnisRoute, OMNIS_ROOM_TIME_BUDGET_MS, type AskSource } from "@/lib/omnis-ask"
-import { buildOmnisHistory, HISTORY_MAX_MESSAGES } from "@/lib/omnis-history"
+import { buildOmnisHistory, HISTORY_FETCH_MESSAGES } from "@/lib/omnis-history"
 import { getSystemUserId, SYSTEM_USER_ID } from "@/lib/system-user"
 
 export interface OmnisRoomMessage {
@@ -115,10 +115,13 @@ export async function askInOmnisRoom(input: {
   const before = await prisma.chatMessage.findMany({
     where: { roomId, deletedAt: null, createdAt: { lt: question.createdAt } },
     orderBy: { createdAt: "desc" },
-    take: HISTORY_MAX_MESSAGES * 2,
-    select: { content: true, authorId: true },
+    take: HISTORY_FETCH_MESSAGES,
+    select: { content: true, authorId: true, createdAt: true },
   })
-  const history = buildOmnisHistory(before.reverse().map((m) => ({ fromOmnis: m.authorId === SYSTEM_USER_ID, content: m.content })))
+  const history = buildOmnisHistory(
+    before.reverse().map((m) => ({ fromOmnis: m.authorId === SYSTEM_USER_ID, content: m.content, at: m.createdAt })),
+    { hasOlder: before.length >= HISTORY_FETCH_MESSAGES },
+  )
 
   let result: Awaited<ReturnType<typeof askOmnisRoute>>
   try {

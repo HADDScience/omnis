@@ -281,6 +281,7 @@ export const TOOL_POLICY = {
 
   // ─── 앱 AI 에만(정의는 그 경로 안에) ───
   ip_overview: { mcp: false, agent: "read", ask: "read", askTier: "core", ip: true, why: "상표 · 특허 한 장 요약 — MCP 는 list_ip · get_ip 로 직접 본다. 정의는 lib/agent/tools.ts · lib/omnis-ask.ts" },
+  read_conversation: { mcp: false, agent: "read", ask: false, why: "이 실행의 대화방 앞 글 원문 — 방이 실행으로 정해져 앱 AI 에만. MCP 는 list_chat(view=room). lib/agent/conversation.ts" },
   draft_document: { mcp: false, agent: "write", ask: false, confirm: "card", why: "결과물(문서 초안) 카드 — 앱 화면에서만 보인다. lib/agent/outputs.ts" },
   create_file: { mcp: false, agent: "write", ask: false, confirm: "card", why: "결과물(파일) 카드 — 앱 화면에서만. MCP 는 upload_file. lib/agent/outputs.ts" },
   propose_records: { mcp: false, agent: "write", ask: false, confirm: "card", why: "기록 제안 카드 — 앱 화면에서만. MCP 는 save_company_record. lib/agent/outputs.ts" },
