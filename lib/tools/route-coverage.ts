@@ -203,6 +203,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "ip/progress PATCH": ["ip_progress_edit"],
   "ip/progress DELETE": ["ip_progress_edit"],
   "ip/snapshot GET": ["list_ip", "get_ip", "ip_records", "list_stages", "list_todo"],
+  // 회의록 M1(2026-12-09) — 겉 글(같은 방 · 같은 권한)은 post_message 로 올릴 수 있다. 회의록 구조(MeetingNote)까지 남기는 도구는 M2 에서 정한다
+  "meeting-notes POST": ["post_message"],
   "nas GET": ["browse_nas"],
   "notification-prefs GET": ["list_notifications"],
   "notification-prefs PATCH": ["set_notification_prefs"],

@@ -1,8 +1,9 @@
 "use client"
 
-import { useState, useCallback, useEffect, useRef, useLayoutEffect } from "react"
+import { useState, useCallback, useEffect, useMemo, useRef, useLayoutEffect } from "react"
 import { toast } from "sonner"
 import { MessageList } from "@/components/chat/message-list"
+import type { MeetingNoteTarget } from "@/components/chat/meeting-note-sheet"
 import { useCollectMarks } from "@/components/collect/use-collect-marks"
 import { MessageInput } from "@/components/chat/message-input"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
@@ -947,6 +948,11 @@ export function ChatPanel({
     : messages
   // 옴니스 코어 C3 — 옴니스가 읽은 글의 점 · 카드 · 바뀐 줄. 스위치가 꺼져 있으면 넘기지 않아 지금과 같다
   const collect = useCollectMarks(roomId, visibleMessages)
+  // ＋ 메뉴 「회의록」 — 이 방(업무 필터면 그 업무 스레드)에 글 한 개로 올린다. 올린 뒤 바로 다시 읽는다
+  const meetingNote = useMemo<MeetingNoteTarget>(
+    () => ({ roomId, taskId: filterTaskId ?? null, people: !!people, meId: currentUserId, onPosted: () => void fetchMessages() }),
+    [roomId, filterTaskId, people, currentUserId, fetchMessages]
+  )
 
   return (
     <div ref={chromeRoot} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -1033,9 +1039,10 @@ export function ChatPanel({
             placeholder="메시지 입력...  @ 사람"
             handoffKey={handoffKey}
             onPickFiles={sendFilesNow}
+            meetingNote={meetingNote}
           />
         ) : (
-          <MessageInput onSend={handleSend} tasks={tasks} files={uploadedFiles} users={users} handoffKey={handoffKey} onPickFiles={sendFilesNow} />
+          <MessageInput onSend={handleSend} tasks={tasks} files={uploadedFiles} users={users} handoffKey={handoffKey} onPickFiles={sendFilesNow} meetingNote={meetingNote} />
         )}
       </div>
 

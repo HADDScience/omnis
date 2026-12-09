@@ -1,9 +1,10 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { toast } from "sonner"
 import { MessageInput } from "@/components/chat/message-input"
+import type { MeetingNoteTarget } from "@/components/chat/meeting-note-sheet"
 import { apiUrl } from "@/lib/base-path"
 import { reportIncident } from "@/lib/report-client-error"
 import { noteAttachAttempt } from "@/lib/ui-metrics/client"
@@ -68,6 +69,8 @@ export function ThreadComposer({
   /** 사진을 올리는 동안 다음 글을 보내도 쓴 순서대로 서버에 닿는다 */
   const queue = useRef(createSerialQueue())
   const pendingSeq = useRef(0)
+  // ＋ 메뉴 「회의록」 — 이 업무 스레드에 글 한 개로 올린다. 스레드 목록은 화면을 다시 읽어 가져온다
+  const meetingNote = useMemo<MeetingNoteTarget>(() => ({ roomId, taskId, onPosted: () => router.refresh() }), [roomId, taskId, router])
 
   function send(content: string, attached?: File[], nasPaths?: string[]): Promise<void> {
     // 글과 답장 대상은 누른 순간의 것이다 — 줄에서 기다리는 동안 다음 글이 답장을 물려받지 않는다
@@ -189,6 +192,7 @@ export function ThreadComposer({
         // 슬러그를 넣으면 긴 업무명에서 두 줄로 넘친다 — 이 업무로 간다는 것은 탭 이름이 이미 말한다
         placeholder="답장 · @ 사람 · # 업무"
         handoffKey={handoffKey}
+        meetingNote={meetingNote}
       />
     </div>
   )

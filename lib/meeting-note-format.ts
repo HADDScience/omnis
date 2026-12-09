@@ -1,4 +1,4 @@
-// 회의록 → 채팅 글 본문(마크다운) · 시각 계산. 시트의 미리보기(⑥)와 서버 저장이 같은 함수를 쓴다 — 미리본 것이 그대로 올라간다.
+// 회의록 → 채팅 글 본문(맨 글자) · 시각 계산. 채팅 말풍선은 마크다운을 그리지 않아 ** · ### 를 쓰지 않는다(# 은 업무 언급으로 읽힌다). 시트의 미리보기(⑥)와 서버 저장이 같은 함수를 쓴다 — 미리본 것이 그대로 올라간다.
 // 브라우저에서도 불러온다(prisma 없음). 모양은 과장님 웍스 회의록(사람별 안건 번호 목록 · 머리말 · 참고할 점)을 따른다.
 import { MEETING_KIND_LABEL, isExternalKind, type MeetingNoteInput } from "@/lib/schemas/meeting-note"
 
@@ -24,8 +24,7 @@ export interface MeetingFormatContext {
 /** 글 본문 — 머리말(종류 · 제목 · 일시 · 장소 · 기관 · 참석) + 안건(내부 회의는 사람별) + 참고할 점 */
 export function formatMeetingNote(note: MeetingNoteInput, ctx: MeetingFormatContext): string {
   const out: string[] = []
-  out.push(`**회의록 · ${MEETING_KIND_LABEL[note.kind]}**`)
-  out.push(`### ${note.title}`)
+  out.push(`[회의록 · ${MEETING_KIND_LABEL[note.kind]}] ${note.title}`)
 
   const when = [meetingDateLabel(note.date), note.startTime ? `${note.startTime}${note.endTime ? `~${note.endTime}` : ""}` : null].filter(Boolean).join(" ")
   const head: string[] = [`- 일시: ${when}`]
@@ -49,11 +48,11 @@ export function formatMeetingNote(note: MeetingNoteInput, ctx: MeetingFormatCont
       const items = note.agenda.filter((a) => (a.ownerUserId ?? null) === owner)
       if (!items.length) continue
       const body = items.map((a, i) => item(i + 1, a)).join("\n")
-      out.push(owner ? `**[${ctx.nameOf(owner)}]**\n${body}` : body)
+      out.push(owner ? `[${ctx.nameOf(owner)}]\n${body}` : body)
     }
   } else {
     out.push(note.agenda.map((a, i) => item(i + 1, a)).join("\n"))
-    if (note.takeaways) out.push(`**참고할 점**\n${note.takeaways}`)
+    if (note.takeaways) out.push(`참고할 점\n${note.takeaways}`)
   }
   return out.join("\n\n")
 }

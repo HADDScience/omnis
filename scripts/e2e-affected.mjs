@@ -35,7 +35,7 @@ const AREAS = [
   [/^app\/\(main\)\/(omnis|crm|nas|ip)\/|^components\/(omnis|crm|company|ip|grants)\/|^app\/api\/(omnis|crm|nas|company|context|categories|bookmarks|ip|files|grants)\//, ["@archive"]],
   [/^app\/\(main\)\/reports\/|^app\/api\/reports\//, ["@reports"]],
   [/^app\/\(main\)\/settings\/|^components\/(settings|survey)\/|^app\/api\/(ai-budget|ai-survey|ui-metrics|notification-prefs)\//, ["@settings", "@onboarding", "@mobile"]],
-  [/^app\/\(main\)\/(chat|calendar)\/|^components\/(chat|messenger)\/|^app\/api\/(chat|ai|calendar|rooms)\//, ["@chat"]],
+  [/^app\/\(main\)\/(chat|calendar)\/|^components\/(chat|messenger)\/|^app\/api\/(chat|ai|calendar|rooms|meeting-notes)\//, ["@chat"]],
   [/^app\/\(auth\)\/|^app\/(sso)\/|^app\/api\/(auth|sso|users|account)\//, ["@auth"]],
   [/^components\/onboarding\/|^app\/api\/onboarding\//, ["@onboarding"]],
   [/^app\/api\/search\//, ["@chat"]],

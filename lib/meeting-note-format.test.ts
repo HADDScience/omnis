@@ -37,12 +37,11 @@ test("내부 회의 — 사람별 묶음, 참석자 순서, 담당 없는 안건
   assert.equal(
     formatMeetingNote(note, ctx),
     [
-      "**회의록 · 내부 회의**",
-      "### 주간회의",
+      "[회의록 · 내부 회의] 주간회의",
       "- 일시: 2026.12.09(수) 10:15~11:50\n- 참석: 팀장, 사원1",
       "1. 공통 안건",
-      "**[팀장]**\n1. 과제 현황\n   - 결과 통보 일정",
-      "**[사원1]**\n1. 리플렛\n   - 최종본 합의",
+      "[팀장]\n1. 과제 현황\n   - 결과 통보 일정",
+      "[사원1]\n1. 리플렛\n   - 최종본 합의",
     ].join("\n\n")
   )
 })
@@ -58,10 +57,12 @@ test("외부 자리 — 기관 · 외부 참석자 · 참고할 점. 내부 회�
     takeaways: "은행 여러 곳 금리 비교",
   })
   const text = formatMeetingNote(ext, ctx)
-  assert.match(text, /^\*\*회의록 · 행사 · 교육 · 세미나\*\*/)
+  assert.match(text, /^\[회의록 · 행사 · 교육 · 세미나\] 세미나 Review\n/)
+  // 채팅 말풍선은 맨 글자라 마크다운 표시를 쓰지 않는다 — # 은 업무 언급으로 읽힌다
+  assert.doesNotMatch(text, /\*\*|#/)
   assert.match(text, /- 장소: 센터 2층\n- 기관: 기술보증기금\n- 참석: 팀장\n- 외부 참석: 연사\(기관\), 손님/)
   assert.match(text, /1\. 제도 소개\n {3}- 가이드북 참고/)
-  assert.match(text, /\*\*참고할 점\*\*\n은행 여러 곳 금리 비교$/)
+  assert.match(text, /\n참고할 점\n은행 여러 곳 금리 비교$/)
   const internal = formatMeetingNote(base({ orgText: "기관", takeaways: "숨김" }), ctx)
   assert.doesNotMatch(internal, /기관|참고할 점/)
 })

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { AtIcon, Attachment01Icon, Task01Icon } from "@hugeicons/core-free-icons"
+import { AtIcon, Attachment01Icon, ClipboardPenIcon, Task01Icon } from "@hugeicons/core-free-icons"
 import { SLASH_COMMANDS } from "./slash-command-parser"
 import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { toast } from "sonner"
@@ -14,6 +14,7 @@ import { useComposerHandoff } from "@/hooks/use-composer-handoff"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { reportIncident } from "@/lib/report-client-error"
 import { AttachChips, ComposerPlus, RoomComposer, type PickedFile } from "./room-composer"
+import { MeetingNoteSheet, type MeetingNoteTarget } from "./meeting-note-sheet"
 
 /** 자동완성 후보. `/`(명령) · `#`(업무) · `@`(사람·파일) 세 갈래가 같은 목록 UI를 쓴다. */
 interface MentionItem {
@@ -51,6 +52,8 @@ interface MessageInputProps {
    * 없으면 예전처럼 칩으로 모았다가 보낼 때 올린다. 시놀로지 파일 연결은 늘 칩이다
    */
   onPickFiles?: (files: File[]) => void
+  /** ＋ 메뉴의 「회의록」(components/chat/meeting-note-sheet.tsx) — 올릴 방. 없으면(옴니스 방 · 데모) 항목이 없다 */
+  meetingNote?: MeetingNoteTarget
 }
 
 /** 고른 첨부 하나 — 칩에 그릴 것과 보낼 때 넘길 것 */
@@ -96,8 +99,10 @@ export function MessageInput({
   ariaLabel = "메시지 입력",
   handoffKey,
   onPickFiles,
+  meetingNote,
 }: MessageInputProps) {
   const [content, setContent] = useState("")
+  const [meetingOpen, setMeetingOpen] = useState(false)
   /** 같은 순간 두 번 — 입력칸이 비는 것은 다음 그리기에야 보여, 표시 없이는 같은 글이 두 번 나간다. 그릴 때마다 푼다 */
   const justSent = useRef(false)
   useEffect(() => {
@@ -347,6 +352,7 @@ export function MessageInput({
   }
 
   return (
+    <>
     <RoomComposer
       textareaRef={textareaRef}
       value={content}
@@ -372,6 +378,8 @@ export function MessageInput({
             { key: "mention-user", icon: AtIcon, label: "사람 언급", shortcut: "@", onSelect: () => startMention("user") },
             // 사람끼리 방은 업무 목록을 받지 않는다(commands 와 함께 끈다)
             ...(taskMentions ? [{ key: "mention-task", icon: Task01Icon, label: "업무 언급", shortcut: "#", onSelect: () => startMention("task") }] : []),
+            // 회의록 — 사진 · 파일을 받는 곳에서만(데모에는 파일 저장이 없다)
+            ...(meetingNote && !noFiles ? [{ key: "meeting-note", icon: ClipboardPenIcon, label: "회의록", onSelect: () => setMeetingOpen(true) }] : []),
           ]}
         />
       }
@@ -408,5 +416,7 @@ export function MessageInput({
         ) : null
       }
     />
+    {meetingNote && !noFiles && <MeetingNoteSheet open={meetingOpen} onOpenChange={setMeetingOpen} target={meetingNote} users={users} />}
+    </>
   )
 }
