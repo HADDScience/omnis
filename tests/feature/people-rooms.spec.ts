@@ -221,8 +221,10 @@ for (const device of ["PC", "폰"] as const) {
       await dialog.getByLabel("방 이름").fill(renamed)
       await dialog.locator("[data-room-rename]").click()
       await expect(page.locator("[data-system-pill]").filter({ hasText: `팀장 님이 방 이름을 「${renamed}」(으)로 바꿨습니다` })).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByRole("heading", { name: renamed })).toBeVisible()
+      // 설정 창이 열려 있으면 뒤 화면은 접근성 트리에서 빠진다 — 닫고 머리를 본다
       await page.keyboard.press("Escape")
+      await expect(dialog).toBeHidden()
+      await expect(page.getByRole("heading", { name: renamed })).toBeVisible()
       await shot(page, `room-renamed-${tag}.png`)
 
       // 비우면 참여자 이름 나열
