@@ -190,7 +190,7 @@ test.describe("슬래시 명령 자리표시 @chat", () => {
     await expect(ghost).toHaveText("/업무 <업무 내용>")
     await expect(ghost).toHaveAttribute("aria-hidden", "true")
     await shot(page, "slash-hint-pc.png")
-    await box(page).press("보")
+    await box(page).pressSequentially("보")
     await expect(box(page)).toHaveValue("/업무 보")
     await expect(ghost).toHaveCount(0)
     await box(page).fill("")
