@@ -54,7 +54,7 @@ export function kstLabel(d: Date): string {
 export interface OmnisContext {
   /** user 로 시작해 model 로 끝나고 번갈아 온다 — 그 뒤에 이번 질문(user)이 붙는다 */
   turns: OmnisTurn[]
-  /** 답을 받지 못한 채 끝에 남은 사용자 글 — 이번 질문 앞에 붙인다(빼면 사용자가 보낸 원문이 사라진다) */
+  /** 답을 받지 못한 채 끝에 남은 사용자 글 — 문맥에 「답하지 못함」 으로 닫아 둔다(빼면 사용자가 보낸 원문이 사라진다) */
   pending: string | null
   /** 문맥에서 빠지거나 줄어든 것이 있으면 모델에게 줄 안내. 없으면 null */
   note: string | null

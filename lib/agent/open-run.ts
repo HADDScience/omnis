@@ -55,9 +55,8 @@ export async function limitRefusal(db: Db, userId: string): Promise<Fail | null>
   return refusal ? { ok: false, status: refusal.status, error: refusal.error } : null
 }
 
-/** 답을 못 받은 앞 글 · 이번 질문을 한 user 글로 묶을 때의 머리말 */
-export const PENDING_HEAD = "(앞서 보냈지만 답을 받지 못한 글)"
-export const QUESTION_HEAD = "(이번 글)"
+/** 답을 못 받은 앞 글 뒤에 두는 답 — 그 글은 문맥으로만 남고 다시 실행하지 않는다 */
+export const PENDING_ACK = "(이 글에는 오류 · 중지로 답하지 못했습니다. 사용자가 다시 요청하면 그때 답합니다)"
 /** 문맥 안내 뒤에 두는 짧은 답 — user/assistant 가 번갈아 오게 */
 const NOTE_ACK = "알겠습니다. 빠진 앞 글이 필요하면 read_conversation 으로 읽겠습니다."
 
@@ -86,14 +85,13 @@ export async function createRun(tx: Prisma.TransactionClient, input: { roomId: s
   )
   // 이번 질문 — 첨부가 있으면 본문(비밀은 가리고 길이는 잘라) · 이미지를 함께(lib/agent/attachments.ts)
   const batched = batchQuestion(questions.map((q) => ({ content: q.message.content, fileNames: q.files.map((f) => f.name) })))
-  const asked = questionWithAttachments(
-    // 답을 못 받은 앞 글(실패 · 중지)도 사용자가 보낸 원문이다 — 빼지 않고 이번 질문 앞에 붙인다
-    context.pending ? `${PENDING_HEAD}\n${context.pending}\n\n${QUESTION_HEAD}\n${batched}` : batched,
-    questions.flatMap((q) => q.files.map((f) => f.read)),
-  )
+  const asked = questionWithAttachments(batched, questions.flatMap((q) => q.files.map((f) => f.read)))
   const messages: ModelMessage[] = [
     ...(context.note ? [{ role: "user" as const, content: context.note }, { role: "assistant" as const, content: NOTE_ACK }] : []),
     ...context.turns.map((t) => ({ role: t.role === "model" ? ("assistant" as const) : ("user" as const), content: t.text })),
+    // 답을 못 받은 앞 글(실패 · 중지)도 사용자가 보낸 원문이다 — 빼지 않고 문맥에 둔다.
+    // 이번 질문에 섞지 않고 「답하지 못함」 으로 닫아, 실패한 요청(쓰기 등)을 모델이 다시 하지 않게 한다
+    ...(context.pending ? [{ role: "user" as const, content: context.pending }, { role: "assistant" as const, content: PENDING_ACK }] : []),
     asked.images.length ? { role: "user", content: [{ type: "text", text: asked.text }, ...asked.images] } : { role: "user", content: asked.text },
   ]
   return tx.agentRun.create({
