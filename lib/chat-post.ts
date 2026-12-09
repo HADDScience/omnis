@@ -33,6 +33,8 @@ export interface PostMessageInput {
   replyToId?: string | null
   /** 화면이 만든 id — 다시 보내기 중복 막기(ChatMessage.clientId). 화면 밖에서는 비운다 */
   clientId?: string | null
+  /** 푸시 미리보기 글 — 비우면 본문. 회의록처럼 본문이 긴 글은 짧은 제목을 준다(lib/meeting-card.ts meetingPushText) */
+  pushText?: string
 }
 
 export interface PostMessageOptions {
@@ -136,7 +138,7 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
       ? { kind: "TASK", id: threadTask.id, name: threadTask.name }
       : { kind: "COMPANY", id: roomId, name: chatRoom.name }
     // 첨부만 보낸 글은 본문이 비어 있다 — 알림에는 「파일 N개」
-    queueChatPush({ room: pushRoom, author: user, content: attachAwareText(trimmedContent, fileIds?.length ?? 0) })
+    queueChatPush({ room: pushRoom, author: user, content: input.pushText ?? attachAwareText(trimmedContent, fileIds?.length ?? 0) })
 
     if (task && restText.trim().length > 0) {
       // 메시지를 업무에 연결

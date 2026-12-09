@@ -1,7 +1,7 @@
 // 변경 이벤트(ObjectChange)를 옴니스 코어 말로 바꾸는 순수 함수 — 색인 글 · 공개 범위 · 값 이력. prisma 를 들이지 않는다.
 // 계획: mydocs/plans/2026-11-27-ontology-phase1.md §2-3 · §2-4 · §6. 시험: lib/objects/change.test.ts
 import type { FieldDef, OptionSetDef, TypeDef } from "./define"
-import type { AuthorKind } from "./records"
+import { mergeVisibility, type AuthorKind } from "./records"
 
 /** 트리거가 남긴 변경 한 줄(필요한 칸만) */
 export interface ChangeRow {
@@ -26,7 +26,7 @@ export interface RevisionDraft {
 }
 
 /** 색인 글에 넣지 않는 칸 — 사람이 찾지 않는 기술 값 · 다른 행 ID */
-const NOT_INDEXED = new Set(["dedupe_key", "external_key"])
+const NOT_INDEXED = new Set(["dedupe_key", "external_key", "message_id", "room_id", "task_id"])
 const INDEX_MAX = 4000
 
 const ymd = (v: unknown) => (typeof v === "string" ? v.slice(0, 10) : v instanceof Date ? v.toISOString().slice(0, 10) : String(v))
@@ -46,6 +46,8 @@ export function toFieldValue(f: FieldDef, raw: unknown, sets: ReadonlyMap<string
 /** 값 하나를 사람이 읽는 글로 — 색인용 */
 function displayValue(f: FieldDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>): string | null {
   if (raw === null || raw === undefined || raw === "") return null
+  // 토큰 공개 범위(meeting)는 색인 글에 넣지 않는다 — 방 id 가 검색 글에 섞이지 않게
+  if (f.frame === "visibility" && f.dataType === "text") return null
   switch (f.dataType) {
     case "option": {
       const o = f.optionSetKey ? sets.get(f.optionSetKey)?.options.find((x) => x.legacyValue === raw) : undefined
@@ -82,11 +84,17 @@ export function indexTextOf(def: TypeDef, row: Record<string, unknown>, sets: Re
   return { title: `${def.label} · ${title}`.slice(0, 300), content }
 }
 
-/** 한 행의 공개 범위 토큰(§2-4) — column 이면 visibility 칸(INTERNAL → internal), 그 밖은 유형의 고정 범위 */
+/**
+ * 한 행의 공개 범위 토큰(§2-4) — column 이면 visibility 칸(INTERNAL → internal), 그 밖은 유형의 고정 범위.
+ * visibility 칸이 글자(text) 칸이면 값이 토큰 하나다(회의록 meeting — 방을 따른다). room:<id> 는 internal 도 함께 요구한다.
+ * 모르는 토큰이면 던진다 — 비우면 외부 자료 경로까지 열리므로 조용히 넘기지 않는다
+ */
 export function visibilityOf(def: TypeDef, row: Record<string, unknown>): string[] {
   if (def.visibilityPolicy === "column") {
     const f = def.fields.find((x) => x.frame === "visibility")
-    return f?.column && row[f.column] === "INTERNAL" ? ["internal"] : []
+    const v = f?.column ? row[f.column] : undefined
+    if (f?.dataType === "text") return mergeVisibility(["internal"], typeof v === "string" && v ? [v] : [])
+    return v === "INTERNAL" ? ["internal"] : []
   }
   return [...(def.visibilityFixed ?? [])].sort()
 }

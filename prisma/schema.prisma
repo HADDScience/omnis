@@ -34,9 +34,9 @@ model User {
   createdAt             DateTime  @default(now())
 
   assignedTasks         TaskAssignee[]
-  instructedTasks       Task[]                @relation("TaskInstructor")
+  instructedTasks       Task[]                 @relation("TaskInstructor")
   chatMessages          ChatMessage[]
-  chatRoomsCreated      ChatRoom[]            @relation("ChatRoomCreator")
+  chatRoomsCreated      ChatRoom[]             @relation("ChatRoomCreator")
   chatRoomMembers       ChatRoomMember[]
   chatRoomPrefs         ChatRoomPref[]
   chatFolders           ChatFolder[]
@@ -44,7 +44,7 @@ model User {
   omnisUpdates          OmnisCard[]
   omnisVersions         OmnisCardVersion[]
   cardDecisions         CardProposal[]
-  recordDecisions       RecordProposal[]      @relation("RecordProposalDecider")
+  recordDecisions       RecordProposal[]       @relation("RecordProposalDecider")
   omnisQueries          OmnisQuery[]
   notifications         Notification[]
   pushSubscriptions     PushSubscription[]
@@ -63,6 +63,7 @@ model User {
   grantDecisionOwners   GrantDecisionOwner[]
   /// 맡은 인증(아카이브 › 인증 탭의 담당)
   ownedCertifications   CompanyCertification[] @relation("CertOwner")
+  meetingNotes          MeetingNote[]
 }
 
 enum Role {
@@ -281,9 +282,11 @@ model ChatMessage {
   /// 관계를 두지 않는다 — ChatMessage ↔ ChatRoom 에 관계가 둘이 되면 기존 관계에도 이름을 붙여야 한다
   sessionRoomId     String?
 
-  files     File[]
-  mentions  ChatMention[]
-  revisions ChatMessageRevision[]
+  files       File[]
+  mentions    ChatMention[]
+  revisions   ChatMessageRevision[]
+  /// 이 글이 회의록의 겉 글이면 그 회의록(2026-12-09, M1)
+  meetingNote MeetingNote?
 
   @@index([roomId, createdAt])
   @@index([roomId, changedAt])
@@ -783,23 +786,23 @@ model GeminiUsage {
 // ─── 알림 ────────────────────────────────────────────────
 
 model Notification {
-  id         String    @id @default(uuid())
-  userId     String
-  user       User      @relation(fields: [userId], references: [id])
-  type       String
-  title      String
-  content    String?
-  entityId   String?
-  read       Boolean   @default(false)
+  id           String    @id @default(uuid())
+  userId       String
+  user         User      @relation(fields: [userId], references: [id])
+  type         String
+  title        String
+  content      String?
+  entityId     String?
+  read         Boolean   @default(false)
   /// 사용자의 명시적 응답이 필요한 알림의 종류. null이면 단순 통보.
   /// 값은 lib/schemas/notification.ts 의 NotificationActionSchema 와 일치해야 한다.
-  actionType String?
+  actionType   String?
   /// 액션에 응답한 시각. actionType != null && resolvedAt == null 이면 미해결 —
   /// 응답 전까지 삭제되지 않고 목록에 남는다.
-  resolvedAt DateTime?
+  resolvedAt   DateTime?
   /// 「아직이요」 — 이 시각까지 재촉하지 않는다. 지나면 다시 응답을 기다린다(lib/notification-snooze.ts)
   snoozedUntil DateTime?
-  createdAt  DateTime  @default(now())
+  createdAt    DateTime  @default(now())
 
   @@index([userId, read])
   @@index([userId, actionType, resolvedAt])
@@ -3072,4 +3075,45 @@ model OmnisPromptPref {
   updatedAt     DateTime  @updatedAt
 
   @@id([userId, kind])
+}
+
+// ─── 회의록 (2026-12-09, M1) — omnis-reports/meeting-notes-form-design-261209.md ───
+// 채팅 ＋ 메뉴 「회의록」 시트가 만든다. 겉은 그 방의 글 한 개(사진 · 파일은 그 글의 첨부), 속은 이 표다.
+// 공동 편집은 없다 — 한 사람이 쓰고 다른 사람은 그 글의 스레드 답글로 보충한다.
+// kind 는 enum 대신 text + CHECK(MeetingNote_kind_check) — 선택지: lib/schemas/meeting-note.ts MEETING_KINDS
+// 되돌리기: prisma/rollbacks/20261209120000_meeting_note.down.sql
+model MeetingNote {
+  id         String      @id @default(uuid())
+  /// 겉 글. 글이 지워지면(행 삭제) 회의록도 지운다
+  messageId  String      @unique
+  message    ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  roomId     String
+  /// 업무 스레드에서 썼으면 그 업무
+  taskId     String?
+  authorId   String
+  author     User        @relation(fields: [authorId], references: [id])
+  /// internal 내부 회의 · external_meeting 외부 미팅 · event 행사·교육·세미나 · consult 상담·방문
+  kind       String
+  title      String
+  /// 시각 없이 날짜만 — startsAt 은 그날 서울 자정, endsAt 은 비운다
+  allDay     Boolean     @default(false)
+  startsAt   DateTime
+  endsAt     DateTime?
+  place      String?
+  /// 상대 기관(글자만 — CRM 기관과 잇지 않는다)
+  orgText    String?
+  /// [{ userId }] 사내 · [{ name, affiliation }] 외부(이름 · 소속 글자만, CRM 연락처로 저장하지 않는다)
+  attendees  Json        @default("[]")
+  /// [{ ownerUserId?, title, notes: string[] }]
+  agenda     Json        @default("[]")
+  /// 외부 자리의 「참고할 점」
+  takeaways  String?
+  /// 공개 범위 토큰 하나(lib/objects/records.ts VISIBILITY_TOKEN) — 방을 따른다. 전사방 "internal", 1:1 · 단톡 "room:<id>"(internal 도 함께 요구한다, lib/objects/change.ts visibilityOf)
+  visibility String
+  createdAt  DateTime    @default(now())
+  updatedAt  DateTime    @updatedAt
+
+  @@index([roomId, startsAt])
+  @@index([authorId, startsAt])
+  @@index([taskId])
 }

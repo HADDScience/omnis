@@ -101,6 +101,10 @@ export async function PATCH(req: NextRequest, { params }: Props) {
 
   const refused = messageChangeRefusal(message, session.user.id, "edit")
   if (refused) return NextResponse.json({ error: refused }, { status: 403 })
+  // 회의록 글 — 본문을 고치면 카드(회의록 행)와 어긋난다. 화면에도 고치기 단추가 없다
+  if (await prisma.meetingNote.findUnique({ where: { messageId }, select: { id: true } })) {
+    return NextResponse.json({ error: "회의록 글은 고칠 수 없어요" }, { status: 400 })
+  }
   // 같은 본문이면 고친 것이 아니다 — 「수정됨」 · 이력 · 재구성을 남기지 않는다
   if (content === message.content) return NextResponse.json({ error: "바뀐 내용이 없습니다" }, { status: 400 })
 

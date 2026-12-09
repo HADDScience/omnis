@@ -122,3 +122,21 @@ export async function resetArchiveTabs(page: Page) {
   })
   await page.reload()
 }
+
+/**
+ * 입력창 ＋ 메뉴에서 「회의록」 시트를 연다 — PC 는 메뉴 항목, 터치 폰은 아래 ＋ 시트의 항목(components/chat/meeting-note-sheet.tsx).
+ * 열린 시트를 돌려준다
+ */
+export async function openMeetingNote(page: Page) {
+  const plus = page.locator('[data-composer-pill] button[aria-label="추가"]').first()
+  if (isPhone(page)) {
+    await plus.tap()
+    await page.locator("[data-composer-plus-sheet]").getByRole("button", { name: "회의록" }).tap()
+  } else {
+    await plus.click()
+    await page.getByRole("menuitem", { name: "회의록" }).click()
+  }
+  const sheet = page.locator("[data-meeting-sheet]")
+  await expect(sheet).toBeVisible()
+  return sheet
+}

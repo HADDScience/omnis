@@ -199,7 +199,7 @@ class AttachRace extends Error {}
 export async function postPeopleMessage(
   me: { id: string; name: string },
   room: PeopleRoomView,
-  input: { content: string; replyToId?: string | null; fileIds?: string[]; clientId?: string | null },
+  input: { content: string; replyToId?: string | null; fileIds?: string[]; clientId?: string | null; pushText?: string },
 ): Promise<{ ok: true; message: Prisma.ChatMessageGetPayload<{ include: typeof MESSAGE_INCLUDE }> } | { ok: false; status: number; error: string }> {
   const content = input.content.trim()
   const fileIds = input.fileIds ?? []
@@ -239,12 +239,14 @@ export async function postPeopleMessage(
   queueChatPush({
     room: { kind: room.kind, id: room.id, name: room.title, memberIds: room.members.map((m) => m.id) },
     author: me,
-    content: attachAwareText(content, fileIds.length),
+    // 푸시 미리보기 — 회의록처럼 본문이 긴 글은 짧은 제목(pushText)으로
+    content: input.pushText ?? attachAwareText(content, fileIds.length),
     mentionedUserIds: targets,
   })
   if (targets.length > 0) {
     const where = room.kind === "DM" ? "1:1 대화" : `「${room.title}」`
-    const preview = content.length > NOTIFY_PREVIEW ? `${content.slice(0, NOTIFY_PREVIEW)}…` : content
+    const text = input.pushText ?? content
+    const preview = text.length > NOTIFY_PREVIEW ? `${text.slice(0, NOTIFY_PREVIEW)}…` : text
     await Promise.all(
       targets.map((uid) =>
         createNotification(uid, "chat_mention", `${me.name}님이 ${where}에서 불렀어요`, preview, room.id).catch((e) =>

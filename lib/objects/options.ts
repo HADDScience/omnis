@@ -100,4 +100,16 @@ export const sampleStatus = defineOptionSet({
   ],
 })
 
-export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus] as const
+/** MeetingNote.kind(text + CHECK) — 이름표: lib/schemas/meeting-note.ts MEETING_KIND_LABEL. 값이 소문자라 key 와 legacyValue 가 같다 */
+export const meetingKind = defineOptionSet({
+  key: "meeting_kind",
+  label: "회의록 종류",
+  options: [
+    { key: "internal", label: "내부 회의", legacyValue: "internal" },
+    { key: "external_meeting", label: "외부 미팅", legacyValue: "external_meeting" },
+    { key: "event", label: "행사 · 교육 · 세미나", legacyValue: "event" },
+    { key: "consult", label: "상담 · 방문", legacyValue: "consult" },
+  ],
+})
+
+export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus, meetingKind] as const
