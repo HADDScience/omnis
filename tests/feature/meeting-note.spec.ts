@@ -201,6 +201,47 @@ test.describe("회의록 @chat", () => {
     expect(note.message.files).toHaveLength(1)
     expect(note.message.files[0]).toMatchObject({ name: "녹음.m4a", privateToUserId: me.id })
   })
+
+  // 지키는 것: 첨부 녹화 이름(Zoom GMT = UTC)의 서울 날짜가 입력 날짜와 다르면 시트가 알리고, 누르면 그 시각으로 바뀐다. 막지는 않는다
+  test("첨부 녹화 시각이 입력 날짜와 다르면 알리고 그 시각으로 바꾼다", async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await login(page, "팀장")
+    await page.goto(`/chat/${groupId}`)
+    await page.locator("[data-message-id]").getByText("회의 정리 부탁해요", { exact: true }).waitFor({ timeout: 30_000 })
+    const sheet = await openMeetingNote(page)
+    await sheet.locator('[data-meeting-kind="event"]').click()
+    await sheet.getByLabel("날짜").fill("2026-12-09")
+    await next(sheet, 2).click()
+    await sheet.locator("[data-step-skip]").click()
+    await next(sheet, 4).click()
+    const title = `ZQ 웨비나 ${Date.now()}`
+    await step(sheet, 5).getByLabel("제목").fill(title)
+    await sheet.getByLabel("안건 1", { exact: true }).fill("발표 내용")
+    await next(sheet, 5).click()
+    const rec = "GMT20261208-020214_Recording_1920x1080.mp4"
+    await sheet.locator("[data-meeting-file-input]").setInputFiles({ name: rec, mimeType: "video/mp4", buffer: Buffer.alloc(2048, 1) })
+    await expect(sheet.locator(`[data-meeting-file="${rec}"]`)).toBeVisible({ timeout: 30_000 })
+
+    const notice = sheet.locator("[data-meeting-time-mismatch]")
+    await expect(notice).toContainText("첨부 녹화 2026.12.08 11:02")
+    await expect(notice).toContainText("입력 2026.12.09(수) 종일")
+    await expect(sheet.locator("[data-meeting-post]")).toBeEnabled()
+    await notice.scrollIntoViewIfNeeded()
+    await shot(page, "attach-time-pc-1-mismatch.png")
+
+    await notice.locator("[data-meeting-time-use]").click()
+    await expect(notice).toHaveCount(0)
+    await expect(folded(sheet, 2)).toContainText("2026.12.08(화) 11:02~12:02")
+    await next(sheet, 6).click()
+    await expect(sheet.locator("[data-meeting-preview]")).toContainText("2026.12.08(화) 11:02~12:02")
+    await shot(page, "attach-time-pc-2-applied.png")
+    await sheet.locator("[data-meeting-post]").click()
+    await expect(sheet).toBeHidden({ timeout: 30_000 })
+
+    const note = await prisma.meetingNote.findFirstOrThrow({ where: { title } })
+    expect(note).toMatchObject({ kind: "event", allDay: false })
+    expect(note.startsAt.toISOString()).toBe("2026-12-08T02:02:00.000Z")
+  })
 })
 
 test.describe("회의록 폰 @chat @mobile", () => {
