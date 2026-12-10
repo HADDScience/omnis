@@ -9,11 +9,13 @@ test("지금 화면의 하위 탭 — 지식 카드는 국가과제 · 인증 ·
   assert.equal(activeArchiveKey("/omnis/grants/board"), "grants")
   assert.equal(activeArchiveKey("/omnis/certs"), "certs")
   assert.equal(activeArchiveKey("/omnis/nas"), "nas")
+  assert.equal(activeArchiveKey("/omnis/meetings"), "meetings")
+  assert.equal(activeArchiveKey("/omnis/meetings/abc"), "meetings")
   assert.equal(activeArchiveKey("/ip/register"), "ip")
   assert.equal(activeArchiveKey("/crm/orgs"), "crm")
   assert.equal(activeArchiveKey("/chat"), null)
   assert.equal(activeArchiveKey("/ipx"), null)
-  assert.equal(ARCHIVE_ITEMS.length, 6)
+  assert.equal(ARCHIVE_ITEMS.length, 7)
 })
 
 test("칸 수 — 폰 폭에 맞춰 넷, 좁으면 셋", () => {
@@ -37,8 +39,8 @@ test("지금 탭이 막대에 없으면 마지막 칸에 잠시 보인다 — �
 })
 
 test("시트에는 막대에 없는 탭만", () => {
-  assert.deepEqual(sheetChoices(["cards", "grants", "certs", "nas"]), ["ip", "crm"])
-  assert.deepEqual(sheetChoices(["crm", "grants", "ip", "nas"]), ["cards", "certs"])
+  assert.deepEqual(sheetChoices(["cards", "grants", "certs", "nas"]), ["ip", "crm", "meetings"])
+  assert.deepEqual(sheetChoices(["crm", "grants", "ip", "nas"]), ["cards", "certs", "meetings"])
 })
 
 test("어느 칸이든 — 지금 탭이 있는 그 칸만 고른 탭으로 바뀌고, 다른 칸과 순서는 그대로", () => {
@@ -76,9 +78,9 @@ test("폰에서 칸을 바꿔도 PC 에서 더 고정한 탭은 남는다", () =
   assert.deepEqual(mergeVisible(pinned, ["crm", "grants", "cards", "nas"]), ["crm", "grants", "cards", "nas"])
 })
 
-test("PC 띠 — 여섯 개 모두, 고정한 탭이 같은 순서로 앞에 · 나머지는 목록 순서로 뒤에", () => {
-  assert.deepEqual(pcTabs(["ip", "crm"]).map((t) => `${t.key}${t.pinned ? "*" : ""}`), ["ip*", "crm*", "cards", "grants", "certs", "nas"])
-  assert.equal(pcTabs([]).length, 6)
+test("PC 띠 — 일곱 개 모두, 고정한 탭이 같은 순서로 앞에 · 나머지는 목록 순서로 뒤에", () => {
+  assert.deepEqual(pcTabs(["ip", "crm"]).map((t) => `${t.key}${t.pinned ? "*" : ""}`), ["ip*", "crm*", "cards", "grants", "certs", "nas", "meetings"])
+  assert.equal(pcTabs([]).length, 7)
 })
 
 test("고정 · 해제 · 끌어 순서 바꾸기", () => {

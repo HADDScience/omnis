@@ -31,6 +31,8 @@ export interface ObjectQuery {
   filters: ColumnFilter[]
   /** 공개 범위로 미리 거르기(column 유형) — 이 칼럼 값만 */
   allow: { column: string; values: string[] } | null
+  /** 이 중 하나라도 맞으면(OR) — 화면 검색(queryRows)만 쓴다. 비었거나 없으면 거르지 않는다 */
+  anyOf?: ColumnFilter[]
   orderBy: { column: string; dir: "asc" | "desc" }[]
   skip: number
   take: number
@@ -256,7 +258,8 @@ const ORDERABLE_OPS: Record<FilterOp, (f: FieldDef) => boolean> = {
 }
 
 /** 도구 입력(filters) → 칼럼 거르기. 어긋나면 던진다 — 부르는 쪽이 오류 글로 바꾼다 */
-export function toColumnFilters(def: TypeDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>): ColumnFilter[] {
+export function toColumnFilters(def: TypeDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>, opts: { inMax?: number } = {}): ColumnFilter[] {
+  const inMax = opts.inMax ?? 30
   if (raw === undefined || raw === null) return []
   if (!Array.isArray(raw)) throw new Error("filters 는 [{ field, op, value }] 배열입니다")
   if (raw.length > 10) throw new Error("filters 는 10개까지입니다")
@@ -275,7 +278,7 @@ export function toColumnFilters(def: TypeDef, raw: unknown, sets: ReadonlyMap<st
     if (!v.trim()) throw new Error(`${f.key} ${op} 의 value 가 비었습니다`)
     if (op === "in") {
       const parts = v.split(",").map((p) => p.trim()).filter(Boolean)
-      if (!parts.length || parts.length > 30) throw new Error("in 은 쉼표로 나눈 값 1~30개입니다")
+      if (!parts.length || parts.length > inMax) throw new Error(`in 은 쉼표로 나눈 값 1~${inMax}개입니다`)
       return { column: f.column, op, value: parts.map((p) => parseScalar(f, p, sets)), stringy }
     }
     return { column: f.column, op, value: op === "contains" ? v.trim() : parseScalar(f, v, sets), stringy }
@@ -379,6 +382,60 @@ export async function listObjects(args: Record<string, unknown>, ctx: ReadCtx): 
       ...(more ? [`다음 쪽: cursor "${skip + limit}"`] : []),
     ].join("\n"),
   }
+}
+
+// ─── 화면 읽기 — list_objects · get_object 와 같은 길, 글 대신 행 ───────────
+
+export interface RowQuery {
+  type: string
+  /** list_objects 의 filters 와 같은 모양 — 모두 맞아야(AND) */
+  filters?: unknown
+  /** 같은 모양 — 하나라도 맞으면(OR). 화면 검색 칸 하나로 여러 칸을 찾을 때 */
+  anyOf?: unknown
+  /** list_objects 의 sort 와 같다 */
+  sort?: string
+  skip?: number
+  /** 1~100 */
+  take?: number
+  /** in 의 값 상한(기본 30) — 화면이 찾은 id 목록을 넘길 때 늘린다 */
+  inMax?: number
+}
+
+export type RowsResult = { def: TypeDef; rows: Row[]; more: boolean } | { error: string }
+
+/**
+ * 화면 API 가 쓰는 목록 — 유형 권한 · 거르기 · 공개 범위 미리 거르기 · 행마다 canSeeRow 를 list_objects 와 똑같이 지난다.
+ * 못 보는 유형은 없는 유형과 같은 오류다. 행은 칼럼 이름 그대로(값 바꾸기는 부르는 쪽이 한다)
+ */
+export async function queryRows(q: RowQuery, ctx: ReadCtx): Promise<RowsResult> {
+  const sets = setsOf(ctx)
+  const def = visibleType(ctx, q.type)
+  if (!def) return { error: NO_TYPE(String(q.type ?? "")) }
+  let filters: ColumnFilter[], anyOf: ColumnFilter[], orderBy: ObjectQuery["orderBy"]
+  try {
+    filters = toColumnFilters(def, q.filters, sets, { inMax: q.inMax })
+    anyOf = toColumnFilters(def, q.anyOf, sets, { inMax: q.inMax })
+    orderBy = toOrderBy(def, q.sort)
+  } catch (e) {
+    return { error: (e as Error).message }
+  }
+  const take = Math.min(100, Math.max(1, Math.floor(Number(q.take) || LIST_DEFAULT)))
+  const skip = Math.max(0, Math.floor(Number(q.skip) || 0))
+  const visSet = def.fields.find((f) => f.frame === "visibility")?.optionSetKey
+  const allow = visibleColumnValues(def, ctx.viewer, (visSet && sets.get(visSet)?.options) || [])
+  if (allow && !allow.values.length) return { def, rows: [], more: false }
+  const rows = await ctx.store.list(def, { filters, anyOf, allow, orderBy, skip, take: take + 1 })
+  const more = rows.length > take
+  // DB 에서 미리 걸렀어도 행마다 다시 본다 — 미리 거르기가 틀려도 새지 않게
+  return { def, rows: rows.slice(0, take).filter((r) => canSeeRow(ctx.viewer, def, r)), more }
+}
+
+/** 화면 API 가 쓰는 한 건 — 못 보는 것과 없는 것은 같은 null */
+export async function getRow(type: string, id: string, ctx: ReadCtx): Promise<{ def: TypeDef; row: Row } | null> {
+  const def = visibleType(ctx, type)
+  if (!def || !id) return null
+  const row = await ctx.store.get(def, id)
+  return row && canSeeRow(ctx.viewer, def, row) ? { def, row } : null
 }
 
 // ─── get_object ──────────────────────────────────────────────────

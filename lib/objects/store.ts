@@ -79,6 +79,7 @@ function sqlReader(def: TypeDef, backing: string): TableReader {
     async list(q) {
       const and = q.filters.map((f) => sqlWhereOf(def, f))
       if (q.allow) and.push(sqlWhereOf(def, { column: q.allow.column, op: "in", value: q.allow.values, stringy: true }))
+      if (q.anyOf?.length) and.push(Prisma.sql`(${Prisma.join(q.anyOf.map((f) => sqlWhereOf(def, f)), " OR ")})`)
       const where = and.length ? Prisma.sql`WHERE ${Prisma.join(and, " AND ")}` : Prisma.empty
       const order = q.orderBy.length
         ? Prisma.sql`ORDER BY ${Prisma.join(q.orderBy.map((o) => Prisma.sql`${o.column === "id" ? Prisma.raw(`"id"::text`) : ident(o.column)} ${Prisma.raw(o.dir === "desc" ? "DESC" : "ASC")} NULLS LAST`))}`
@@ -147,6 +148,7 @@ export function nullableColumn(def: TypeDef, column: string, dm: Datamodel = DM)
 export function prismaArgs(q: ObjectQuery, nullable: (column: string) => boolean = () => true) {
   const and = q.filters.map((f) => whereOf(f, nullable(f.column)))
   if (q.allow) and.push({ [q.allow.column]: { in: q.allow.values } })
+  if (q.anyOf?.length) and.push({ OR: q.anyOf.map((f) => whereOf(f, nullable(f.column))) })
   return {
     where: and.length ? { AND: and } : {},
     orderBy: q.orderBy.map((o) => ({ [o.column]: nullable(o.column) ? { sort: o.dir, nulls: "last" } : o.dir })),

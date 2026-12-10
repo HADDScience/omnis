@@ -77,6 +77,8 @@ const nextConfig = {
     "/.well-known/workflow/**": ["./generated/prisma/**/*.node", "./generated/prisma/schema.prisma", ...RHWP_WASM],
     // 면접자료 PDF(lib/hr/interview-pack-server.ts)가 읽는 글꼴 — fs 로 읽어 파일 추적이 따라가지 못한다
     "/api/hr/**": ["./assets/fonts/*.ttf"],
+    // 회의록 PDF(lib/meeting-note-pdf.ts)도 같은 글꼴을 넣는다
+    "/api/meeting-notes/**": ["./assets/fonts/*.ttf"],
     // 한글(HWP · HWPX) 본문 읽기 — 질문 첨부(/api/agent) · MCP read_file(/api/ip-mcp). fs 로 읽어 추적이 따라가지 못한다
     "/api/agent/**": RHWP_WASM,
     "/api/ip-mcp/**": RHWP_WASM,

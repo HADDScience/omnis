@@ -26,7 +26,7 @@ export const meetingType = defineType({
     { key: "ends_at", label: "끝", dataType: "datetime", frame: "endsOn", column: "endsAt", sortable: true },
     { key: "place", label: "장소", dataType: "text", column: "place", filterable: true },
     { key: "org_text", label: "상대 기관", dataType: "text", column: "orgText", filterable: true, llmDescription: "글자만 — CRM 기관과 잇지 않는다" },
-    { key: "takeaways", label: "참고할 점", dataType: "longtext", column: "takeaways" },
+    { key: "takeaways", label: "참고할 점", dataType: "longtext", column: "takeaways", filterable: true },
     {
       key: "press_plan",
       label: "기사화 여부",
@@ -36,7 +36,7 @@ export const meetingType = defineType({
       filterable: true,
       llmDescription: "이 회의 · 행사 기록을 홈페이지 기사(뉴스)로 낼지 — planned 기사화 · none 안 함 · undecided 미정(기본)",
     },
-    { key: "message_id", label: "겉 글", dataType: "text", column: "messageId", required: true, readOnly: true, llmDescription: "이 회의록을 올린 채팅 글 id — 안건 · 사진 · 파일은 그 글에 있다" },
+    { key: "message_id", label: "겉 글", dataType: "text", column: "messageId", required: true, readOnly: true, filterable: true, llmDescription: "이 회의록을 올린 채팅 글 id — 안건 · 사진 · 파일은 그 글에 있다" },
     { key: "room_id", label: "방", dataType: "text", column: "roomId", required: true, readOnly: true },
     { key: "task_id", label: "업무", dataType: "text", column: "taskId", readOnly: true, llmDescription: "업무 스레드에서 썼으면 그 업무 id" },
     { key: "author", label: "쓴 사람", dataType: "person", frame: "owner", column: "authorId", readOnly: true, filterable: true },

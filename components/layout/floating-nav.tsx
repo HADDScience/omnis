@@ -56,7 +56,7 @@ const TABS: readonly Tab[] = [
   { key: "chat", href: "/chat", label: "채팅", match: ["/chat"], onboarding: "ai" },
   { key: "tasks", href: "/tasks", label: "업무", match: ["/tasks"], onboarding: "tasks" },
   { key: "calendar", href: "/calendar", label: "캘린더", match: ["/calendar"], onboarding: "calendar" },
-  // 아카이브 = 회사가 가진 것: 지식 카드 · 국가과제 · 인증 · 시놀로지 NAS · 지식재산권 · 고객·견적(lib/archive-tabs.ts)
+  // 아카이브 = 회사가 가진 것: 지식 카드 · 국가과제 · 인증 · 시놀로지 NAS · 지식재산권 · 고객·견적 · 회의록(lib/archive-tabs.ts)
   { key: "archive", href: "/omnis", label: "아카이브", match: ["/omnis", "/nas", "/crm", "/ip"], onboarding: "resources" },
 ]
 
