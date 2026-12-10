@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Textarea } from "@/components/ui/textarea"
 import { apiUrl } from "@/lib/base-path"
+import { collectClientEnv } from "@/lib/client-env-browser"
 
 /**
  * 완료 알림의 「답장」 — 써 본 사람이 불편한 점을 남긴다. 문의·의견 보내기(app/api/feedback)와 같은 곳으로,
@@ -22,7 +23,7 @@ export function FeatureReplyDialog({ replyTo, onClose }: { replyTo: { requestId:
       const res = await fetch(apiUrl("/api/feedback"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ replyTo: replyTo.requestId, text }),
+        body: JSON.stringify({ replyTo: replyTo.requestId, text, env: collectClientEnv() }),
       })
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null

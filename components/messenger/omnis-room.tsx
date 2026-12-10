@@ -54,6 +54,7 @@ import type { QueueItem } from "@/lib/agent/queue"
 import { visibleBody } from "@/lib/attachment-text"
 import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { noteUiSend } from "@/lib/ui-metrics/client"
+import { collectClientEnv } from "@/lib/client-env-browser"
 
 const EXAMPLES = [
   "이번 주 마감인 업무 정리해 줘",
@@ -700,7 +701,7 @@ export function OmnisRoom({
       const res = await fetch(apiUrl(`/api/agent/steps/${card.id}`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ decision, planHash: card.planHash }),
+        body: JSON.stringify({ decision, planHash: card.planHash, ...(decision === "approve" && card.toolName === "request_feature" ? { env: collectClientEnv() } : {}) }),
         signal: ctrl.signal,
       })
       if (res.headers.get("content-type")?.includes("text/event-stream")) {

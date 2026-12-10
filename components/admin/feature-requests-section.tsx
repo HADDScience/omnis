@@ -2,6 +2,7 @@ import { FeatureStatusButtons } from "@/components/settings/feature-status"
 import { Empty, EmptyHeader, EmptyTitle } from "@/components/ui/empty"
 import { isActiveMember } from "@/lib/active-members"
 import { auth } from "@/lib/auth"
+import { clientEnvLine } from "@/lib/client-env"
 import { FEATURE_STATUS_LABEL, listFeatureRequests } from "@/lib/feature-requests"
 
 const dateTime = new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", dateStyle: "short", timeStyle: "short" })
@@ -49,6 +50,11 @@ export async function FeatureRequestsSection() {
                     </div>
                     <p className="whitespace-pre-wrap">{e.detail}</p>
                     {e.attempted && <p className="mt-0.5 whitespace-pre-wrap text-xs text-muted-foreground">옴니스가 해 본 것: {e.attempted}</p>}
+                    {clientEnvLine(e.env) && (
+                      <p data-feature-env className="mt-0.5 text-xs text-muted-foreground break-keep [overflow-wrap:anywhere]">
+                        사용 환경: {clientEnvLine(e.env)}
+                      </p>
+                    )}
                   </li>
                 ))}
               </ul>

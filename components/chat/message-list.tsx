@@ -617,7 +617,7 @@ export function MessageList({
                               split
                                 ? `max-md:in-data-[messenger]:max-w-[calc(var(--app-vw)*0.7)] md:in-data-[chat-room-chrome]:max-w-full md:in-data-[chat-room-chrome]:rounded-[24px] md:in-data-[chat-room-chrome]:px-[18px] md:in-data-[chat-room-chrome]:py-[12px] md:in-data-[chat-room-chrome]:empty:hidden ${mine ? "md:in-data-[chat-room-chrome]:rounded-br-lg md:in-data-[chat-room-chrome]:bg-(--bubble-mine)" : "md:in-data-[chat-room-chrome]:rounded-tl-lg md:in-data-[chat-room-chrome]:bg-muted"}`
                                 : ""
-                            } max-md:in-data-[messenger]:rounded-[13px] max-md:in-data-[messenger]:px-[10px] max-md:in-data-[messenger]:py-[6px] max-md:in-data-[messenger]:empty:hidden ${msg.deletedAt ? "max-md:in-data-[messenger]:bg-muted/50" : mine ? "max-md:in-data-[messenger]:bg-(--bubble-mine)" : "max-md:in-data-[messenger]:bg-muted"}`}
+                            } ${msg.replyTo ? "max-md:in-data-[messenger]:min-w-[min(calc(var(--app-vw,100vw)*0.5),100%)]" : ""} max-md:in-data-[messenger]:rounded-[13px] max-md:in-data-[messenger]:px-[10px] max-md:in-data-[messenger]:py-[6px] max-md:in-data-[messenger]:empty:hidden ${msg.deletedAt ? "max-md:in-data-[messenger]:bg-muted/50" : mine ? "max-md:in-data-[messenger]:bg-(--bubble-mine)" : "max-md:in-data-[messenger]:bg-muted"}`}
                           >
                             {msg.replyTo && (
                               <button
@@ -626,7 +626,9 @@ export function MessageList({
                                 onClick={goToReply}
                                 disabled={!goToReply}
                                 aria-label={`${msg.replyTo.authorName}의 원래 메시지로 이동: ${msg.replyTo.content}`}
-                                className="hidden w-full min-w-0 text-left max-md:in-data-[messenger]:mb-[6px] max-md:in-data-[messenger]:block max-md:in-data-[messenger]:border-b max-md:in-data-[messenger]:border-foreground/10 max-md:in-data-[messenger]:pb-[6px] max-md:in-data-[messenger]:text-[13px] max-md:in-data-[messenger]:leading-[18px] max-md:in-data-[messenger]:whitespace-normal enabled:cursor-pointer enabled:active:opacity-60"
+                                // w-0 + min-w-full — 한 줄 말줄임 인용이 말풍선 폭을 밀지 않는다. 폭은 본문이 정하고 인용은 그 안에서 줄인다
+                                // (2026-12-09 기능 요청: 긴 글에 답장한 말풍선이 인용 길이만큼 넓어져 화면 왼쪽이 잘렸다 — tests/feature/mobile-bubble-overflow.spec.ts)
+                                className="hidden w-0 min-w-full text-left max-md:in-data-[messenger]:mb-[6px] max-md:in-data-[messenger]:block max-md:in-data-[messenger]:border-b max-md:in-data-[messenger]:border-foreground/10 max-md:in-data-[messenger]:pb-[6px] max-md:in-data-[messenger]:text-[13px] max-md:in-data-[messenger]:leading-[18px] max-md:in-data-[messenger]:whitespace-normal enabled:cursor-pointer enabled:active:opacity-60"
                               >
                                 <span className="block truncate font-semibold">{msg.replyTo.authorName}에게 답장</span>
                                 <span className="block truncate text-muted-foreground">{msg.replyTo.content}</span>

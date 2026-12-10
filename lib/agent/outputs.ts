@@ -359,6 +359,8 @@ export interface OutputCtx {
   runId: string
   roomId: string
   userId: string
+  /** [확인] 을 누른 기기의 사용 환경(AgentStep.clientEnv) — request_feature 만 쓴다 */
+  env?: unknown
 }
 
 /** 저장소 — 실제는 NAS(lib/storage). 시험은 바꿔 끼운다 */
@@ -437,7 +439,7 @@ export async function executeOutput(name: OutputTool, args: Record<string, unkno
     if (input.problem) return { ok: false, text: input.problem }
     const user = await prisma.user.findUnique({ where: { id: ctx.userId }, select: { name: true } })
     const r = await submitFeatureRequest(input, {
-      userId: ctx.userId, userName: user?.name ?? "구성원", roomId: ctx.roomId, runId: ctx.runId, base: process.env.PUBLIC_URL ?? "",
+      userId: ctx.userId, userName: user?.name ?? "구성원", roomId: ctx.roomId, runId: ctx.runId, base: process.env.PUBLIC_URL ?? "", env: ctx.env,
     })
     return {
       ok: true,
