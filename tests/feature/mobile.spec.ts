@@ -59,7 +59,7 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
     await expect(tab("certs").locator("[data-archive-unfold]")).toBeVisible({ timeout: 500 })
     await page.waitForURL(/\/omnis\/certs/)
     await tab("certs").click()
-    await expect(page.locator("[data-archive-choice]")).toHaveCount(2)
+    await expect(page.locator("[data-archive-choice]")).toHaveCount(3)
     await page.locator('[data-archive-choice="crm"]').click()
     await expect.poll(order, { timeout: 500 }).toEqual(["ip", "grants", "crm", "nas"])
     await page.waitForURL(/\/crm\//)
