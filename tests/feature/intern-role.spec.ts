@@ -306,16 +306,18 @@ test("PC nav 접기 — 접으면 아이콘만 남고, 사람별로 기억해 �
   const nav = page.locator('nav[aria-label="주 메뉴"]').first()
   const toggle = nav.locator("[data-nav-collapse]")
   const tasksLabel = nav.locator('a[href$="/tasks"] span').filter({ hasText: "업무" })
+  // 글자는 화면 읽기 프로그램용으로 남아 있다(sr-only, 1px) — 보이는지는 폭으로 본다
+  const labelWidth = () => tasksLabel.evaluate((el) => el.getBoundingClientRect().width)
   // 기본은 펼침 — 글자가 보인다
   await expect(toggle).toHaveAttribute("aria-expanded", "true")
-  await expect(tasksLabel).toBeVisible()
+  await expect.poll(labelWidth).toBeGreaterThan(10)
   const wide = (await nav.boundingBox())!.width
 
   const saved = page.waitForResponse((r) => r.url().includes("/api/workspace-layout") && r.request().method() === "PATCH")
   await toggle.click()
   expect((await saved).status()).toBe(200)
   await expect(toggle).toHaveAttribute("aria-expanded", "false")
-  await expect(tasksLabel).toBeHidden()
+  await expect.poll(labelWidth).toBeLessThan(2)
   // 아이콘(탭 링크)은 그대로 남는다
   await expect(nav.locator('a[href$="/tasks"]')).toBeVisible()
   await expect.poll(async () => (await nav.boundingBox())!.width).toBeLessThan(wide)
@@ -323,7 +325,7 @@ test("PC nav 접기 — 접으면 아이콘만 남고, 사람별로 기억해 �
   // 새로고침해도 접혀 있다 — 서버에 남긴 값으로 첫 화면부터
   await page.reload()
   await expect(nav.locator("[data-nav-collapse]")).toHaveAttribute("aria-expanded", "false")
-  await expect(tasksLabel).toBeHidden()
+  await expect.poll(labelWidth).toBeLessThan(2)
 
   // 다른 사람(팀장)은 영향 없이 펼침
   const other = await browser.newContext({ viewport: { width: 1280, height: 860 } })
@@ -336,7 +338,7 @@ test("PC nav 접기 — 접으면 아이콘만 남고, 사람별로 기억해 �
   await prisma.user.update({ where: { id: ids.intern }, data: { workspaceLayout: { archiveTabs: ["ip"], navCollapsed: true } } })
   await page.reload()
   await nav.locator("[data-nav-collapse]").click()
-  await expect(tasksLabel).toBeVisible()
+  await expect.poll(labelWidth).toBeGreaterThan(10)
   await expect
     .poll(async () => (await prisma.user.findUniqueOrThrow({ where: { id: ids.intern }, select: { workspaceLayout: true } })).workspaceLayout)
     .toEqual({ archiveTabs: ["ip"], navCollapsed: false })
