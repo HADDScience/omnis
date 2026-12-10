@@ -16,6 +16,7 @@ import { ATTACH_MAX } from "@/lib/file-access"
 import { isLargeUpload } from "@/lib/large-upload/rules"
 import { startLargeUpload } from "@/lib/large-upload/client"
 import { formatMeetingNote, meetingWhenLabel } from "@/lib/meeting-note-format"
+import { attachKindLabel, fileTimeLabel, meetingTimeMismatch, readFileTime, type FileTime } from "@/lib/meeting-file-time"
 import { MEETING_FILES_MAX, MEETING_KINDS, MEETING_KIND_LABEL, MeetingNoteInputSchema, isExternalKind, type MeetingKind } from "@/lib/schemas/meeting-note"
 import type { MeetingDraft } from "@/lib/meeting-draft"
 import { Chip, Folded, NextButton, Pill, SkipButton, StepSheet, StepSheetBody, StepSheetFooter } from "./step-sheet"
@@ -42,6 +43,10 @@ interface UploadedDraft {
   id: string
   name: string
   photo: boolean
+  /** 「녹화」 · 「녹음」 · 「사진」 · 「파일」 */
+  kindLabel: string
+  /** 파일 이름 · EXIF 에서 읽은 찍은 시각(서울). 못 읽으면 null */
+  time: FileTime | null
 }
 
 const seoulToday = () => new Date(Date.now() + 9 * 3600_000).toISOString().slice(0, 10)
@@ -133,6 +138,8 @@ function MeetingNoteForm({
   const [files, setFiles] = useState<UploadedDraft[]>([])
   const [uploading, setUploading] = useState(0)
   const [posting, setPosting] = useState(false)
+  // 「그대로」 를 누른 첨부 시각 — 같은 파일 · 같은 입력 날짜로는 다시 알리지 않는다
+  const [keptKey, setKeptKey] = useState<string | null>(null)
   const photoRef = useRef<HTMLInputElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -257,13 +264,26 @@ function MeetingNoteForm({
           if (!res.ok) throw new Error(data.error ?? `「${f.name}」 을 올리지 못했습니다`)
           id = data.id
         }
-        setFiles((x) => [...x, { id, name: f.name, photo: photo || f.type.startsWith("image/") }])
+        const time = await readFileTime(f)
+        setFiles((x) => [...x, { id, name: f.name, photo: photo || f.type.startsWith("image/"), kindLabel: attachKindLabel(f.name, f.type), time }])
       } catch (e) {
         toast.error(e instanceof Error ? e.message : `「${f.name}」 을 올리지 못했습니다`)
       } finally {
         setUploading((n) => n - 1)
       }
     }
+  }
+
+  // 첨부가 찍힌 날짜가 입력 날짜와 다르면 알린다(막지는 않는다) — 서울 기준, 날짜만 견준다
+  const mismatch = meetingTimeMismatch(files, date)
+  const mismatchKey = mismatch ? `${mismatch.name}|${date}` : null
+  const showMismatch = !!mismatch && mismatchKey !== keptKey
+
+  function applyFileTime(t: FileTime) {
+    setDate(t.date)
+    setTimed(true)
+    setStartTime(t.time)
+    setEndTime(plusHour(t.time))
   }
 
   async function post() {
@@ -464,6 +484,27 @@ function MeetingNoteForm({
               <NextButton disabled={!valid[6]} onClick={() => finish(6)} />
             </div>
           </Step>
+
+          {showMismatch && mismatch && (
+            <div
+              role="status"
+              data-meeting-time-mismatch
+              className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2.5 shadow-sm backdrop-blur-md"
+            >
+              <div className="min-w-0 flex-1 text-[13px] leading-snug">
+                <div className="font-medium">{fileTimeLabel(mismatch)}</div>
+                <div className="text-muted-foreground">입력 {meetingWhenLabel(date, start, end)}</div>
+              </div>
+              <div className="flex shrink-0 gap-1.5">
+                <Button type="button" variant="ghost" className="h-[44px] sm:h-9" data-meeting-time-keep onClick={() => setKeptKey(mismatchKey)}>
+                  그대로
+                </Button>
+                <Button type="button" variant="outline" className="h-[44px] sm:h-9" data-meeting-time-use onClick={() => applyFileTime(mismatch.time)}>
+                  이 시각으로
+                </Button>
+              </div>
+            </div>
+          )}
 
           <Step show={showPreview} label="⑦ 이대로 올릴까요?">
             <div data-meeting-step="preview" data-meeting-preview className="max-h-72 overflow-y-auto rounded-xl border bg-muted/30 px-3 py-2.5 text-[13.5px] leading-relaxed whitespace-pre-wrap">
