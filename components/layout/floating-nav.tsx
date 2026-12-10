@@ -7,6 +7,8 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Archive02Icon,
   ArrowLeft01Icon,
+  ArrowLeftDoubleIcon,
+  ArrowRightDoubleIcon,
   BubbleChatIcon,
   Calendar03Icon,
   Task01Icon,
@@ -30,6 +32,7 @@ import { markStalled, noteRscFailure, resetStall, routerStalled, setNavStatus } 
 import { activeArchiveKey } from "@/lib/archive-tabs"
 import { useArchiveEntry, useArchiveSlots } from "@/hooks/use-archive-slots"
 import { ArchiveTabs, NavPill } from "./archive-tab-bar"
+import { useNavCollapse } from "./nav-collapse"
 
 /**
  * 채팅 화면(홈)이 들어오기 전에는 채팅 탭이 오른쪽 채팅 패널을 열었다 — 「전체」 팀 채팅이 거기 있다.
@@ -401,6 +404,9 @@ function TabCapsule({
 }) {
   const rightPanel = useRightPanel()
   const { intern } = useCurrentUser()
+  // PC 위 nav 를 접으면 lg 에서도 아이콘만(md 는 원래 아이콘만이다). 폰 막대와는 상관없다
+  const { collapsed: navCollapsed, toggle: toggleNav } = useNavCollapse()
+  const folded = variant === "top" && navCollapsed
   const capsule = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<string, HTMLElement>())
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null)
@@ -419,7 +425,7 @@ function TabCapsule({
 
   useLayoutEffect(() => {
     measure()
-  }, [measure])
+  }, [measure, folded])
   useEffect(() => {
     if (!capsule.current) return
     const ro = new ResizeObserver(measure)
@@ -441,7 +447,7 @@ function TabCapsule({
           bottom && "transition-colors duration-150",
           variant === "top"
             ? // md 는 아이콘만(폭 2.5rem), lg 부터 글자까지(5.75rem) — 이 폭이 globals.css 의 --nav-w 를 만든다
-              "h-8 w-10 shrink-0 gap-1.5 text-[12.5px] lg:w-[5.75rem]"
+              cn("h-8 w-10 shrink-0 gap-1.5 text-[12.5px]", !folded && "lg:w-[5.75rem]")
             : "touch-target min-w-0 flex-1 flex-col gap-0.5 rounded-[20px] py-1.5 text-[10.5px]",
           active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
           // 재기 전에는 현재 탭이 직접 알약을 입는다
@@ -451,7 +457,7 @@ function TabCapsule({
           <span
             className={cn(
               "whitespace-nowrap",
-              variant === "top" ? "sr-only lg:not-sr-only" : "max-[319px]:sr-only"
+              variant === "top" ? (folded ? "sr-only" : "sr-only lg:not-sr-only") : "max-[319px]:sr-only"
             )}
           >
             {tab.label}
@@ -520,6 +526,18 @@ function TabCapsule({
           />
         )}
         {mainTabs}
+        {/* 접기 · 펼치기 — lg 부터(그 아래는 원래 아이콘만이라 접을 것이 없다). 캡슐 안 끝의 작은 칸이라 유리는 그대로다 */}
+        <button
+          type="button"
+          data-nav-collapse
+          aria-label={navCollapsed ? "메뉴 펼치기" : "메뉴 접기"}
+          aria-expanded={!navCollapsed}
+          title={navCollapsed ? "메뉴 펼치기" : "메뉴 접기"}
+          onClick={toggleNav}
+          className="relative z-[1] ml-auto hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-[color,transform] duration-150 hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 active:scale-[0.94] motion-reduce:transition-none motion-reduce:active:scale-100 lg:flex"
+        >
+          <HugeiconsIcon icon={navCollapsed ? ArrowRightDoubleIcon : ArrowLeftDoubleIcon} size={14} aria-hidden />
+        </button>
       </div>
     )
   }
