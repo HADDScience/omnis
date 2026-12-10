@@ -4,6 +4,7 @@
  * 장면에 들어가면 `route` 로 옮겨 가고, 화면이 그려지면 `target`(data-onboarding 표식)을 잰다.
  * 탭 장면은 nav 의 탭과 그 화면 본문을 함께 비춘다 — 탭만 비추면 그 탭에 무엇이 있는지 안 보인다.
  */
+import { internPageAllowed } from "@/lib/access/intern-policy"
 import type { DemoScript } from "./tour-demo"
 
 export interface TourStop {
@@ -91,9 +92,13 @@ export const TOUR_STOPS: readonly TourStop[] = [
   },
 ]
 
-/** 이 사람에게 보일 장면 — 설문 장면은 설문이 열린 계정에만. 이어 보기(saveTourResume)의 번호는 이 목록 기준이다 */
-export function tourStopsFor({ survey }: { survey: boolean }): readonly TourStop[] {
-  return survey ? TOUR_STOPS : TOUR_STOPS.filter((s) => !s.surveyOnly)
+/**
+ * 이 사람에게 보일 장면 — 설문 장면은 설문이 열린 계정에만. 이어 보기(saveTourResume)의 번호는 이 목록 기준이다.
+ * 인턴에게는 인턴이 못 여는 화면(캘린더 · 아카이브 — lib/access/intern-policy.ts INTERN_PAGES)으로 옮겨 가는 장면을 뺀다.
+ * 그 화면으로 옮겨 가면 서버가 로그인 안 된 것으로 보고 로그인 화면으로 보냈다(2026-12-10 시험 계정에서 확인)
+ */
+export function tourStopsFor({ survey, intern = false }: { survey: boolean; intern?: boolean }): readonly TourStop[] {
+  return TOUR_STOPS.filter((s) => (survey || !s.surveyOnly) && (!intern || !s.route || internPageAllowed(s.route)))
 }
 
 /**

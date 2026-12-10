@@ -15,6 +15,7 @@ import {
 import { TourSocial } from "./tour-social"
 import { DEMO_END, DEMO_LENGTH, TourDemo } from "./tour-demo"
 import { useMediaQuery } from "@/hooks/use-media-query"
+import { useCurrentUser } from "@/components/layout/current-user"
 import "./onboarding.css"
 
 /** 장면 하나를 읽는 시간. 탭 장면은 이 시간이 지나면 다음으로 넘어간다 */
@@ -416,7 +417,8 @@ function Stop({
 }
 
 export default function SpotlightTour({ onFinish, survey = false }: { onFinish: () => void; survey?: boolean }) {
-  const [stops] = useState(() => tourStopsFor({ survey }))
+  const { intern } = useCurrentUser()
+  const [stops] = useState(() => tourStopsFor({ survey, intern }))
   const router = useRouter()
   const pathname = usePathname()
   // 소셜 연결에서 돌아왔으면 적어 둔 장면부터(이 컴포넌트는 브라우저에서만 그린다 — ssr: false)

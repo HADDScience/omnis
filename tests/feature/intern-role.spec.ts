@@ -173,3 +173,65 @@ test("초대 링크로 비밀번호를 정하면 바로 채팅으로 들어가�
   // 다시 열면 쓸 수 없는 링크
   expect((await page.request.get(`/api/invite/${token}`)).status()).toBe(404)
 })
+
+test("초대 가입 뒤 사용 안내를 끝까지 넘겨도 로그인 화면으로 가지 않는다 — 맡은 업무 0 · 방 0 인턴", async ({ page }) => {
+  // 2026-12-10 운영: 안내가 인턴에게 닫힌 /calendar 로 옮겨 가자 서버가 로그인 안 된 사람으로 보고 /login 으로 보냈다
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  const token = randomBytes(32).toString("base64url")
+  const name = `${tag}안내`
+  const user = await prisma.user.create({
+    data: { name, role: "INTERN", isActive: false, accessUntil: new Date(Date.now() + 7 * 86_400_000), passwordHash: hashSync(randomBytes(16).toString("hex"), 10) },
+  })
+  await prisma.inviteLink.create({
+    data: { userId: user.id, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt: new Date(Date.now() + 86_400_000) },
+  })
+  // 맡은 업무 0 · 든 방 0 — 첫 화면이 빈 상태로 그려져야 한다
+  expect(await prisma.taskAssignee.count({ where: { userId: user.id } })).toBe(0)
+  await hideSurveyBanner(page)
+  await page.goto(`/invite/${token}`)
+  await expect(page.getByText(`${name} 님, 반갑습니다`)).toBeVisible({ timeout: 20_000 })
+  await page.getByLabel("비밀번호", { exact: true }).fill("intern-pass-2026")
+  await page.getByLabel("비밀번호 확인").fill("intern-pass-2026")
+  await page.getByRole("button", { name: "시작하기" }).click()
+  await page.waitForURL("**/chat", { timeout: 20_000 })
+
+  // 사용 안내가 뜬다(처음 들어온 사람). 끝날 때까지 「다음」 을 누르며 한 번도 로그인 화면에 가지 않는지 본다
+  const next = page.locator(".spotlight-next")
+  await expect(next).toBeVisible({ timeout: 20_000 })
+  const seen: string[] = []
+  for (let i = 0; i < 12; i++) {
+    const label = (await next.innerText()).trim()
+    const stop = (await page.locator("[data-tour-stop]").getAttribute("data-tour-stop")) ?? ""
+    seen.push(stop)
+    expect(page.url()).not.toContain("/login")
+    if (label === "안내 마치기") {
+      // 마치면 서버에 남긴다 — 다음 접속에 다시 뜨지 않게
+      const saved = page.waitForResponse((r) => r.url().includes("/api/onboarding") && r.request().method() === "POST")
+      await next.click()
+      expect((await saved).status()).toBe(200)
+      break
+    }
+    await next.click()
+    // 다음 장면이 그려질 때까지(장면을 옮기면 화면도 옮겨 간다)
+    await expect(page.locator("[data-tour-stop]")).not.toHaveAttribute("data-tour-stop", stop, { timeout: 15_000 })
+  }
+  await expect(next).toBeHidden({ timeout: 10_000 })
+  // 인턴에게 닫힌 화면으로 옮겨 가는 장면(캘린더 · 아카이브)은 없다
+  expect(seen).not.toContain("calendar")
+  expect(seen).not.toContain("archive")
+  expect(seen).toContain("tasks")
+  expect(page.url()).not.toContain("/login")
+  await expect.poll(async () => (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).onboardingCompletedAt, { timeout: 10_000 }).not.toBeNull()
+
+  // 다시 열어도 채팅 — 안내는 다시 뜨지 않는다
+  await page.reload()
+  await page.waitForURL("**/chat", { timeout: 20_000 })
+  await expect(next).toBeHidden()
+
+  // 인턴에게 닫힌 화면을 주소로 열어도 로그인 화면이 아니라 채팅으로 간다
+  for (const closed of ["/calendar", "/omnis"]) {
+    await page.goto(closed)
+    await page.waitForURL("**/chat", { timeout: 20_000 })
+    expect(page.url()).not.toContain("/login")
+  }
+})
