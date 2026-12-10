@@ -77,6 +77,8 @@ const nextConfig = {
     "/.well-known/workflow/**": ["./generated/prisma/**/*.node", "./generated/prisma/schema.prisma", ...RHWP_WASM],
     // 면접자료 PDF(lib/hr/interview-pack-server.ts)가 읽는 글꼴 — fs 로 읽어 파일 추적이 따라가지 못한다
     "/api/hr/**": ["./assets/fonts/*.ttf"],
+    // 회의록 PDF(lib/meeting-note-pdf.ts)도 같은 글꼴을 넣는다
+    "/api/meeting-notes/**": ["./assets/fonts/*.ttf"],
     // 한글(HWP · HWPX) 본문 읽기 — 질문 첨부(/api/agent) · MCP read_file(/api/ip-mcp). fs 로 읽어 추적이 따라가지 못한다
     "/api/agent/**": RHWP_WASM,
     "/api/ip-mcp/**": RHWP_WASM,
@@ -131,7 +133,7 @@ const nextConfig = {
      *
      * 배열로 준 rewrite 는 동적 라우트보다 먼저 걸린다. 그래서 `/omnis/:path*` 가
      * 지식 카드 상세(`/omnis/[cardId]`)와 분류(`/omnis/c/[categorySlug]`)를 가로채
-     * `/<카드 id>` 로 보내 404 가 났다(2026-10-27). 그 두 경로를 제자리로 먼저 보낸다 —
+     * `/<카드 id>` 로 보내 404 가 났다(2026-10-27). 그 경로들을 제자리로 먼저 보낸다 —
      * rewrite 뒤에 라우트가 잡히면 거기서 멈추므로 아래 옛 주소 규칙까지 가지 않는다.
      */
     const legacy = basePath
@@ -145,6 +147,8 @@ const nextConfig = {
           { source: "/omnis/c/:categorySlug", destination: "/omnis/c/:categorySlug" },
           // 회사 정보 탭의 한 건 상세 — 아래 /omnis/:path* 가 동적 라우트보다 먼저 걸려 404 가 났다
           { source: "/omnis/types/:type/:id", destination: "/omnis/types/:type/:id" },
+          // 회의록 상세(/omnis/meetings/[noteId])도 같은 까닭으로 제자리로 먼저 보낸다(2026-12-10)
+          { source: "/omnis/meetings/:noteId", destination: "/omnis/meetings/:noteId" },
           { source: "/omnis/:path*", destination: "/:path*" },
           {
             source: "/.well-known/oauth-authorization-server/omnis/api/ip-mcp",

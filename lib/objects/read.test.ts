@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { defineType, type TypeDef } from "./define"
 import { OBJECT_TYPES, OPTION_SET_MAP } from "./index"
 import { EXTERNAL_VIEWER, viewerFrom, type Viewer } from "./access"
-import { browseDetail, browseFields, browseList, browseTypes, describeType, getObject, listObjects, toColumnFilters, type EvidenceRow, type ObjectQuery, type ObjectStore, type RevisionRow, type Row } from "./read"
+import { browseDetail, browseFields, browseList, browseTypes, describeType, getObject, getRow, listObjects, queryRows, toColumnFilters, type EvidenceRow, type ObjectQuery, type ObjectStore, type RevisionRow, type Row } from "./read"
 import { nullableColumn, prismaArgs } from "./store"
 import { recordType } from "./types/record"
 import { grantDecisionType } from "./types/grant-decision"
@@ -114,7 +114,7 @@ function memoryStore(opts: { ignoreAllow?: boolean } = {}): ObjectStore {
   }
   return {
     async list(def, q) {
-      let rows = (ROWS[def.key] ?? []).filter((r) => q.filters.every((f) => ok(r, f)))
+      let rows = (ROWS[def.key] ?? []).filter((r) => q.filters.every((f) => ok(r, f)) && (!q.anyOf?.length || q.anyOf.some((f) => ok(r, f))))
       if (q.allow && !opts.ignoreAllow) rows = rows.filter((r) => q.allow!.values.includes(String(r[q.allow!.column])))
       rows = [...rows].sort((a, b) => {
         for (const o of q.orderBy) {
@@ -423,4 +423,42 @@ test("거르기 → Prisma where — 선택지는 기존 값, 날짜는 Date, is
   assert.deepEqual(allow.where, { AND: [{ visibility: { in: ["PUBLIC"] } }] })
   assert.deepEqual(toColumnFilters(orgType, [{ field: "type", op: "eq", value: "병원" }], OPTION_SET_MAP)[0].value, "HOSPITAL")
   assert.equal(toColumnFilters(recordType, undefined, OPTION_SET_MAP).length, 0)
+})
+
+// ─── 화면 읽기(queryRows · getRow) — 회의록 화면 · PDF 가 쓴다. list_objects · get_object 와 같은 권한 ───
+
+test("queryRows — 방 회의록은 그 방 참여자에게만, 미리 거르기가 틀린 저장소에서도 행마다 다시 본다", async () => {
+  for (const store of [memoryStore(), memoryStore({ ignoreAllow: true })]) {
+    const out = await queryRows({ type: "meeting" }, { viewer: member, store, types: TYPES })
+    assert.ok(!("error" in out))
+    if ("error" in out) return
+    assert.deepEqual(out.rows.map((r) => r.id), ["mt-1"])
+    const inRoom = await queryRows({ type: "meeting" }, { viewer: viewerFrom({ userId: "x", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] }), store, types: TYPES })
+    assert.ok(!("error" in inRoom) && inRoom.rows.map((r) => r.id).sort().join() === "mt-1,mt-2")
+  }
+  const gone = await queryRows({ type: "meeting" }, { ...ctx(), viewer: viewerFrom({ userId: "r", active: false, admin: true, ip: true, hr: true, roomIds: ["X"] }) })
+  assert.ok("error" in gone, "퇴사자는 유형째 없는 것과 같다")
+})
+
+test("queryRows — anyOf 는 하나라도 맞으면(OR), filters 는 모두(AND). in 상한은 부르는 쪽이 늘린다", async () => {
+  const everyoneCtx = { ...ctx(), viewer: everyone }
+  const or = await queryRows({ type: "meeting", anyOf: [{ field: "title", op: "contains", value: "방회의록" }, { field: "org_text", op: "contains", value: "기관 ZQ" }] }, everyoneCtx)
+  assert.ok(!("error" in or) && or.rows.length === 2)
+  const and = await queryRows({ type: "meeting", filters: [{ field: "kind", op: "eq", value: "internal" }], anyOf: [{ field: "message_id", op: "in", value: "msg-1,msg-2" }] }, everyoneCtx)
+  assert.ok(!("error" in and) && and.rows.map((r) => r.id).join() === "mt-2")
+  const many = Array.from({ length: 40 }, (_, i) => `m${i}`).join(",")
+  assert.ok("error" in (await queryRows({ type: "meeting", anyOf: [{ field: "message_id", op: "in", value: many }] }, everyoneCtx)))
+  assert.ok(!("error" in (await queryRows({ type: "meeting", anyOf: [{ field: "message_id", op: "in", value: many }], inMax: 300 }, everyoneCtx))))
+})
+
+test("getRow — 못 보는 회의록은 없는 것과 같은 null", async () => {
+  assert.equal(await getRow("meeting", "mt-2", ctx()), null)
+  assert.equal(await getRow("meeting", "없음", ctx()), null)
+  assert.equal((await getRow("meeting", "mt-1", ctx()))?.row.id, "mt-1")
+  assert.equal((await getRow("meeting", "mt-2", { ...ctx(), viewer: everyone }))?.row.id, "mt-2")
+})
+
+test("prismaArgs — anyOf 는 AND 안의 OR 하나로", () => {
+  const a = prismaArgs({ filters: [], allow: null, anyOf: [{ column: "title", op: "contains", value: "x", stringy: true }, { column: "orgText", op: "contains", value: "x", stringy: true }], orderBy: [], skip: 0, take: 1 })
+  assert.deepEqual(a.where, { AND: [{ OR: [{ title: { contains: "x", mode: "insensitive" } }, { orgText: { contains: "x", mode: "insensitive" } }] }] })
 })

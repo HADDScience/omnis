@@ -1,12 +1,12 @@
-// 아카이브 하위 탭 — 한 곳. PC 는 제목줄 아래 띠(components/layout/archive-nav.tsx)에 여섯 개를 다 두고,
+// 아카이브 하위 탭 — 한 곳. PC 는 제목줄 아래 띠(components/layout/archive-nav.tsx)에 일곱 개를 다 두고,
 // 폰은 아래 떠 있는 막대가 아카이브로 들어가면 하위 탭 막대로 모양을 바꾼다(components/layout/archive-tab-bar.tsx).
 // 폰 막대에는 칸이 모자라 사람마다 둘 탭을 고른다 — 그 규칙은 여기 순수 함수로. 시험: lib/archive-tabs.test.ts
 //
 // 「고정한 탭」(작업지시자 결정 2026-12-02): 폰 막대에서 고른 탭과 그 순서는 하나의 설정이다. 폰 · PC 가 같이 쓴다.
 //   저장값(User.workspaceLayout.archiveTabs)은 고정한 탭 전체 · 순서 — 폰 칸 수보다 많을 수 있다.
-//   폰 막대는 앞에서부터 칸 수만큼(normalizeSlots), PC 띠는 여섯 개 모두 — 고정한 탭을 같은 순서로 앞에, 나머지는 옅게 뒤에(pcTabs).
+//   폰 막대는 앞에서부터 칸 수만큼(normalizeSlots), PC 띠는 일곱 개 모두 — 고정한 탭을 같은 순서로 앞에, 나머지는 옅게 뒤에(pcTabs).
 
-export type ArchiveKey = "cards" | "grants" | "certs" | "nas" | "ip" | "crm"
+export type ArchiveKey = "cards" | "grants" | "certs" | "nas" | "ip" | "crm" | "meetings"
 
 export interface ArchiveItem {
   key: ArchiveKey
@@ -24,13 +24,16 @@ export const ARCHIVE_ITEMS: readonly ArchiveItem[] = [
       (p === "/omnis" || p.startsWith("/omnis/")) &&
       !p.startsWith("/omnis/nas") &&
       !p.startsWith("/omnis/grants") &&
-      !p.startsWith("/omnis/certs"),
+      !p.startsWith("/omnis/certs") &&
+      !p.startsWith("/omnis/meetings"),
   },
   { key: "grants", href: "/omnis/grants", label: "국가과제", isActive: (p) => p.startsWith("/omnis/grants") },
   { key: "certs", href: "/omnis/certs", label: "인증", isActive: (p) => p.startsWith("/omnis/certs") },
   { key: "nas", href: "/omnis/nas", label: "시놀로지", isActive: (p) => p.startsWith("/omnis/nas") },
   { key: "ip", href: "/ip", label: "지식재산권", isActive: (p) => p === "/ip" || p.startsWith("/ip/") },
   { key: "crm", href: "/crm/quotes", label: "고객·견적", isActive: (p) => p.startsWith("/crm") },
+  // 뒤에 붙인다 — 저장한 적 없는 사람의 폰 막대 기본 칸(앞에서부터)이 바뀌지 않게
+  { key: "meetings", href: "/omnis/meetings", label: "회의록", isActive: (p) => p.startsWith("/omnis/meetings") },
 ]
 
 const KEYS = ARCHIVE_ITEMS.map((i) => i.key)
@@ -106,7 +109,7 @@ export function mergeVisible(pinned: readonly ArchiveKey[], visible: readonly Ar
   return [...visible, ...tail]
 }
 
-/** PC 띠 — 여섯 개 모두. 고정한 탭을 같은 순서로 앞에, 나머지는 목록 순서로 뒤에(옅게) */
+/** PC 띠 — 일곱 개 모두. 고정한 탭을 같은 순서로 앞에, 나머지는 목록 순서로 뒤에(옅게) */
 export function pcTabs(pinned: readonly ArchiveKey[]): { key: ArchiveKey; pinned: boolean }[] {
   return [...pinned.map((key) => ({ key, pinned: true })), ...KEYS.filter((k) => !pinned.includes(k)).map((key) => ({ key, pinned: false }))]
 }
