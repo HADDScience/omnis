@@ -11,7 +11,7 @@ import { configuredRecipientIds, saveRecipientIds } from "@/lib/notify-recipient
 import { SaveBudgetSchema } from "@/lib/schemas/ai-budget"
 import { flagsWritable, loadFlags, setFlag, setPeople } from "@/lib/flags"
 import { SOURCE_LABEL, flagDef, flagValueLabel, peopleDef } from "@/lib/flags-rules"
-import { FEATURE_STATUS_LABEL, changeFeatureStatus, featureForReply, isFeatureStatus, listFeatureRequests, parseDoneNotice, submitFeatureRequest } from "@/lib/feature-requests"
+import { FEATURE_STATUS_LABEL, changeFeatureStatus, featureForReply, featureNoText, isFeatureStatus, listFeatureRequests, parseDoneNotice, submitFeatureRequest } from "@/lib/feature-requests"
 import { feedbackReply, feedbackRequest } from "@/lib/feedback"
 import { canSeeSurveyResults, loadSurveyResults } from "@/lib/ai-survey/results"
 import { isHrReviewer } from "@/lib/hr/reviewers"
@@ -421,7 +421,7 @@ const planFeedback: Planner = async (args, caller) => {
     risk: "개발 담당자에게 알림 · 메일이 갑니다. 같은 제목의 요청이 있으면 그 줄에 묶입니다.",
     run: async () => {
       const r = await submitFeatureRequest({ title: p.title, detail: p.detail, attempted: "" }, { userId: caller.userId, userName: caller.name, base: process.env.PUBLIC_URL ?? "", via })
-      return { ok: true, id: r.id, text: r.merged ? `보냈습니다 — 같은 요청에 묶였습니다(${r.count}명).` : "보냈습니다." }
+      return { ok: true, id: r.id, text: `${r.merged ? `보냈습니다 — 같은 요청에 묶였습니다(${r.count}명).` : "보냈습니다."} ${featureNoText(r.id)} — 답에 이 번호를 그대로 적으세요.` }
     },
   }
 }

@@ -107,3 +107,57 @@ export function alreadyNudged(messages: { role: string; content: unknown }[]): b
 
 /** 다시 돌려도 쓰지 않았을 때 답 끝에 붙이는 사실 한 줄 */
 export const NOTHING_WRITTEN_NOTE = "_이 답을 쓰는 동안 옴니스가 기록하거나 고친 것은 없습니다._"
+
+// ─── 개발자에게 전달한다고만 한 답(2026-12-10 노혜린 요청 8f15fec6) ─────────────────
+//
+// 「개발자에게 전달하겠습니다 · 전달할까요?」 라고 하면서 request_feature · send_feedback 을 부르지 않았다 — 요청이 어디에도 남지 않았다.
+// 쓰겠다고만 한 답과 같이 한 번 더 돌려 도구를 부르게 하고, 그래도 부르지 않았으면 「전달된 요청은 없습니다」 를 붙인다.
+// 도구를 불러 전달됐으면 결과의 요청 번호가 답에 있어야 한다 — 빠졌으면 서버가 붙인다.
+
+/** 개발자에게 넘기는 도구 */
+export const FORWARD_TOOLS: readonly string[] = ["request_feature", "send_feedback"]
+
+/** 받는 사람 — 개발자 · 개발팀 · 개발 담당 */
+const DEV = "개발(?:자|팀|\\s*담당(?:자)?)(?:분들?|님)?\\s*(?:에게|께|한테|쪽에|쪽으로)?"
+/** 넘기는 동작 — 하겠다 · 할게요 · 할까요 · 했습니다 · 드릴게요 … */
+const PASS = "(?:전달|요청|보고|건의|공유|접수|문의)\\s*(?:해\\s*)?(?:드리|하|해|드|했|드렸|할|드릴)"
+const FORWARD_RE = new RegExp(`${DEV}\\s*(?:[^\\n.。!?]{0,20}?)${PASS}`, "u")
+/** 「기능 요청을 남기겠습니다 · 올려 둘게요」 */
+const FEATURE_RE = /기능\s*요청(?:을|으로)?\s*(?:남기|남겨|남겼|올리|올려|올렸|넣|접수|보내|보냈|전달)/u
+
+/** 답 안의 「개발자에게 전달」 하는 말. 없으면 null */
+export function forwardPromise(answer: string): string | null {
+  const m = answer.match(FORWARD_RE) ?? answer.match(FEATURE_RE)
+  return m ? m[0].trim() : null
+}
+
+const NO_RE = /요청 번호 ([0-9a-f]{8})/g
+
+/** 이 실행의 도구 결과에 온 요청 번호들(전달된 것만) */
+export function forwardedNumbers(messages: { role: string; content: unknown }[]): string[] {
+  const out = new Set<string>()
+  for (const m of messages) {
+    if (m.role !== "tool") continue
+    for (const hit of JSON.stringify(m.content).matchAll(NO_RE)) out.add(hit[1])
+  }
+  return [...out]
+}
+
+/** 답에 빠진 요청 번호를 붙일 줄. 다 있으면 빈 글 */
+export function missingNumbersLine(answer: string, numbers: readonly string[]): string {
+  const missing = numbers.filter((n) => !answer.includes(n))
+  return missing.length ? `요청 번호: ${missing.join(", ")}` : ""
+}
+
+export function forwardPromiseNudge(promise: string): { role: "user"; content: string } {
+  return {
+    role: "user",
+    content:
+      `${WRITE_PROMISE_CHECK} 방금 답에 「${promise}」 라고 썼지만, 이번 요청에서 request_feature · send_feedback 을 부르지 않았습니다 — 개발자에게 간 것이 없습니다.\n` +
+      `개발자에게 넘길 일이면 지금 request_feature(없는 기능) 또는 send_feedback(문의 · 오류 · 의견)을 부르세요(확인 카드가 뜹니다). 「전달할까요?」 를 글로 묻지 마세요 — 카드가 그 물음입니다.\n` +
+      `넘길 일이 아니면 전달한다는 말을 빼고 답을 다시 쓰세요. 이 점검 글은 사용자에게 언급하지 마세요.`,
+  }
+}
+
+/** 다시 돌려도 부르지 않았을 때 답 끝에 붙이는 사실 한 줄 */
+export const NOTHING_FORWARDED_NOTE = "_이 답을 쓰는 동안 개발자에게 전달된 요청은 없습니다. 전달하려면 「개발자에게 요청해 줘」 라고 다시 말씀해 주세요._"

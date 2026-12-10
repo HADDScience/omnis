@@ -1,6 +1,10 @@
 // 묶음 1(#248) — 업무 · 프로젝트 · 채팅 방 · 알림 · 주간보고 도구 정의. 데이터만 둔다(서버 모듈을 들이지 않는다).
 // 실행은 lib/tools/plan-work.ts. 쓰기는 계획을 먼저 세운다(lib/tools/planned.ts) — MCP 는 confirm=true 일 때만 쓴다.
 import { CONFIRM_PROP } from "./planned"
+import { MEETING_FILES_MAX, MEETING_KINDS, MEETING_KIND_LABEL, MEETING_PRESS_PLANS } from "@/lib/schemas/meeting-note"
+
+/** 회의록 만들기 — 근거 글 상한 */
+export const SOURCE_MESSAGES_MAX = 30
 
 export const WORK_TOOLS = [
   // ─── 읽기 ───
@@ -143,6 +147,61 @@ export const WORK_TOOLS = [
         confirm: CONFIRM_PROP,
       },
       required: ["report"],
+    },
+  },
+  // 회의록 만들기(2026-12-10) — 실행은 lib/tools/plan-meeting.ts
+  {
+    name: "create_meeting_note",
+    description: [
+      "회의록을 만든다 — 채팅 「＋ › 회의록」 양식과 같은 칸 · 같은 검증. 채팅 글 여러 개나 이 대화 내용을 회의록으로 정리해 달라고 하면 이 도구를 쓴다.",
+      `kind: ${MEETING_KINDS.map((k) => `${k} ${MEETING_KIND_LABEL[k]}`).join(" · ")}. 작성자는 요청한 사람이다.`,
+      "source_messages 에 근거가 된 채팅 글 ID(list_chat · search_knowledge 의 글 ID)를 넣으면 회의록에 근거로 이어진다 — 내용은 그 글에서만 옮기고 지어내지 않는다.",
+      "file_ids 는 아직 글에 붙지 않은 파일(upload_file)만 회의록 글에 붙는다. 근거 글에 붙은 사진 · 파일은 근거 글로 이어진다(옮기지 않는다).",
+      "room 을 주지 않으면 전사방에 올린다(1:1 · 단톡방은 방 ID — list_rooms, 그 방 참여자만 참석자로 넣는다). 업무 스레드면 task.",
+      "date 가 근거 글 · 첨부 시각과 다르면 멈춘다 — 사용자에게 어느 날짜인지 묻고 date 를 고치거나, 사용자가 입력 날짜가 맞다고 하면 date_confirmed=true 로 다시 부른다.",
+      "부르면 바로 쓰지 않고 초안(올라갈 글 그대로)을 보여 준다 — 사용자가 확인해야 저장된다.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: [...MEETING_KINDS] },
+        title: { type: "string", description: "제목(120자 이내). 예: 「2026 startup learning day」" },
+        date: { type: "string", description: "날짜 YYYY-MM-DD(서울)" },
+        start_time: { type: "string", description: "시작 HH:MM(서울). 없으면 종일" },
+        end_time: { type: "string", description: "끝 HH:MM(서울)" },
+        place: { type: "string", description: "장소" },
+        org: { type: "string", description: "상대 기관 · 주최(내부 회의가 아닐 때)" },
+        attendees: {
+          type: "array",
+          description: "참석자. 사내 사람은 member 에 정식 이름(list_members), 바깥 사람은 name · affiliation",
+          items: {
+            type: "object",
+            properties: { member: { type: "string" }, name: { type: "string" }, affiliation: { type: "string" } },
+          },
+        },
+        agenda: {
+          type: "array",
+          description: "안건(1~30개). 행사면 세션 · 강연 하나가 안건 하나다",
+          items: {
+            type: "object",
+            properties: {
+              title: { type: "string" },
+              notes: { type: "array", items: { type: "string" }, description: "메모 줄(줄마다 500자 이내, 30줄까지)" },
+              owner: { type: "string", description: "담당 사내 사람 정식 이름(선택)" },
+            },
+            required: ["title"],
+          },
+        },
+        takeaways: { type: "string", description: "참고할 점(내부 회의가 아닐 때, 2000자 이내)" },
+        press_plan: { type: "string", enum: [...MEETING_PRESS_PLANS], description: "홈페이지 기사로 낼지 — planned 기사화 · none 안 함 · undecided 미정(기본)" },
+        room: { type: "string", description: "올릴 방 ID(list_rooms). 없으면 전사방" },
+        task: { type: "string", description: "업무 스레드에 올릴 때 — 업무 슬러그 · ID(전사방만)" },
+        source_messages: { type: "array", items: { type: "string" }, description: `근거 채팅 글 ID(${SOURCE_MESSAGES_MAX}개까지)` },
+        file_ids: { type: "array", items: { type: "string" }, description: `붙일 파일 ID — 아직 글에 붙지 않은 것(${MEETING_FILES_MAX}개까지)` },
+        date_confirmed: { type: "boolean", description: "근거 글 · 첨부 시각과 날짜가 달라도 사용자가 이 날짜가 맞다고 했을 때만 true" },
+        confirm: CONFIRM_PROP,
+      },
+      required: ["kind", "title", "date", "agenda"],
     },
   },
 ] as const

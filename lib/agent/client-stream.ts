@@ -123,6 +123,7 @@ export const TOOL_LABEL: Record<string, string> = {
   manage_notifications: "알림 정리",
   set_notification_prefs: "기기 알림 설정",
   delete_weekly_report: "주간보고 지우기",
+  create_meeting_note: "회의록 만들기",
   list_stock_moves: "재고 장부 보는 중",
   list_payments: "입금 기록 보는 중",
   list_inquiries: "홈페이지 문의 보는 중",

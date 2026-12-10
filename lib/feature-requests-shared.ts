@@ -57,3 +57,10 @@ export function parseDoneEntityId(entityId: string | null): { requestId: string;
   const link = entityId.slice(i + 1)
   return isInternalPath(link) ? { requestId: entityId.slice(0, i), link } : null
 }
+
+/**
+ * 사용자에게 알려 주는 요청 번호 — 요청 id 의 앞 8자. 관리자 목록(list_feature_requests · /settings/feature-requests)의 id 앞부분과 같다.
+ * 도구 결과는 「요청 번호 8f15fec6」 꼴로 쓴다 — 답에 번호가 빠지면 서버가 이 꼴을 찾아 덧붙인다(lib/agent/chat-approval.ts forwardedNumbers)
+ */
+export const featureRequestNo = (id: string) => id.replace(/-/g, "").slice(0, 8)
+export const featureNoText = (id: string) => `요청 번호 ${featureRequestNo(id)}`

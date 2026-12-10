@@ -525,6 +525,7 @@ async function buildMorePreview(name: string, args: Record<string, unknown>, ctx
       ...(p.warning ? { warning: p.warning } : {}),
       ...(p.problem ? { problem: p.problem } : !p.run ? { problem: "실행할 수 없는 계획입니다" } : {}),
       ...(p.confirmLabel ? { confirmLabel: p.confirmLabel } : {}),
+      ...(p.draft ? { draft: p.draft } : {}),
     }
   }
   // CRM 고치기(샘플 · 기관 · 재고 · 생산) — MCP 미리보기와 같은 계획이 카드가 된다(전 → 뒤 · 재고 변화 · 경고)

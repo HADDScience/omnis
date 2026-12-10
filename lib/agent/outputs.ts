@@ -23,7 +23,7 @@ import {
 } from "./doc-files"
 import { DraftSchema, RecordItemSchema, RecordItemsSchema, draftAsFile, evidenceSnippet, mailCopyText, type RecordItem } from "./output-rules"
 import type { AgentToolSpec, PreviewChange, WritePreview } from "./tools"
-import { findOpenFeature, parseFeatureInput, submitFeatureRequest } from "@/lib/feature-requests"
+import { featureNoText, findOpenFeature, parseFeatureInput, submitFeatureRequest } from "@/lib/feature-requests"
 import { WORKBENCH_TOOLS, WORKBENCH_TOOL_SPECS, isWorkbenchTool, workbenchPreview, executeWorkbench } from "@/lib/workbench/cards"
 
 export const OUTPUT_TOOLS = ["draft_document", "create_file", "propose_records", "request_feature", ...WORKBENCH_TOOLS] as const
@@ -134,6 +134,8 @@ const BASE_OUTPUT_SPECS: AgentToolSpec[] = [
     description:
       "옴니스에 지금 없는 기능이라 요청을 들어줄 수 없을 때, 그 기능이 필요하다는 것을 개발자에게 전달한다. " +
       "먼저 다른 도구로 할 수 있는지 확인하고, 정말 길이 없을 때만 쓴다. 무엇이 필요한지 흐리면 부르기 전에 한두 줄만 되묻는다(어디서 · 무엇을 · 왜). " +
+      "「개발자에게 전달할까요 · 전달하겠습니다」 를 글로 묻거나 약속하지 말고 이 도구를 부른다 — 확인 카드가 그 물음이다. 이 도구를 부르지 않았으면 전달했다 · 전달하겠다고 쓰지 않는다. " +
+      "전달되면 결과에 「요청 번호 xxxxxxxx」 가 온다 — 답에 그 번호를 그대로 적는다. " +
       "부르면 「이 기능이 필요하다고 개발자에게 전달할까요?」 확인 카드가 뜨고, 사용자가 [전달] 해야 저장 · 알림이 간다. 같은 요청은 서버가 하나로 묶는다." +
       WRITE_SUFFIX,
     schema: {
@@ -439,8 +441,9 @@ export async function executeOutput(name: OutputTool, args: Record<string, unkno
     })
     return {
       ok: true,
-      text: `${r.merged ? `같은 요청이 이미 있어 함께 묶었습니다(${r.count}번째).` : "개발자에게 기능 요청을 전달했습니다."} ` +
-        `개발자 알림 ${r.notified.app ? "보냄" : "받을 계정 없음"} · 메일 ${r.notified.mail ? "보냄" : "보내지 않음"}.`,
+      text: `${r.merged ? `같은 요청이 이미 있어 함께 묶었습니다(${r.count}번째).` : "개발자에게 기능 요청을 전달했습니다."} ${featureNoText(r.id)}. ` +
+        `개발자 알림 ${r.notified.app ? "보냄" : "받을 계정 없음"} · 메일 ${r.notified.mail ? "보냄" : "보내지 않음"}. ` +
+        "답에 이 요청 번호를 그대로 적으세요.",
     }
   }
 
