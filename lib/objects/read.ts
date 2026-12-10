@@ -455,3 +455,250 @@ export async function getObject(args: Record<string, unknown>, ctx: ReadCtx): Pr
   }
   return { text: out.join("\n") }
 }
+
+// ─── 화면 읽기(회사 정보 탭) ─────────────────────────────────────
+// 도구 세 개와 같은 권한 길을 지난다: visibleType(canSeeType) → canSeeRow → refShown(이웃도 canSee) → historyTokens.
+// 다른 점은 글이 아니라 칸별 값을 돌려준다는 것뿐이다. 칸은 유형 정의 그대로 빠짐없이(빈 칸도 null 로).
+// 시험: lib/objects/browse.test.ts(음성 권한 표를 이 함수로도 지난다)
+
+export interface CellValue {
+  text: string
+  /** ref 칸 — 볼 수 있는 등록 유형의 대상이면 상세로 가는 자리 */
+  ref?: { type: string; id: string }
+}
+
+export interface BrowseField {
+  key: string
+  label: string
+  dataType: FieldDef["dataType"]
+  dataTypeLabel: string
+  frame?: string
+  filterable: boolean
+  sortable: boolean
+  readOnly: boolean
+  required: boolean
+  refTypeKey?: string
+  description?: string
+  /** 선택지 칸 — 거르기에 쓰는 키와 이름표 */
+  options?: { key: string; label: string }[]
+}
+
+export interface BrowseType {
+  key: string
+  label: string
+  description: string
+  storage: string
+}
+
+/** 이 사람이 볼 수 있는 유형 — 못 보는 유형은 목록에 없다 */
+export function browseTypes(ctx: ReadCtx): BrowseType[] {
+  return typesOf(ctx)
+    .filter((t) => canSeeType(ctx.viewer, t))
+    .map((t) => ({ key: t.key, label: t.label, description: t.llmDescription, storage: t.storage }))
+}
+
+/** 유형 하나와 그 칸 — 못 보는 유형을 가리키는 칸은 칸째 뺀다(describeType 과 같다). 못 보는 유형이면 null */
+export function browseFields(ctx: ReadCtx, type: unknown): { type: BrowseType; fields: BrowseField[] } | null {
+  const def = visibleType(ctx, type)
+  if (!def) return null
+  const sets = setsOf(ctx)
+  const fields = def.fields
+    .filter((f) => {
+      const to = f.refTypeKey ? typesOf(ctx).find((t) => t.key === f.refTypeKey) : undefined
+      return !to || canSeeType(ctx.viewer, to)
+    })
+    .map((f) => ({
+      key: f.key,
+      label: f.label,
+      dataType: f.dataType,
+      dataTypeLabel: DATA_TYPE_LABEL[f.dataType],
+      ...(f.frame ? { frame: f.frame } : {}),
+      filterable: !!(f.filterable && f.column),
+      sortable: !!(f.sortable && f.column),
+      readOnly: !!f.readOnly,
+      required: !!f.required,
+      ...(f.refTypeKey ? { refTypeKey: f.refTypeKey } : {}),
+      ...(f.llmDescription ? { description: f.llmDescription } : {}),
+      ...(f.optionSetKey ? { options: (sets.get(f.optionSetKey)?.options ?? []).map((o) => ({ key: o.key, label: o.label })) } : {}),
+    }))
+  return { type: { key: def.key, label: def.label, description: def.llmDescription, storage: def.storage }, fields }
+}
+
+/** 화면에 보일 값 — 선택지는 이름표, 긴 글은 자르지 않는다(목록은 화면이 줄여 보인다) */
+function screenValue(f: FieldDef, raw: unknown, sets: ReadonlyMap<string, OptionSetDef>): string | null {
+  if (raw === null || raw === undefined || raw === "") return null
+  if (Array.isArray(raw)) {
+    if (!raw.length) return null
+    return raw.map((x) => screenValue({ ...f, dataType: f.dataType === "multi_option" ? "option" : f.dataType }, x, sets) ?? "").join(", ")
+  }
+  if ((f.dataType === "option" || f.dataType === "multi_option") && f.optionSetKey) {
+    const o = sets.get(f.optionSetKey)?.options.find((x) => x.legacyValue === raw || x.key === raw)
+    return o ? o.label : String(raw)
+  }
+  if (f.dataType === "datetime") return raw instanceof Date ? `${kstStamp(raw)} (KST)` : String(raw)
+  if (f.dataType === "longtext" || f.dataType === "text") return typeof raw === "string" ? raw : JSON.stringify(raw)
+  if (typeof raw === "object" && !(raw instanceof Date) && typeof raw !== "bigint") return JSON.stringify(raw)
+  return showValue({ ...f, maxLength: undefined }, raw, sets)
+}
+
+/** ref 칸 값 → 칸 값. 볼 수 없는 대상이면 null(칸을 비운다 — 있다는 것도 말하지 않는다) */
+async function refCell(ctx: ReadCtx, f: FieldDef, refId: string, cache: Map<string, string | null>): Promise<CellValue | null> {
+  const shown = await refShown(ctx, f, refId, cache)
+  if (shown === null) return null
+  const registered = typesOf(ctx).some((t) => t.key === f.refTypeKey)
+  const text = registered ? shown.replace(/^\[[^\]]+\]\s*/, "") || "(제목 없음)" : shown
+  return registered ? { text, ref: { type: f.refTypeKey!, id: refId } } : { text }
+}
+
+async function cellsOf(ctx: ReadCtx, def: TypeDef, row: Row, cache: Map<string, string | null>): Promise<Record<string, CellValue | null>> {
+  const sets = setsOf(ctx)
+  const out: Record<string, CellValue | null> = {}
+  for (const f of def.fields) {
+    if (!f.column) {
+      out[f.key] = null
+      continue
+    }
+    const raw = row[f.column]
+    if (f.dataType === "ref") {
+      out[f.key] = raw ? await refCell(ctx, f, String(raw), cache) : null
+      continue
+    }
+    const v = screenValue(f, raw, sets)
+    out[f.key] = v === null ? null : { text: v }
+  }
+  return out
+}
+
+export interface BrowseRow {
+  id: string
+  title: string
+  cells: Record<string, CellValue | null>
+}
+
+export type BrowseListResult =
+  | { ok: true; type: BrowseType; fields: BrowseField[]; rows: BrowseRow[]; skip: number; next: number | null; sort: { key: string; dir: "asc" | "desc" } | null }
+  | { ok: false; error: string }
+
+/**
+ * 목록 — list_objects 와 같은 입력(filters · sort · cursor · limit)과 같은 권한 길. 칸은 모두 돌려준다(fields 를 고르지 않는다).
+ * 못 보는 행은 빼고, 몇 개 뺐는지도 말하지 않는다
+ */
+export async function browseList(args: Record<string, unknown>, ctx: ReadCtx): Promise<BrowseListResult> {
+  const sets = setsOf(ctx)
+  const def = visibleType(ctx, args.type)
+  const meta = browseFields(ctx, args.type)
+  if (!def || !meta) return { ok: false, error: NO_TYPE(String(args.type ?? "")) }
+  let filters: ColumnFilter[], orderBy: ObjectQuery["orderBy"]
+  try {
+    filters = toColumnFilters(def, args.filters, sets)
+    orderBy = toOrderBy(def, args.sort)
+  } catch (e) {
+    return { ok: false, error: (e as Error).message }
+  }
+  const limit = Math.min(LIST_MAX, Math.max(1, Math.floor(Number(args.limit) || LIST_DEFAULT)))
+  const skip = Math.max(0, Math.floor(Number(args.cursor) || 0))
+  const sortField = def.fields.find((f) => f.column === orderBy[0].column && orderBy[0].column !== "id")
+  const sort = sortField ? { key: sortField.key, dir: orderBy[0].dir } : null
+  const base = { ok: true as const, type: meta.type, fields: meta.fields, skip, sort }
+
+  const visSet = def.fields.find((f) => f.frame === "visibility")?.optionSetKey
+  const allow = visibleColumnValues(def, ctx.viewer, (visSet && sets.get(visSet)?.options) || [])
+  if (allow && !allow.values.length) return { ...base, rows: [], next: null }
+
+  const rows = await ctx.store.list(def, { filters, allow, orderBy, skip, take: limit + 1 })
+  const more = rows.length > limit
+  // DB 에서 미리 걸렀어도 행마다 다시 본다 — 미리 거르기가 틀려도 새지 않게
+  const shown = rows.slice(0, limit).filter((r) => canSeeRow(ctx.viewer, def, r))
+  const t = titleField(def)
+  const cache = new Map<string, string | null>()
+  const out: BrowseRow[] = []
+  for (const r of shown) out.push({ id: String(r.id), title: String(r[t.column!] ?? "") || "(제목 없음)", cells: await cellsOf(ctx, def, r, cache) })
+  // 칸 목록에서 뺀 칸(못 보는 유형을 가리키는 ref)은 값도 돌려주지 않는다
+  const keep = new Set(meta.fields.map((f) => f.key))
+  for (const r of out) for (const k of Object.keys(r.cells)) if (!keep.has(k)) delete r.cells[k]
+  return { ...base, rows: out, next: more ? skip + limit : null }
+}
+
+export interface BrowseHistory {
+  at: string
+  author: string
+  fieldKey: string | null
+  fieldLabel: string | null
+  op: string
+  before: string | null
+  after: string | null
+}
+
+export interface BrowseEvidence {
+  fieldKey: string | null
+  fieldLabel: string | null
+  sourceKind: string
+  sourceId: string
+  quote: string | null
+  capturedAt: string
+  gone: boolean
+}
+
+export type BrowseDetailResult =
+  | {
+      ok: true
+      type: BrowseType
+      fields: BrowseField[]
+      row: BrowseRow
+      links: { key: string; label: string; toType: string; items: { id: string; label: string }[] }[]
+      history: BrowseHistory[] | null
+      evidence: BrowseEvidence[]
+    }
+  | { ok: false; error: string }
+
+/** 한 건 상세 — get_object(include: links · history · evidence) 와 같은 권한 길. 못 보는 것과 없는 것은 같은 답 */
+export async function browseDetail(args: { type: unknown; id: unknown }, ctx: ReadCtx): Promise<BrowseDetailResult> {
+  const sets = setsOf(ctx)
+  const def = visibleType(ctx, args.type)
+  const meta = browseFields(ctx, args.type)
+  if (!def || !meta) return { ok: false, error: NO_TYPE(String(args.type ?? "")) }
+  const id = typeof args.id === "string" ? args.id.trim() : ""
+  if (!id) return { ok: false, error: NOT_FOUND }
+  const raw = await ctx.store.get(def, id)
+  if (!raw || !canSeeRow(ctx.viewer, def, raw)) return { ok: false, error: NOT_FOUND }
+
+  const t = titleField(def)
+  const keep = new Set(meta.fields.map((f) => f.key))
+  const cells = await cellsOf(ctx, def, raw, new Map())
+  for (const k of Object.keys(cells)) if (!keep.has(k)) delete cells[k]
+  const row: BrowseRow = { id: String(raw.id), title: String(raw[t.column!] ?? "") || "(제목 없음)", cells }
+
+  const links: { key: string; label: string; toType: string; items: { id: string; label: string }[] }[] = []
+  for (const l of def.links ?? []) {
+    if (!l.via.startsWith("table:")) continue
+    const to = typesOf(ctx).find((x) => x.key === l.toType)
+    if (to && !canSeeType(ctx.viewer, to)) continue
+    links.push({ key: l.key, label: l.label, toType: l.toType, items: await ctx.store.linked(def, l.via, row.id) })
+  }
+
+  const label = (k: string | null) => (k ? (def.fields.find((f) => f.key === k)?.label ?? k) : null)
+  let history: BrowseHistory[] | null = null
+  if (canSee(ctx.viewer, historyTokens(def, raw))) {
+    const revs = await ctx.store.revisions(def, row.id, HISTORY_MAX)
+    history = revs.map((r) => {
+      const f = r.fieldKey ? def.fields.find((x) => x.key === r.fieldKey) : undefined
+      return {
+        at: kstStamp(r.createdAt),
+        author: r.authorKind,
+        fieldKey: r.fieldKey,
+        fieldLabel: label(r.fieldKey),
+        op: r.op,
+        before: r.op === "update" ? showStored(f, r.prevValue, sets) : null,
+        after: r.op === "update" || r.op === "create" ? (r.fieldKey ? showStored(f, r.value, sets) : null) : null,
+      }
+    })
+  }
+
+  const evs = canSee(ctx.viewer, historyTokens(def, raw)) ? await ctx.store.evidence(def, row.id, EVIDENCE_MAX) : []
+  // 근거는 원천의 범위(방 · 그룹)를 더해 하나씩 본다 — 못 보는 근거는 개수도 말하지 않는다
+  const evidence = evs
+    .filter((e) => canSee(ctx.viewer, historyTokens(def, raw, e.visibility)))
+    .map((e) => ({ fieldKey: e.fieldKey, fieldLabel: label(e.fieldKey), sourceKind: e.sourceKind, sourceId: e.sourceId, quote: e.quote, capturedAt: kstStamp(e.capturedAt), gone: !!e.goneAt }))
+
+  return { ok: true, type: meta.type, fields: meta.fields, row, links, history, evidence }
+}

@@ -74,7 +74,7 @@ export const TOUR_STOPS: readonly TourStop[] = [
     target: "resources",
     body: true,
     title: "회사의 자료는 아카이브에",
-    copy: "지식 카드 · 시놀로지 · 지식재산권 · 고객·견적이 아카이브 탭 한 곳에 모여 있어요.",
+    copy: "회사 정보 · 시놀로지 · 지식재산권 · 고객·견적이 아카이브 탭 한 곳에 모여 있어요.",
   },
   // 2판(2026-11-12, lib/onboarding-version.ts) — 최근 바뀐 화면을 못 본 사람이 있어 짧게 더했다
   {

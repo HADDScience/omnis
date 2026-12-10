@@ -19,7 +19,7 @@ export const ARCHIVE_ITEMS: readonly ArchiveItem[] = [
   {
     key: "cards",
     href: "/omnis",
-    label: "지식 카드",
+    label: "회사 정보",
     isActive: (p) =>
       (p === "/omnis" || p.startsWith("/omnis/")) &&
       !p.startsWith("/omnis/nas") &&

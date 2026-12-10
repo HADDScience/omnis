@@ -143,6 +143,8 @@ const nextConfig = {
             destination: "/omnis/:cardId",
           },
           { source: "/omnis/c/:categorySlug", destination: "/omnis/c/:categorySlug" },
+          // 회사 정보 탭의 한 건 상세 — 아래 /omnis/:path* 가 동적 라우트보다 먼저 걸려 404 가 났다
+          { source: "/omnis/types/:type/:id", destination: "/omnis/types/:type/:id" },
           { source: "/omnis/:path*", destination: "/:path*" },
           {
             source: "/.well-known/oauth-authorization-server/omnis/api/ip-mcp",

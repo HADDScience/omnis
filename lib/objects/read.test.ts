@@ -8,7 +8,7 @@ import assert from "node:assert/strict"
 import { defineType, type TypeDef } from "./define"
 import { OBJECT_TYPES, OPTION_SET_MAP } from "./index"
 import { EXTERNAL_VIEWER, viewerFrom, type Viewer } from "./access"
-import { describeType, getObject, listObjects, toColumnFilters, type EvidenceRow, type ObjectQuery, type ObjectStore, type RevisionRow, type Row } from "./read"
+import { browseDetail, browseFields, browseList, browseTypes, describeType, getObject, listObjects, toColumnFilters, type EvidenceRow, type ObjectQuery, type ObjectStore, type RevisionRow, type Row } from "./read"
 import { nullableColumn, prismaArgs } from "./store"
 import { recordType } from "./types/record"
 import { grantDecisionType } from "./types/grant-decision"
@@ -149,6 +149,18 @@ async function everything(viewer: Viewer, store = memoryStore()): Promise<string
   return out.join("\n")
 }
 
+/** 회사 정보 탭(화면 읽기)이 이 사람에게 줄 수 있는 것 전부 — 유형 목록 · 칸 · 목록(유형마다) · 상세(행마다, 연결 · 이력 · 근거) */
+async function everythingOnScreen(viewer: Viewer, store = memoryStore()): Promise<string> {
+  const ctx = { viewer, store, types: TYPES }
+  const out: unknown[] = [browseTypes(ctx)]
+  for (const t of TYPES) {
+    out.push(browseFields(ctx, t.key))
+    out.push(await browseList({ type: t.key, limit: 50 }, ctx))
+    for (const r of ROWS[t.key] ?? []) out.push(await browseDetail({ type: t.key, id: r.id }, ctx))
+  }
+  return JSON.stringify(out, (_k, v) => (typeof v === "bigint" ? v.toString() : v))
+}
+
 const ALL = ["ZQ-REC-PUB", "ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-GRANT", "ZQ-ORG", "ZQ-ORG2", "ZQ-IP", "ZQ-HR", "ZQ-ADMIN", "ZQ-ROOM", "ZQ-LINK", "ZQ-HIST", "ZQ-EV-ROOM", "ZQ-EV-PUB", "ZQ-OWNER", "ZQ-CARD", "ZQ-QUOTE", "ZQ-SHIP", "ZQ-SAMPLE", "ZQ-CONTACT", "ZQ-MEET", "ZQ-MEET-ROOM", "ZQ-STOCK", "ZQ-TAX", "ZQ-TAX-SUP", "ZQ-PAY", "ZQ-IPPROG", "ZQ-IPNOTE"]
 const has = (text: string, mark: string) => new RegExp(`${mark}(?![-A-Z0-9])`).test(text)
 
@@ -215,6 +227,52 @@ for (const c of CASES)
       else assert.ok(!has(text, m), `${c.who}: ${m} 가 샜다`)
     }
   })
+
+for (const c of CASES)
+  test(`음성 권한(회사 정보 탭) — ${c.who}`, async () => {
+    const text = await everythingOnScreen(c.viewer)
+    for (const m of ALL) {
+      if (c.sees.includes(m)) assert.ok(has(text, m), `${c.who}: 보여야 하는 ${m} 가 화면에 없다`)
+      else assert.ok(!has(text, m), `${c.who}: ${m} 가 화면으로 샜다`)
+    }
+  })
+
+test("회사 정보 탭 — 미리 거르기가 틀린 저장소여도 새지 않고, 못 보는 것과 없는 것은 같은 답", async () => {
+  const text = await everythingOnScreen(EXTERNAL_VIEWER, memoryStore({ ignoreAllow: true }))
+  for (const m of ["ZQ-REC-INT", "ZQ-REC-NOTE", "ZQ-HIST", "ZQ-EV-PUB"]) assert.ok(!has(text, m), m)
+  const ext = { viewer: EXTERNAL_VIEWER, store: memoryStore(), types: TYPES }
+  assert.deepEqual(await browseDetail({ type: "record", id: "r-int" }, ext), await browseDetail({ type: "record", id: "no-such-id" }, ext))
+  const m = { viewer: member, store: memoryStore(), types: TYPES }
+  const hidden = await browseList({ type: "t_ip_secret" }, m)
+  const none = await browseList({ type: "no_such_type" }, m)
+  assert.ok(!hidden.ok && !none.ok)
+  assert.equal(hidden.error.replace("t_ip_secret", "?"), none.error.replace("no_such_type", "?"))
+  assert.ok(!browseTypes(m).some((t) => t.key.startsWith("t_ip") || t.key.startsWith("t_hr") || t.key.startsWith("t_admin") || t.key === "t_room_note"))
+})
+
+test("회사 정보 탭 — 칸은 정의 그대로 빠짐없이, 선택지는 이름표, 거르기 · 정렬 · 쪽은 list_objects 와 같다", async () => {
+  const c = { viewer: everyone, store: memoryStore(), types: TYPES }
+  for (const t of OBJECT_TYPES) {
+    const meta = browseFields(c, t.key)!
+    assert.deepEqual(meta.fields.map((f) => f.key), t.fields.map((f) => f.key), t.key)
+    const r = await browseList({ type: t.key, limit: 50 }, c)
+    assert.ok(r.ok, t.key)
+    for (const row of r.rows) assert.deepEqual(Object.keys(row.cells).sort(), t.fields.map((f) => f.key).sort(), t.key)
+  }
+  const award = await browseList({ type: "record", filters: [{ field: "kind", op: "eq", value: "award" }] }, c)
+  const text = await listObjects({ type: "record", filters: [{ field: "kind", op: "eq", value: "award" }], limit: 50 }, c)
+  assert.ok(award.ok && "text" in text)
+  for (const row of award.rows) assert.ok(text.text.includes(`[${row.id}]`), row.id)
+  assert.equal(award.rows.length, text.text.split("\n").filter((l) => l.startsWith("- [")).length)
+  const kind = award.rows[0]?.cells.kind?.text
+  if (kind) assert.ok(!/\(/.test(kind), `선택지는 이름표만: ${kind}`)
+  const bad = await browseList({ type: "record", filters: [{ field: "no_field", op: "eq", value: "x" }] }, c)
+  assert.ok(!bad.ok && /거를 수 없는 칸/.test(bad.error))
+  const one = await browseList({ type: "record", limit: 1 }, c)
+  assert.ok(one.ok && one.next === 1)
+  const two = await browseList({ type: "record", limit: 1, cursor: "1" }, c)
+  assert.ok(two.ok && two.skip === 1 && two.rows[0]?.id !== one.rows[0]?.id)
+})
 
 test("미리 거르기가 틀린 저장소여도 행마다 다시 봐서 새지 않는다", async () => {
   const text = await everything(EXTERNAL_VIEWER, memoryStore({ ignoreAllow: true }))
