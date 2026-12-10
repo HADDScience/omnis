@@ -125,7 +125,8 @@ for (const [name, use] of [
       const row = page.locator(`[data-message-id="${target}"]`).filter({ visible: true })
       await expect(row).toHaveClass(/ring-amber-400/)
       expect(await plays(page)).toEqual([])
-      await expect(row).not.toHaveClass(/ring-amber-400/, { timeout: 3_000 })
+      // 강조는 3초 또렷하게 남는다(lib/chat-arrival.ts ARRIVAL_FLASH_MS) — 그보다 넉넉히 기다린다
+      await expect(row).not.toHaveClass(/ring-amber-400/, { timeout: 6_000 })
       await box(page).press("Enter")
       await expect(row).toHaveClass(/ring-amber-400/)
       expect(await plays(page)).toEqual([])
