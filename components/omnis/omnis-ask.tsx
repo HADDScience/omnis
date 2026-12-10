@@ -42,6 +42,7 @@ import { ThumbImage } from "@/components/chat/thumb-image"
 import { albumPhotos } from "@/lib/photo-album"
 import { PhotoAlbum } from "@/components/omnis/photo-album"
 import { SourceFactsProvider, SourceFiles, useSourceFact, useSourceFacts } from "@/components/omnis/source-files"
+import { detailHref } from "@/lib/company-info"
 /**
  * 서버가 쓰는 것과 **같은** 타입을 가져온다. 여기서 따로 선언해 두면 서버 쪽에
  * 값이 늘어났을 때 조용히 어긋나고, sourceHref 가 undefined 를 돌려주고,
@@ -96,9 +97,11 @@ function sourceHref(s: Source): string | null {
     case "PHOTO":
       // 사진 자체를 새 탭으로 연다 — 찾던 것이 사진이다
       return apiUrl(`/api/files/${s.sourceId}/raw`)
-    case "OBJECT":
-      // 옴니스 코어 대상(연혁 · 국가과제 · 기관 …) — 유형마다 열 화면이 달라 아직 잇지 않는다. 제목 · 근거 번호만 보인다
-      return null
+    case "OBJECT": {
+      // 옴니스 코어 대상(연혁 · 국가과제 · 기관 …) — 회사 정보 탭의 한 건 상세로 연다(권한은 그 화면이 다시 본다). sourceId 는 "<유형>:<id>"
+      const at = s.sourceId.indexOf(":")
+      return at > 0 ? detailHref(s.sourceId.slice(0, at), s.sourceId.slice(at + 1)) : null
+    }
     default:
       // 위 case 가 하나라도 빠지면 여기서 컴파일이 깨진다 — 흰 화면 대신
       // 빌드가 먼저 막힌다. 런타임에 모르는 값이 와도 null 이라 안전하다.
@@ -190,15 +193,18 @@ function Citation({ num, source }: { num: string; source?: Source }) {
   )
 }
 
-/** 마크다운 표는 react-spreadsheet 읽기 전용 그리드로 렌더 */
-const tableComponent: Components["table"] = ({ node, children }) => {
-  const parsed = node ? parseHastTable(node as unknown as HNode) : null
-  if (!parsed || (parsed.headers.length === 0 && parsed.rows.length === 0)) {
-    return <table>{children}</table>
+/** 마크다운 표는 react-spreadsheet 읽기 전용 그리드로 렌더. 칸 안의 「[3]」 은 누르는 근거 번호로 그린다(행마다 근거) */
+const tableComponent =
+  (renderValue: (value: string) => ReactNode): Components["table"] =>
+  // eslint-disable-next-line react/display-name
+  ({ node, children }) => {
+    const parsed = node ? parseHastTable(node as unknown as HNode) : null
+    if (!parsed || (parsed.headers.length === 0 && parsed.rows.length === 0)) {
+      return <table>{children}</table>
+    }
+    // 칸을 끌어 고르고 Ctrl/⌘+C 하면 표 그대로 복사된다(./copyable-sheet.tsx)
+    return <CopyableSheet headers={parsed.headers} rows={parsed.rows} className="my-2" renderValue={renderValue} />
   }
-  // 칸을 끌어 고르고 Ctrl/⌘+C 하면 표 그대로 복사된다(./copyable-sheet.tsx)
-  return <CopyableSheet headers={parsed.headers} rows={parsed.rows} className="my-2" />
-}
 
 /**
  * 모델은 줄바꿈 한 번으로 줄을 나눠 쓴다(「**관리번호:** …⏎**현재 단계:** …」). 마크다운은 이것을 한 문단으로
@@ -292,7 +298,7 @@ function buildMarkdownComponents(sources: Source[]): Components {
     h4: ({ children }) => <h4>{decorate(children)}</h4>,
     td: ({ children }) => <td>{decorate(children)}</td>,
     th: ({ children }) => <th>{decorate(children)}</th>,
-    table: tableComponent,
+    table: tableComponent((value) => decorateText(value, 0)),
   }
 }
 

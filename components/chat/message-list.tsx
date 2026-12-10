@@ -34,7 +34,7 @@ import { useRoomDownload } from "@/components/messenger/room-download-context"
 import { startRoomDownload } from "@/lib/room-download/client"
 import { safeInlineType } from "@/lib/file-serving"
 import { isLargeUpload } from "@/lib/large-upload/rules"
-import { ARRIVAL_FLASH_MS, arrivalEffects, playArrival } from "@/lib/chat-arrival"
+import { ARRIVAL_FADE_MS, ARRIVAL_FLASH_MS, arrivalEffects, playArrival } from "@/lib/chat-arrival"
 import { SwipeReply } from "./swipe-reply"
 import { kakaoMissingAttachment, missingAttachmentRest } from "@/lib/kakao-placeholder"
 import { MissingAttachmentTile } from "@/components/chat/missing-attachment"
@@ -218,6 +218,8 @@ export function MessageList({
   const arrivalFrameRef = useRef(0)
   useEffect(() => () => cancelAnimationFrame(arrivalFrameRef.current), [])
   const [flashId, setFlashId] = useState<string | null>(null)
+  // 강조가 사라지는 중 — 색을 걷되 transition 으로 천천히
+  const [flashFading, setFlashFading] = useState(false)
 
   // 이전 메시지(prepend)면 스크롤 위치 유지, 그 외(새 메시지·초기 로드)는 맨 아래로
   useLayoutEffect(() => {
@@ -345,8 +347,16 @@ export function MessageList({
 
   useEffect(() => {
     if (!flashId) return
-    const timer = setTimeout(() => setFlashId(null), ARRIVAL_FLASH_MS)
-    return () => clearTimeout(timer)
+    setFlashFading(false)
+    const fade = setTimeout(() => setFlashFading(true), ARRIVAL_FLASH_MS)
+    const done = setTimeout(() => {
+      setFlashId(null)
+      setFlashFading(false)
+    }, ARRIVAL_FLASH_MS + ARRIVAL_FADE_MS)
+    return () => {
+      clearTimeout(fade)
+      clearTimeout(done)
+    }
   }, [flashId, highlight])
 
   // 사진은 받은 뒤에야 높이가 정해진다 — 맨 아래에 있었으면 늘어난 만큼 따라간다.
@@ -515,7 +525,7 @@ export function MessageList({
                 data-message-id={msg.id}
                 className={`group/msg flex gap-2.5 rounded-lg transition-colors duration-700 in-data-[messenger]:gap-3 max-md:in-data-[messenger]:gap-[8px] motion-reduce:transition-none ${mine ? "flex-row-reverse" : ""} ${
                   row.groupStart ? "mt-3 in-data-[messenger]:mt-5 max-md:in-data-[messenger]:mt-[12px]" : "mt-0.5 in-data-[messenger]:mt-1 max-md:in-data-[messenger]:mt-[6px]"
-                } ${fresh ? MESSAGE_ENTER : ""} ${selectionMode ? "cursor-pointer" : ""} ${isSelected ? "bg-primary/5 ring-1 ring-primary/20 p-1" : ""} ${flashing ? "bg-amber-200/50 ring-2 ring-amber-400/60 dark:bg-amber-400/15" : ""}`}
+                } ${fresh ? MESSAGE_ENTER : ""} ${selectionMode ? "cursor-pointer" : ""} ${isSelected ? "bg-primary/5 ring-1 ring-primary/20 p-1" : ""} ${flashing ? (flashFading ? "transition-[background-color,box-shadow] duration-[1200ms] ease-out" : "bg-amber-200/50 ring-2 ring-amber-400/60 dark:bg-amber-400/15") : ""}`}
                 onClick={selectionMode ? () => onToggleSelect?.(msg.id) : undefined}
                 {...longPress.bind(msg.id, !selectionMode && !pending && !msg.deletedAt && editingId !== msg.id)}
               >
