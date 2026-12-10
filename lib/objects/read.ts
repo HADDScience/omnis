@@ -66,6 +66,63 @@ export interface ObjectStore {
   evidence(def: TypeDef, id: string, take: number): Promise<EvidenceRow[]>
   /** table:<표> 연결의 상대 — 이름표만 */
   linked(def: TypeDef, via: string, id: string): Promise<{ id: string; label: string }[]>
+  /**
+   * 이름 — 등록 전 유형(card_category · task · project · product)과 사람(member) · 방(room) · 지식재산권 대상(trademark · patent)의 id → 이름.
+   * 못 찾은 id 는 빠진다. 없으면(시험 저장소) 이름을 풀지 않는다
+   */
+  names?(kind: NameKind, ids: string[]): Promise<Map<string, string>>
+}
+
+/** 이름을 풀 수 있는 대상 */
+export type NameKind = "member" | "room" | "task" | "project" | "card_category" | "product" | "trademark" | "patent"
+const NAME_KINDS: ReadonlySet<string> = new Set<NameKind>(["member", "room", "task", "project", "card_category", "product", "trademark", "patent"])
+
+/**
+ * 유형 정의에 ref 로 적지 않은 글 칸 중 다른 대상의 id 를 담은 칸 — 이름을 풀 곳.
+ * 유형 정의(코드 정본)를 고치면 정의 버전이 바뀌므로, 읽기 층에서만 안다. 행마다 다르면 함수(지식재산권 대상은 종류 칸을 본다)
+ */
+const TEXT_ID_FIELDS: Record<string, NameKind | ((row: Row) => NameKind | null)> = {
+  "meeting.room_id": "room",
+  "meeting.task_id": "task",
+  "ip_progress.entity_id": (row) => (row.entity_kind === "trademark" || row.entity_kind === "patent" ? row.entity_kind : null),
+}
+
+/**
+ * 이 칸 값이 가리키는 대상의 이름 종류 — 사람 칸, 등록 전 유형을 가리키는 ref 칸, TEXT_ID_FIELDS. 아니면 null.
+ * 등록한 유형을 가리키는 ref 는 여기서 풀지 않는다(refShown 이 그 대상의 canSee 를 지나 제목을 읽는다)
+ */
+export function nameKindOf(ctx: Pick<ReadCtx, "types">, def: TypeDef, f: FieldDef, row: Row): NameKind | null {
+  if (f.dataType === "person") return "member"
+  if (f.dataType === "ref") {
+    const registered = (ctx.types ?? OBJECT_TYPES).some((t) => t.key === f.refTypeKey)
+    return !registered && f.refTypeKey && NAME_KINDS.has(f.refTypeKey) ? (f.refTypeKey as NameKind) : null
+  }
+  const src = TEXT_ID_FIELDS[`${def.key}.${f.key}`]
+  return typeof src === "function" ? src(row) : (src ?? null)
+}
+
+/** 이름 표 — 「종류:id」 → 이름. 한 번 부를 때 같은 종류를 모아 한 번에 읽는다 */
+type Names = Map<string, string>
+
+async function loadNames(ctx: ReadCtx, def: TypeDef, rows: Row[]): Promise<Names> {
+  const out: Names = new Map()
+  if (!ctx.store.names) return out
+  const want = new Map<NameKind, Set<string>>()
+  for (const row of rows)
+    for (const f of def.fields) {
+      if (!f.column) continue
+      const raw = row[f.column]
+      if (raw === null || raw === undefined || raw === "") continue
+      const kind = nameKindOf(ctx, def, f, row)
+      if (!kind) continue
+      if (!want.has(kind)) want.set(kind, new Set())
+      want.get(kind)!.add(String(raw))
+    }
+  for (const [kind, ids] of want) {
+    const got = await ctx.store.names(kind, [...ids])
+    for (const [id, name] of got) out.set(`${kind}:${id}`, name)
+  }
+  return out
 }
 
 export interface ReadCtx {
@@ -317,13 +374,15 @@ function listFields(def: TypeDef, want: unknown): FieldDef[] {
  * ref 칸 값 → 보일 글. 등록한 유형이면 그 대상도 canSee 를 지나야 「[유형:id] 제목」 으로 보이고, 못 보면 null(칸째 뺀다).
  * 등록 전 유형(PLANNED_TYPES)은 「유형:id」 만. cache 는 한 번 부를 때 같은 대상을 다시 읽지 않게(목록 50줄이 같은 기관을 가리킬 때)
  */
-async function refShown(ctx: ReadCtx, f: FieldDef, refId: string, cache?: Map<string, string | null>): Promise<string | null> {
+async function refShown(ctx: ReadCtx, f: FieldDef, refId: string, cache?: Map<string, string | null>, names?: Names): Promise<string | null> {
   const key = `${f.refTypeKey}:${refId}`
   if (cache?.has(key)) return cache.get(key)!
   const refDef = typesOf(ctx).find((x) => x.key === f.refTypeKey)
   let shown: string | null
-  if (!refDef) shown = key
-  else if (!canSeeType(ctx.viewer, refDef)) shown = null
+  if (!refDef) {
+    const name = names?.get(key)
+    shown = name ? `[${key}] ${name}` : key
+  } else if (!canSeeType(ctx.viewer, refDef)) shown = null
   else {
     const n = await ctx.store.get(refDef, refId)
     shown = n && canSeeRow(ctx.viewer, refDef, n) ? `[${key}] ${String(n[titleField(refDef).column!] ?? "")}` : null
@@ -332,12 +391,28 @@ async function refShown(ctx: ReadCtx, f: FieldDef, refId: string, cache?: Map<st
   return shown
 }
 
-async function line(ctx: ReadCtx, def: TypeDef, row: Row, fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>, cache: Map<string, string | null>): Promise<string> {
+/** 사람 · 방 · 업무 같은 id 칸 → 「이름 [종류:id]」(도구 글 — id 는 거르기에 다시 쓴다). 이름을 못 찾으면 id 만 */
+function namedText(ctx: ReadCtx, def: TypeDef, f: FieldDef, row: Row, names: Names): string | null {
+  const raw = row[f.column!]
+  if (raw === null || raw === undefined || raw === "") return null
+  const kind = nameKindOf(ctx, def, f, row)
+  const name = kind ? names.get(`${kind}:${String(raw)}`) : undefined
+  return name ? `${name} [${kind}:${String(raw)}]` : String(raw)
+}
+
+async function line(ctx: ReadCtx, def: TypeDef, row: Row, fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>, cache: Map<string, string | null>, names: Names): Promise<string> {
   const t = titleField(def)
   const bits: string[] = []
   for (const f of fields) {
     const raw = row[f.column!]
-    const v = f.dataType === "ref" ? (raw ? await refShown(ctx, f, String(raw), cache) : null) : showValue(f, raw, sets)
+    const v =
+      f.dataType === "ref"
+        ? raw
+          ? await refShown(ctx, f, String(raw), cache, names)
+          : null
+        : nameKindOf(ctx, def, f, row)
+          ? namedText(ctx, def, f, row, names)
+          : showValue(f, raw, sets)
     if (v !== null) bits.push(`${f.key}: ${v}`)
   }
   return `- [${String(row.id)}] ${String(row[t.column!] ?? "(제목 없음)")}${bits.length ? ` · ${bits.join(" · ")}` : ""}`
@@ -345,8 +420,9 @@ async function line(ctx: ReadCtx, def: TypeDef, row: Row, fields: FieldDef[], se
 
 async function linesOf(ctx: ReadCtx, def: TypeDef, rows: Row[], fields: FieldDef[], sets: ReadonlyMap<string, OptionSetDef>): Promise<string[]> {
   const cache = new Map<string, string | null>()
+  const names = await loadNames(ctx, def, rows)
   const out: string[] = []
-  for (const r of rows) out.push(await line(ctx, def, r, fields, sets, cache))
+  for (const r of rows) out.push(await line(ctx, def, r, fields, sets, cache, names))
   return out
 }
 
@@ -463,18 +539,19 @@ export async function getObject(args: Record<string, unknown>, ctx: ReadCtx): Pr
   if (!row || !canSeeRow(ctx.viewer, def, row)) return { error: NOT_FOUND }
 
   const t = titleField(def)
+  const names = await loadNames(ctx, def, [row])
   const out = [`${def.label}(${def.key}) [${String(row.id)}] ${String(row[t.column!] ?? "")}`]
   for (const f of def.fields) {
     if (f === t || !f.column) continue
     if (f.dataType === "ref") continue // 아래 「이웃」 에서 권한을 지나 보인다
-    const v = showValue(f, row[f.column], sets)
+    const v = nameKindOf(ctx, def, f, row) ? namedText(ctx, def, f, row, names) : showValue(f, row[f.column], sets)
     if (v !== null) out.push(`${f.key} · ${f.label}: ${v}`)
   }
 
   // 이웃 — ref 칸이 가리키는 대상. 등록한 유형이면 그 대상도 canSee 를 지나야 보인다. 못 보면 칸째 뺀다
   const refs = def.fields.filter((f) => f.dataType === "ref" && f.column && row[f.column])
   for (const f of refs) {
-    const v = await refShown(ctx, f, String(row[f.column!]))
+    const v = await refShown(ctx, f, String(row[f.column!]), undefined, names)
     if (v !== null) out.push(`${f.key} · ${f.label}: ${v}`)
   }
 
@@ -599,15 +676,19 @@ function screenValue(f: FieldDef, raw: unknown, sets: ReadonlyMap<string, Option
 }
 
 /** ref 칸 값 → 칸 값. 볼 수 없는 대상이면 null(칸을 비운다 — 있다는 것도 말하지 않는다) */
-async function refCell(ctx: ReadCtx, f: FieldDef, refId: string, cache: Map<string, string | null>): Promise<CellValue | null> {
-  const shown = await refShown(ctx, f, refId, cache)
+/** 이름을 못 찾은 대상 — 화면에는 id 를 보이지 않는다(지워진 사람 · 방 등) */
+export const UNKNOWN_NAME = "(알 수 없음)"
+
+async function refCell(ctx: ReadCtx, f: FieldDef, refId: string, cache: Map<string, string | null>, names: Names): Promise<CellValue | null> {
+  const shown = await refShown(ctx, f, refId, cache, names)
   if (shown === null) return null
   const registered = typesOf(ctx).some((t) => t.key === f.refTypeKey)
-  const text = registered ? shown.replace(/^\[[^\]]+\]\s*/, "") || "(제목 없음)" : shown
-  return registered ? { text, ref: { type: f.refTypeKey!, id: refId } } : { text }
+  if (registered) return { text: shown.replace(/^\[[^\]]+\]\s*/, "") || "(제목 없음)", ref: { type: f.refTypeKey!, id: refId } }
+  // 등록 전 유형 — 이름을 풀었으면 이름만, 못 풀면 「알 수 없음」(날 id 를 보이지 않는다)
+  return { text: names.get(`${f.refTypeKey}:${refId}`) ?? (ctx.store.names ? UNKNOWN_NAME : shown) }
 }
 
-async function cellsOf(ctx: ReadCtx, def: TypeDef, row: Row, cache: Map<string, string | null>): Promise<Record<string, CellValue | null>> {
+async function cellsOf(ctx: ReadCtx, def: TypeDef, row: Row, cache: Map<string, string | null>, names: Names): Promise<Record<string, CellValue | null>> {
   const sets = setsOf(ctx)
   const out: Record<string, CellValue | null> = {}
   for (const f of def.fields) {
@@ -617,7 +698,12 @@ async function cellsOf(ctx: ReadCtx, def: TypeDef, row: Row, cache: Map<string, 
     }
     const raw = row[f.column]
     if (f.dataType === "ref") {
-      out[f.key] = raw ? await refCell(ctx, f, String(raw), cache) : null
+      out[f.key] = raw ? await refCell(ctx, f, String(raw), cache, names) : null
+      continue
+    }
+    const kind = nameKindOf(ctx, def, f, row)
+    if (kind && raw !== null && raw !== undefined && raw !== "") {
+      out[f.key] = { text: names.get(`${kind}:${String(raw)}`) ?? (ctx.store.names ? UNKNOWN_NAME : String(raw)) }
       continue
     }
     const v = screenValue(f, raw, sets)
@@ -668,8 +754,9 @@ export async function browseList(args: Record<string, unknown>, ctx: ReadCtx): P
   const shown = rows.slice(0, limit).filter((r) => canSeeRow(ctx.viewer, def, r))
   const t = titleField(def)
   const cache = new Map<string, string | null>()
+  const names = await loadNames(ctx, def, shown)
   const out: BrowseRow[] = []
-  for (const r of shown) out.push({ id: String(r.id), title: String(r[t.column!] ?? "") || "(제목 없음)", cells: await cellsOf(ctx, def, r, cache) })
+  for (const r of shown) out.push({ id: String(r.id), title: String(r[t.column!] ?? "") || "(제목 없음)", cells: await cellsOf(ctx, def, r, cache, names) })
   // 칸 목록에서 뺀 칸(못 보는 유형을 가리키는 ref)은 값도 돌려주지 않는다
   const keep = new Set(meta.fields.map((f) => f.key))
   for (const r of out) for (const k of Object.keys(r.cells)) if (!keep.has(k)) delete r.cells[k]
@@ -721,7 +808,7 @@ export async function browseDetail(args: { type: unknown; id: unknown }, ctx: Re
 
   const t = titleField(def)
   const keep = new Set(meta.fields.map((f) => f.key))
-  const cells = await cellsOf(ctx, def, raw, new Map())
+  const cells = await cellsOf(ctx, def, raw, new Map(), await loadNames(ctx, def, [raw]))
   for (const k of Object.keys(cells)) if (!keep.has(k)) delete cells[k]
   const row: BrowseRow = { id: String(raw.id), title: String(raw[t.column!] ?? "") || "(제목 없음)", cells }
 

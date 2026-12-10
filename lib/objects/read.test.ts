@@ -462,3 +462,85 @@ test("prismaArgs — anyOf 는 AND 안의 OR 하나로", () => {
   const a = prismaArgs({ filters: [], allow: null, anyOf: [{ column: "title", op: "contains", value: "x", stringy: true }, { column: "orgText", op: "contains", value: "x", stringy: true }], orderBy: [], skip: 0, take: 1 })
   assert.deepEqual(a.where, { AND: [{ OR: [{ title: { contains: "x", mode: "insensitive" } }, { orgText: { contains: "x", mode: "insensitive" } }] }] })
 })
+
+// ─── 이름 풀기 — 다른 대상을 가리키는 칸은 id 대신 이름(2026-12-10, 회사 정보 탭 후속) ───
+const NAMES: Record<string, Record<string, string>> = {
+  member: { a: "작성자 ZQ-NAME-A", x: "방사람 ZQ-NAME-X", u9: "고친사람 ZQ-NAME-U9" },
+  room: { "default-room": "전체 ZQ-ROOM-DEFAULT", X: "방X이름 ZQ-ROOM-X" },
+  card_category: { "cat-1": "제품 ZQ-CAT" },
+  product: { "pr-1": "애드젤 ZQ-PRODUCT" },
+  project: { "p-1": "과제 ZQ-PROJECT" },
+  trademark: { "TM-99": "상표 ZQ-TM" },
+}
+function namedStore(asked: string[] = []): ObjectStore {
+  const base = memoryStore()
+  return {
+    ...base,
+    async names(kind, ids) {
+      for (const id of ids) asked.push(`${kind}:${id}`)
+      return new Map(ids.flatMap((id) => (NAMES[kind]?.[id] ? [[id, NAMES[kind][id]] as [string, string]] : [])))
+    },
+  }
+}
+const withUpdater = (rows: Row[]) => rows.map((r) => ({ ...r, updatedById: "u9" }))
+
+test("이름 — 회사 정보 표: 지식 카드 분류 · 고친 사람이 id 가 아니라 이름이다", async () => {
+  const saved = ROWS.card
+  ROWS.card = withUpdater(saved)
+  try {
+    const r = await browseList({ type: "card" }, { viewer: member, store: namedStore(), types: TYPES })
+    assert.ok(r.ok)
+    const c = r.rows[0].cells
+    assert.equal(c.category?.text, "제품 ZQ-CAT")
+    assert.equal(c.updated_by?.text, "고친사람 ZQ-NAME-U9")
+    assert.doesNotMatch(JSON.stringify(r.rows), /cat-1|"u9"|card_category:/)
+  } finally {
+    ROWS.card = saved
+  }
+})
+
+test("이름 — 상세 · 도구 글도 이름. 도구 글은 거르기에 쓸 id 를 괄호로 남긴다", async () => {
+  const d1 = await browseDetail({ type: "meeting", id: "mt-1" }, { viewer: member, store: namedStore(), types: TYPES })
+  assert.ok(d1.ok)
+  assert.equal(d1.row.cells.author?.text, "작성자 ZQ-NAME-A")
+  assert.equal(d1.row.cells.room_id?.text, "전체 ZQ-ROOM-DEFAULT")
+  const g = await getObject({ type: "shipment", id: "sh-1" }, { viewer: member, store: namedStore(), types: TYPES })
+  assert.ok("text" in g)
+  assert.match(g.text, /product · 제품: \[product:pr-1\] 애드젤 ZQ-PRODUCT/)
+  const l = await listObjects({ type: "meeting", fields: ["author"] }, { viewer: member, store: namedStore(), types: TYPES })
+  assert.ok("text" in l)
+  assert.match(l.text, /author: 작성자 ZQ-NAME-A \[member:a\]/)
+})
+
+test("이름 — 지식재산권 대상은 종류 칸을 보고 상표 · 특허 이름을 찾는다", async () => {
+  const asked: string[] = []
+  const r = await browseList({ type: "ip_progress" }, { viewer: everyone, store: namedStore(asked), types: TYPES })
+  assert.ok(r.ok)
+  assert.equal(r.rows.length, 1)
+  assert.equal(r.rows[0].cells.entity_id?.text, "상표 ZQ-TM")
+  assert.deepEqual(asked, ["trademark:TM-99"])
+})
+
+test("이름 — 못 찾은 대상은 「알 수 없음」, 화면에 날 id 를 보이지 않는다", async () => {
+  const saved = ROWS.card
+  ROWS.card = saved.map((r) => ({ ...r, categoryId: "gone-cat", updatedById: "gone-user" }))
+  try {
+    const r = await browseList({ type: "card" }, { viewer: member, store: namedStore(), types: TYPES })
+    assert.ok(r.ok)
+    assert.equal(r.rows[0].cells.category?.text, "(알 수 없음)")
+    assert.equal(r.rows[0].cells.updated_by?.text, "(알 수 없음)")
+  } finally {
+    ROWS.card = saved
+  }
+})
+
+test("거부 — 이름은 볼 수 있는 행의 칸 값만 찾는다(못 보는 방 회의록의 사람 · 방은 묻지도 않는다)", async () => {
+  const asked: string[] = []
+  const r = await browseList({ type: "meeting" }, { viewer: member, store: namedStore(asked), types: TYPES })
+  assert.ok(r.ok)
+  assert.deepEqual(r.rows.map((x) => x.id), ["mt-1"])
+  assert.ok(!asked.includes("room:X") && !asked.includes("member:x"), asked.join(","))
+  const d2 = await browseDetail({ type: "meeting", id: "mt-2" }, { viewer: member, store: namedStore(asked), types: TYPES })
+  assert.equal(d2.ok, false)
+  assert.ok(!asked.includes("room:X"))
+})
