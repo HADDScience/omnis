@@ -27,3 +27,13 @@ test("1초 안팎으로 한 번 튕기고 제자리에서 끝난다", () => {
   assert.equal(ARRIVAL_KEYFRAMES.at(0)?.transform, "translateY(0)")
   assert.equal(ARRIVAL_KEYFRAMES.at(-1)?.transform, "translateY(0)")
 })
+
+test("근거로 온 글 강조 — 3초는 또렷하게, 그 뒤 천천히 사라진다", async () => {
+  const { flashPhase, ARRIVAL_FLASH_MS, ARRIVAL_FADE_MS } = await import("./chat-arrival")
+  assert.ok(ARRIVAL_FLASH_MS >= 3000)
+  assert.ok(ARRIVAL_FADE_MS >= 800)
+  assert.equal(flashPhase(0), "on")
+  assert.equal(flashPhase(2999), "on")
+  assert.equal(flashPhase(ARRIVAL_FLASH_MS), "fade")
+  assert.equal(flashPhase(ARRIVAL_FLASH_MS + ARRIVAL_FADE_MS), "off")
+})

@@ -5,7 +5,7 @@ import { checkSearchTypes, PRE_SEARCH_BUDGET_MS, PRE_SEARCH_LIMIT, processBefore
 import { EXTERNAL_VIEWER, intersectViewers, viewerFrom } from "./access"
 import { defineType } from "./define"
 import { OBJECT_TYPES } from "./index"
-import { chunkScope } from "../embeddings"
+import { chunkScopeParams } from "../embeddings"
 
 const member = viewerFrom({ userId: "m", active: true, admin: false, ip: false, hr: false, roomIds: ["a"] })
 const ipType = defineType({ ...OBJECT_TYPES[0], key: "t_ip_only", visibilityPolicy: "fixed", visibilityFixed: ["group:ip"], fields: OBJECT_TYPES[0].fields.filter((f) => f.frame !== "visibility") })
@@ -22,21 +22,29 @@ test("types — 등록 · 볼 수 있는 유형만, 못 보는 유형은 없는 
   assert.match(checkSearchTypes("record", member).error!, /배열/)
 })
 
-test("검색 SQL 범위 — 기본은 OBJECT 없이, types 는 OBJECT · typeKey 로, visibleTo 는 <@", () => {
-  const sql = (o: Parameters<typeof chunkScope>[0]) => {
-    const s = chunkScope(o)
-    return { text: s.sql.replace(/\s+/g, " "), values: s.values }
-  }
-  const base = sql({})
-  assert.match(base.text, /"source" = ANY\(\?::"EmbeddingSource"\[\]\) OR FALSE/)
-  assert.ok(!(base.values[0] as string[]).includes("OBJECT"))
-  assert.doesNotMatch(base.text, /visibility/)
-  const typed = sql({ types: ["record"] })
-  assert.match(typed.text, /\(FALSE OR \("source" = 'OBJECT'::"EmbeddingSource" AND "typeKey" = ANY\(\?::text\[\]\)\)\)/)
-  const both = sql({ sources: ["TASK", "OBJECT"], types: ["org"], visibleTo: ["internal"] })
-  assert.deepEqual(both.values[0], ["TASK"]) // sources 의 OBJECT 는 버린다 — OBJECT 는 types 로만
-  assert.match(both.text, /AND "visibility" <@ \?::text\[\]/)
-  assert.deepEqual(both.values.at(-1), ["internal"])
+test("검색 범위 값 — 기본은 OBJECT 없이, types 는 OBJECT · typeKey 로, visibleTo 는 <@ 로 넘긴다", () => {
+  const base = chunkScopeParams({})
+  assert.ok(base.sources.length > 0 && !base.sources.includes("OBJECT"))
+  assert.deepEqual(base.types, [])
+  assert.equal(base.visibleTo, null)
+  const typed = chunkScopeParams({ types: ["record"] })
+  assert.deepEqual(typed.sources, []) // types 만 주면 다른 원천은 고르지 않는다
+  assert.deepEqual(typed.types, ["record"])
+  const both = chunkScopeParams({ sources: ["TASK", "OBJECT"], types: ["org"], visibleTo: ["internal"] })
+  assert.deepEqual(both.sources, ["TASK"]) // sources 의 OBJECT 는 버린다 — OBJECT 는 types 로만
+  assert.deepEqual(both.types, ["org"])
+  assert.deepEqual(both.visibleTo, ["internal"])
+  assert.equal(base.intern, null)
+  const scope = { taskIds: new Set(["t1"]), rootTaskIds: new Set(["t1"]), cardIds: new Set(["c1"]), roomIds: new Set(["r1"]) }
+  const intern = chunkScopeParams({ intern: { userId: "i", scope: scope as never } })
+  assert.deepEqual(intern.intern, { tasks: ["t1"], cards: ["c1"], rooms: ["r1"] })
+})
+
+test("검색 SQL — next dev 에서 jsonb 로 바인딩되는 SQL 조각(Prisma.sql · join · empty)을 쓰지 않는다", async () => {
+  const { readFileSync } = await import("node:fs")
+  const src = readFileSync("lib/embeddings.ts", "utf8")
+  const body = src.slice(src.indexOf("export async function retrieveContext"), src.indexOf("const FOLLOW_UP_DAYS"))
+  assert.doesNotMatch(body, /Prisma\.(sql|join|empty|raw)/)
 })
 
 test("검색 직전 처리 — 50건 · 2초, 늦으면 기다리지 않고, 실패해도 던지지 않는다", async () => {

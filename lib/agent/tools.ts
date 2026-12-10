@@ -24,6 +24,8 @@ import { sectionToText } from "@/lib/embeddings"
 import type { Caller } from "@/lib/omnis-mcp"
 import { AGENT_READ_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, legacyDescription, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
 import { READ_CONVERSATION_SPEC, readConversation } from "./conversation"
+import { ROW_SOURCE_NOTE, ROW_SOURCE_TOOLS, attachRowSources, rowIdsOf, type RowEvidence } from "./row-sources"
+import { canSee } from "@/lib/objects/access"
 import { format } from "date-fns"
 import { isIntern, principalFor } from "@/lib/access/principal"
 import { internAgentToolAllowed } from "@/lib/access/intern-policy"
@@ -205,8 +207,45 @@ export async function runReadTool(
   // read_file 의 내려받기 링크(PDF · 워드 등)가 이 주소로 만들어진다
   const r = await runTool(name, args, caller, { base: appBase() })
   if ("error" in r) return { text: `오류: ${r.error}`, sources }
+  // 회사 기록 목록 — 줄마다 근거 번호(원래 채팅 글, 없으면 그 기록 상세)
+  if (ROW_SOURCE_TOOLS[name] && !("image" in r)) {
+    const ids = rowIdsOf(r.text)
+    if (ids.length) {
+      const found = await rowEvidence(ROW_SOURCE_TOOLS[name].typeKey, ids, caller)
+      const numbered = attachRowSources(name, r.text, sources, found)
+      return { text: `${ROW_SOURCE_NOTE}\n${numbered.text}`, sources: numbered.sources }
+    }
+  }
   // 이미지 파일은 MCP 에서는 이미지로 가지만 도구 결과는 글만 받는다 — 화면에서 열어 보라고 적는다
   return { text: "image" in r ? `${r.text}\n\n이미지 파일입니다. 여기서는 그림을 볼 수 없어 이름 · 크기만 알려 줍니다 — 업무 첨부에서 열어 보세요.` : r.text, sources }
+}
+
+/**
+ * 기록 id → 근거. 그 기록의 Evidence 중 보는 사람이 볼 수 있는(공개 범위 토큰을 지나는) 살아 있는 채팅 글 하나 — 가장 이른 것.
+ * 제목은 기록 표에서. 표에 없는 id 는 빠진다(번호를 달지 않는다)
+ */
+async function rowEvidence(typeKey: string, ids: string[], caller: Caller): Promise<Map<string, RowEvidence>> {
+  const titles =
+    typeKey === "record"
+      ? await prisma.companyRecord.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } })
+      : await prisma.grantDecision.findMany({ where: { id: { in: ids } }, select: { id: true, title: true } })
+  const out = new Map<string, RowEvidence>(titles.map((t) => [t.id, { messageId: null, title: t.title }]))
+  if (!out.size) return out
+  const viewer = await viewerForCaller(caller)
+  const evs = await prisma.evidence.findMany({
+    where: { typeKey, objectId: { in: [...out.keys()] }, sourceKind: "chat_message", goneAt: null },
+    orderBy: { capturedAt: "asc" },
+    select: { objectId: true, sourceId: true, visibility: true },
+  })
+  const alive = new Set(
+    (await prisma.chatMessage.findMany({ where: { id: { in: [...new Set(evs.map((e) => e.sourceId))] }, deletedAt: null }, select: { id: true } })).map((m) => m.id)
+  )
+  for (const e of evs) {
+    const row = e.objectId ? out.get(e.objectId) : undefined
+    if (!row || row.messageId || !alive.has(e.sourceId) || !canSee(viewer, e.visibility)) continue
+    row.messageId = e.sourceId
+  }
+  return out
 }
 
 /** 링크에 쓰는 앱 주소 — 운영은 PUBLIC_URL. 없으면 빈 값(runTool 이 링크 대신 오류를 돌려준다) */

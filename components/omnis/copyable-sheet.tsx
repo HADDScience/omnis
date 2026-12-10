@@ -1,7 +1,7 @@
 "use client"
 
-import { useEffect, useMemo, useRef } from "react"
-import Spreadsheet, { type CellBase, type Matrix, type Selection } from "react-spreadsheet"
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from "react"
+import Spreadsheet, { type CellBase, type DataViewerProps, type Matrix, type Selection } from "react-spreadsheet"
 import { sheetRangeClip, type CellRange } from "@/lib/answer-clipboard"
 import { putClip } from "./answer-copy"
 
@@ -14,7 +14,38 @@ import { putClip } from "./answer-copy"
  * 머리글은 react-spreadsheet 의 열 머리(columnLabels — 고를 수 없는 th)가 아니라 첫 줄 칸으로 그린다 —
  * 머리글도 칸처럼 끌어 고르고 복사할 수 있게. 좌표는 머리글 줄이 0 이다(lib/answer-clipboard.ts sheetRangeClip).
  */
-export function CopyableSheet({ headers, rows, className = "" }: { headers: string[]; rows: string[][]; className?: string }) {
+/** 칸 글을 그리는 법 — 옴니스 답 표는 「[3]」 을 누르는 근거 번호로 그린다. 칸 값(복사되는 글)은 그대로 글이다 */
+const RenderValue = createContext<((value: string) => ReactNode) | null>(null)
+
+function SheetViewer({ cell }: DataViewerProps<CellBase>) {
+  const render = useContext(RenderValue)
+  const value = cell?.value === undefined || cell?.value === null ? "" : String(cell.value)
+  if (!render) return <span className="Spreadsheet__data-viewer">{value}</span>
+  // 칸 안의 단추(근거 번호)를 누를 때 칸 고르기가 먼저 일어나지 않게 — 단추에서만 막는다
+  return (
+    <span
+      className="Spreadsheet__data-viewer"
+      onMouseDown={(e) => {
+        if ((e.target as HTMLElement).closest("button")) e.stopPropagation()
+      }}
+    >
+      {render(value)}
+    </span>
+  )
+}
+
+export function CopyableSheet({
+  headers,
+  rows,
+  className = "",
+  renderValue,
+}: {
+  headers: string[]
+  rows: string[][]
+  className?: string
+  /** 칸 글을 그리는 법(없으면 글 그대로) */
+  renderValue?: (value: string) => ReactNode
+}) {
   const data: Matrix<CellBase> = useMemo(() => {
     const body = rows.map((r) => r.map((value) => ({ value, readOnly: true })))
     if (!headers.length) return body
@@ -51,14 +82,17 @@ export function CopyableSheet({ headers, rows, className = "" }: { headers: stri
 
   return (
     <div ref={root} data-copyable-sheet className={`omnis-spreadsheet omnis-spreadsheet--readonly overflow-x-auto ${className}`}>
-      <Spreadsheet
-        data={data}
-        hideColumnIndicators
-        hideRowIndicators
-        onSelect={(s: Selection) => {
-          range.current = s.toRange(data)
-        }}
-      />
+      <RenderValue.Provider value={renderValue ?? null}>
+        <Spreadsheet
+          data={data}
+          DataViewer={SheetViewer}
+          hideColumnIndicators
+          hideRowIndicators
+          onSelect={(s: Selection) => {
+            range.current = s.toRange(data)
+          }}
+        />
+      </RenderValue.Provider>
     </div>
   )
 }

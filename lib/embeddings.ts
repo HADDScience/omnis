@@ -1,7 +1,6 @@
 import type { InternScope } from "@/lib/access/principal"
 import { createHash } from "crypto"
 import { prisma } from "@/lib/db"
-import { Prisma } from "@/generated/prisma/client"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { embedTexts } from "@/lib/ai"
 import { migrateContent, type Section } from "@/lib/omnis-types"
@@ -525,32 +524,30 @@ export interface RetrieveOptions {
   intern?: { userId: string; scope: InternScope }
 }
 
-/** 인턴 범위 — 원천마다 무엇을 보는지. 조각 표는 sourceId 로만 원천과 이어진다 */
-export function internChunkScope(userId: string, scope: InternScope): Prisma.Sql {
-  const tasks = [...scope.taskIds]
-  const cards = [...scope.cardIds]
-  const rooms = [...scope.roomIds]
-  return Prisma.sql`(
-    ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${tasks}::text[]))
-    OR ("source" = 'OMNIS_CARD'::"EmbeddingSource" AND "sourceId" = ANY(${cards}::text[]))
-    OR ("source" = 'CHAT_MESSAGE'::"EmbeddingSource" AND EXISTS (
-      SELECT 1 FROM "ChatMessage" m WHERE m."id" = "EmbeddingChunk"."sourceId"
-        AND (m."taskId" = ANY(${tasks}::text[]) OR m."roomId" = ANY(${rooms}::text[]))))
-    OR ("source" = 'PHOTO'::"EmbeddingSource" AND EXISTS (
-      SELECT 1 FROM "File" f LEFT JOIN "ChatMessage" m ON m."id" = f."messageId" WHERE f."id" = "EmbeddingChunk"."sourceId"
-        AND (f."taskId" = ANY(${tasks}::text[]) OR m."taskId" = ANY(${tasks}::text[]) OR m."roomId" = ANY(${rooms}::text[]))))
-  )`
+/**
+ * 원천 · 유형 · 공개 범위 조건의 값 — 벡터 · 키워드 검색이 같은 고정 SQL 에 매개변수로 넣는다.
+ *   "source" = ANY(sources) OR ("source" = 'OBJECT' AND "typeKey" = ANY(types))   — 빈 배열은 아무것도 고르지 않는다
+ *   AND (visibleTo IS NULL OR "visibility" <@ visibleTo)
+ *   AND (인턴이 아니면 참, 인턴이면 범위 안 조각만 — 두 검색 SQL 에 같은 글로 적혀 있다)
+ * SQL 조각(Prisma.sql)을 끼워 넣지 않는다 — next dev(webpack) 묶음에서는 조각이 jsonb 값으로 바인딩돼
+ * 「argument of AND must be type boolean, not type jsonb」 로 검색 전체가 실패했다(lib/chat-rooms.ts taskHeads 와 같은 까닭).
+ * 운영 빌드에서는 일어나지 않는다.
+ */
+export interface ChunkScopeParams {
+  sources: EmbeddingSource[]
+  types: string[]
+  visibleTo: string[] | null
+  /** 인턴 범위(없으면 null) — 범위 안 업무 · 그 스레드 글 · 든 방 글 · 연 카드 · 그 사진만. 다른 원천(주간보고 · 지식재산권 · 코어 조각)은 0 */
+  intern: { tasks: string[]; cards: string[]; rooms: string[] } | null
 }
 
-/** 원천 · 유형 · 공개 범위 조건 — 벡터 · 키워드 검색이 같이 쓴다 */
-export function chunkScope(opts: RetrieveOptions): Prisma.Sql {
+export function chunkScopeParams(opts: RetrieveOptions): ChunkScopeParams {
   const types = opts.types?.length ? opts.types : null
   const sources: EmbeddingSource[] = opts.sources?.length ? opts.sources.filter((s) => s !== "OBJECT") : types ? [] : ALL_SOURCES
-  const bySource = sources.length ? Prisma.sql`"source" = ANY(${sources}::"EmbeddingSource"[])` : Prisma.sql`FALSE`
-  const byType = types ? Prisma.sql`("source" = 'OBJECT'::"EmbeddingSource" AND "typeKey" = ANY(${types}::text[]))` : Prisma.sql`FALSE`
-  const vis = opts.visibleTo ? Prisma.sql`AND "visibility" <@ ${[...opts.visibleTo]}::text[]` : Prisma.empty
-  const intern = opts.intern ? Prisma.sql`AND ${internChunkScope(opts.intern.userId, opts.intern.scope)}` : Prisma.empty
-  return Prisma.sql`(${bySource} OR ${byType}) ${vis} ${intern}`
+  const intern = opts.intern
+    ? { tasks: [...opts.intern.scope.taskIds], cards: [...opts.intern.scope.cardIds], rooms: [...opts.intern.scope.roomIds] }
+    : null
+  return { sources, types: types ?? [], visibleTo: opts.visibleTo ? [...opts.visibleTo] : null, intern }
 }
 
 /**
@@ -570,13 +567,25 @@ export async function retrieveContext(
   const queryVec = opts.queryVector ? await opts.queryVector : (await embedTexts([q], "RETRIEVAL_QUERY", opts.userId))[0]
   const vec = toVectorLiteral(queryVec)
 
+  const s = chunkScopeParams(opts)
   const rows = await prisma.$queryRaw<RetrievedChunk[]>`
     SELECT
       "id", "source", "sourceId", "chunkIndex", "title", "content",
       1 - ("embedding" <=> ${vec}::vector) AS "similarity"
     FROM "EmbeddingChunk"
     WHERE "embedding" IS NOT NULL
-      AND ${chunkScope(opts)}
+      AND ("source" = ANY(${s.sources}::"EmbeddingSource"[]) OR ("source"::text = 'OBJECT' AND "typeKey" = ANY(${s.types}::text[])))
+      AND (${s.visibleTo}::text[] IS NULL OR "visibility" <@ ${s.visibleTo}::text[])
+      AND (${!s.intern}::boolean OR (
+        ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.tasks ?? []}::text[]))
+        OR ("source" = 'OMNIS_CARD'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.cards ?? []}::text[]))
+        OR ("source" = 'CHAT_MESSAGE'::"EmbeddingSource" AND EXISTS (
+          SELECT 1 FROM "ChatMessage" m WHERE m."id" = "EmbeddingChunk"."sourceId"
+            AND (m."taskId" = ANY(${s.intern?.tasks ?? []}::text[]) OR m."roomId" = ANY(${s.intern?.rooms ?? []}::text[]))))
+        OR ("source" = 'PHOTO'::"EmbeddingSource" AND EXISTS (
+          SELECT 1 FROM "File" f LEFT JOIN "ChatMessage" m ON m."id" = f."messageId" WHERE f."id" = "EmbeddingChunk"."sourceId"
+            AND (f."taskId" = ANY(${s.intern?.tasks ?? []}::text[]) OR m."taskId" = ANY(${s.intern?.tasks ?? []}::text[]) OR m."roomId" = ANY(${s.intern?.rooms ?? []}::text[]))))
+      ))
     ORDER BY "embedding" <=> ${vec}::vector
     LIMIT ${limit}
   `
@@ -632,6 +641,7 @@ export async function retrieveHybrid(
   const limit = opts.limit ?? 8
   const keywords = extractKeywords(q)
   const likes = keywords.map((k) => `%${k}%`)
+  const s = chunkScopeParams(opts)
 
   const [vec, kw] = await Promise.all([
     retrieveContext(q, { ...opts, limit: 20, minSimilarity: 0 }),
@@ -639,10 +649,21 @@ export async function retrieveHybrid(
       ? Promise.resolve([] as KeywordRow[])
       : prisma.$queryRaw<KeywordRow[]>`
           SELECT "id","source","sourceId","chunkIndex","title","content",
-                 (${Prisma.join(likes.map((l) => Prisma.sql`(CASE WHEN "content" ILIKE ${l} OR "title" ILIKE ${l} THEN 1 ELSE 0 END)`), " + ")}) AS hits
+                 (SELECT count(*)::int FROM unnest(${likes}::text[]) AS l(p) WHERE "content" ILIKE l.p OR "title" ILIKE l.p) AS hits
           FROM "EmbeddingChunk"
-          WHERE ${chunkScope(opts)}
-            AND (${Prisma.join(likes.map((l) => Prisma.sql`"content" ILIKE ${l} OR "title" ILIKE ${l}`), " OR ")})
+          WHERE ("source" = ANY(${s.sources}::"EmbeddingSource"[]) OR ("source"::text = 'OBJECT' AND "typeKey" = ANY(${s.types}::text[])))
+            AND (${s.visibleTo}::text[] IS NULL OR "visibility" <@ ${s.visibleTo}::text[])
+            AND (${!s.intern}::boolean OR (
+              ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.tasks ?? []}::text[]))
+              OR ("source" = 'OMNIS_CARD'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.cards ?? []}::text[]))
+              OR ("source" = 'CHAT_MESSAGE'::"EmbeddingSource" AND EXISTS (
+                SELECT 1 FROM "ChatMessage" m WHERE m."id" = "EmbeddingChunk"."sourceId"
+                  AND (m."taskId" = ANY(${s.intern?.tasks ?? []}::text[]) OR m."roomId" = ANY(${s.intern?.rooms ?? []}::text[]))))
+              OR ("source" = 'PHOTO'::"EmbeddingSource" AND EXISTS (
+                SELECT 1 FROM "File" f LEFT JOIN "ChatMessage" m ON m."id" = f."messageId" WHERE f."id" = "EmbeddingChunk"."sourceId"
+                  AND (f."taskId" = ANY(${s.intern?.tasks ?? []}::text[]) OR m."taskId" = ANY(${s.intern?.tasks ?? []}::text[]) OR m."roomId" = ANY(${s.intern?.rooms ?? []}::text[]))))
+            ))
+            AND EXISTS (SELECT 1 FROM unnest(${likes}::text[]) AS l(p) WHERE "content" ILIKE l.p OR "title" ILIKE l.p)
           ORDER BY hits DESC, "updatedAt" DESC
           LIMIT 20`,
   ])

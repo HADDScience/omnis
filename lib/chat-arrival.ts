@@ -5,8 +5,20 @@
 
 const ARRIVAL_ID = "chat-arrival"
 export const ARRIVAL_DURATION_MS = 900
-/** 말풍선 강조가 남아 있는 시간. 튕김이 끝난 뒤 잠깐 더 남는다 */
-export const ARRIVAL_FLASH_MS = 1200
+/**
+ * 말풍선 강조가 또렷하게 남아 있는 시간 — 근거 번호를 눌러 온 사람이 어느 글인지 찾을 만큼(시연 피드백 2026-12-10: 1.2초는 짧다).
+ * 그 뒤 ARRIVAL_FADE_MS 동안 천천히 사라진다
+ */
+export const ARRIVAL_FLASH_MS = 3000
+/** 강조가 사라지는 시간 */
+export const ARRIVAL_FADE_MS = 1200
+
+/** 강조 단계 — 도착 뒤 지난 시간으로. on 또렷함 · fade 사라지는 중 · off 끝 */
+export function flashPhase(elapsedMs: number): "on" | "fade" | "off" {
+  if (elapsedMs < ARRIVAL_FLASH_MS) return "on"
+  if (elapsedMs < ARRIVAL_FLASH_MS + ARRIVAL_FADE_MS) return "fade"
+  return "off"
+}
 
 export const ARRIVAL_KEYFRAMES: Keyframe[] = [
   { transform: "translateY(0)", offset: 0 },
