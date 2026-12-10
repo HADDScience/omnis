@@ -2133,6 +2133,8 @@ model AgentStep {
   blockedReason String?
   /// 실행 결과(도구가 돌려준 글) 또는 실패 이유
   result        String?
+  /// [확인] 을 누른 기기의 사용 환경 — request_feature 카드만 남긴다(lib/client-env.ts)
+  clientEnv     Json?
   decidedById   String?
   decidedAt     DateTime?
   executedAt    DateTime?
@@ -2317,6 +2319,8 @@ model FeatureRequestEntry {
   detail      String
   /// AI 가 해 본 것 · 막힌 까닭
   attempted   String?
+  /// 보낸 사람의 사용 환경 — 기기 · OS · 브라우저 · 뷰포트 · 설치 앱 여부 · 앱 커밋(lib/client-env.ts). IP · 위치는 남기지 않는다
+  env         Json?
   createdAt   DateTime       @default(now())
 
   @@index([requestId, createdAt])

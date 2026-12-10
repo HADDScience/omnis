@@ -9,6 +9,8 @@ import { prisma } from "@/lib/db"
 import { ACTIVE_MEMBER_WHERE } from "@/lib/active-members"
 import { createNotification } from "@/lib/notifications"
 import { notifyDevelopers } from "@/lib/notify-recipients"
+import { clientEnvLine, sanitizeClientEnv } from "@/lib/client-env"
+import type { Prisma } from "@/generated/prisma/client"
 
 import {
   FEATURE_DONE_NOTIFY_TYPE,
@@ -73,6 +75,8 @@ export interface SubmitCtx {
   runId?: string | null
   /** 메일 본문의 대화 링크 앞부분 — 없으면 경로만 */
   base?: string
+  /** 보낸 사람의 사용 환경 — 화면이 보낸 값 그대로 넘기면 여기서 허용 목록으로 거른다 */
+  env?: unknown
   /** 옴니스 대화가 아닌 곳에서 왔으면 그곳 — 「앱 정보의 문의·의견 보내기」(app/api/feedback). 메일에 「옴니스가 해 본 것」 대신 적는다 */
   via?: string
 }
@@ -80,7 +84,11 @@ export interface SubmitCtx {
 /** 저장하고 개발자에게 알린다. 같은 요청이면 묶는다 */
 export async function submitFeatureRequest(input: FeatureInput, ctx: SubmitCtx): Promise<{ id: string; merged: boolean; count: number; notified: { app: number; mail: boolean } }> {
   const open = await findOpenFeature(input.title)
-  const entry = { requesterId: ctx.userId, roomId: ctx.roomId ?? null, runId: ctx.runId ?? null, detail: input.detail, attempted: input.attempted || null }
+  const env = sanitizeClientEnv(ctx.env)
+  const entry = {
+    requesterId: ctx.userId, roomId: ctx.roomId ?? null, runId: ctx.runId ?? null, detail: input.detail, attempted: input.attempted || null,
+    ...(env ? { env: env as Prisma.InputJsonValue } : {}),
+  }
   const saved = open
     ? await prisma.featureRequest.update({
         where: { id: open.id },
@@ -109,6 +117,7 @@ export async function submitFeatureRequest(input: FeatureInput, ctx: SubmitCtx):
       `요청한 사람: ${ctx.userName}`,
       `필요한 것: ${input.detail}`,
       ctx.via ? `보낸 곳: ${ctx.via}` : `옴니스가 해 본 것: ${input.attempted || "(없음)"}`,
+      env ? `사용 환경: ${clientEnvLine(env)}` : "",
       roomPath ? `대화: ${ctx.base ?? ""}${roomPath} (요청한 사람만 열 수 있습니다)` : "",
       `관리: ${ctx.base ?? ""}${FEATURE_ADMIN_PATH}`,
     ].filter((l) => l !== "").join("\n"),
@@ -173,7 +182,7 @@ export interface FeatureRow {
   count: number
   createdAt: Date
   updatedAt: Date
-  entries: { id: string; requesterId: string; detail: string; attempted: string | null; roomId: string | null; createdAt: Date; requester: { name: string; isActive: boolean; staffProfile: { employment: string } | null } }[]
+  entries: { id: string; requesterId: string; detail: string; attempted: string | null; roomId: string | null; env: unknown; createdAt: Date; requester: { name: string; isActive: boolean; staffProfile: { employment: string } | null } }[]
 }
 
 /** 관리 화면 목록 — 새로 · 검토 먼저, 최근 순 */

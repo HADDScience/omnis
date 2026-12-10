@@ -127,7 +127,7 @@ export async function writeTool(runId: string, name: string, input: Record<strin
   try {
     // 결과물(문서 초안 · 파일 · 기록 제안)은 이 방에 붙는다 — 방 · 사람을 넘긴다
     const r = isOutputTool(name)
-      ? await executeOutput(name, input, { runId, roomId: run.roomId, userId: run.userId })
+      ? await executeOutput(name, input, { runId, roomId: run.roomId, userId: run.userId, env: step!.clientEnv })
       : await executeWrite(name as AgentWriteTool, input, await callerFor(run.userId))
     await prisma.agentStep.update({ where: { id: step!.id }, data: { status: r.ok ? "EXECUTED" : "FAILED", result: r.text.slice(0, 4000) } })
     // 결과물은 결과 글이 초안 본문 그대로라 모델이 「확인을 기다린다」 고 다시 쓰는 일이 있었다(2026-10-30 주간보고 실측) — 실행됐다는 것을 앞에 박는다

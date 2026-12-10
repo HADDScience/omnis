@@ -23,6 +23,7 @@ import { stopRun } from "./stop"
 import { AGENT_STOP_NAMESPACE } from "./stop-stream"
 import { readAttachment } from "./attachments-server"
 import { peopleRoomTitle } from "@/lib/chat-people-rules"
+import { sanitizeClientEnv } from "@/lib/client-env"
 
 export type { Fail } from "./open-run"
 
@@ -461,11 +462,13 @@ export async function startAgentRoom(userId: string, content: string, fileIds: s
   return { ...r, roomId: room.id, headers: { ...r.headers, "x-room-id": room.id } }
 }
 
+const clientEnvJson = (raw: unknown) => sanitizeClientEnv(raw) as Prisma.InputJsonValue | null
+
 /**
  * 확인 카드에 [확인] · [취소]. 승인은 화면이 받은 planHash 에 묶이고(바뀌었으면 거절), PENDING 일 때 한 번만 된다.
  * 그 구간의 카드가 모두 정해지면 승인 응답을 대화에 붙여 같은 실행을 이어 간다(스트림을 돌려준다).
  */
-export async function decideAgentStep(input: { stepId: string; userId: string; decision: "approve" | "reject"; planHash: string }):
+export async function decideAgentStep(input: { stepId: string; userId: string; decision: "approve" | "reject"; planHash: string; env?: unknown }):
   Promise<{ ok: true; card: AgentCard; continued: { stream: ReadableStream; headers: Record<string, string> } | null } | Fail> {
   const step = await prisma.agentStep.findUnique({ where: { id: input.stepId }, include: { run: { select: { id: true, userId: true, roomId: true, status: true, messages: true } } } })
   const check = checkDecision(
@@ -478,7 +481,11 @@ export async function decideAgentStep(input: { stepId: string; userId: string; d
   // 한 번만 — PENDING 이고 해시가 같을 때만 바뀐다. 동시에 두 번 눌러도 하나만 통과한다
   const done = await prisma.agentStep.updateMany({
     where: { id: step!.id, status: "PENDING", planHash: input.planHash },
-    data: { status: input.decision === "approve" ? "APPROVED" : "REJECTED", decidedById: input.userId, decidedAt: new Date() },
+    data: {
+      status: input.decision === "approve" ? "APPROVED" : "REJECTED", decidedById: input.userId, decidedAt: new Date(),
+      // 기능 요청 전달 카드만 — [확인] 을 누른 기기의 사용 환경을 요청과 함께 남긴다(lib/client-env.ts 가 거른 값)
+      ...(input.decision === "approve" && step!.toolName === "request_feature" && clientEnvJson(input.env) ? { clientEnv: clientEnvJson(input.env)! } : {}),
+    },
   })
   if (done.count !== 1) return { ok: false, status: 409, error: "이미 처리된 제안입니다" }
 

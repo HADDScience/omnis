@@ -21,6 +21,8 @@ export const AgentQueueEditSchema = CreateOmnisRoomSchema
 export const DecideAgentStepSchema = z.object({
   decision: z.enum(["approve", "reject"]),
   planHash: z.string().regex(/^[0-9a-f]{64}$/, "잘못된 제안 해시입니다"),
+  /** [확인] 을 누른 기기의 사용 환경 — 서버가 sanitizeClientEnv 로 다시 거른다(lib/client-env.ts) */
+  env: z.unknown().optional(),
 })
 
 // ─── 옴니스 세션 공유 · 인계(2026-11-11, lib/omnis-session-share.ts) ─────────

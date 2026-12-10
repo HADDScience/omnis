@@ -8,6 +8,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { apiUrl } from "@/lib/base-path"
 import { FEEDBACK_KINDS, type FeedbackKind } from "@/lib/feedback"
 import { cn } from "@/lib/utils"
+import { collectClientEnv } from "@/lib/client-env-browser"
 
 /**
  * 앱 정보의 「문의·의견 보내기」 — 옴니스가 받는 기능 요청과 같은 곳(관리 화면 /settings/feature-requests,
@@ -44,7 +45,7 @@ export function FeedbackDialog({
       const res = await fetch(apiUrl("/api/feedback"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ kind, text }),
+        body: JSON.stringify({ kind, text, env: collectClientEnv() }),
       })
       if (!res.ok) {
         const body = (await res.json().catch(() => null)) as { error?: string } | null
