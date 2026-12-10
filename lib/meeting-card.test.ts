@@ -61,3 +61,10 @@ test("사람 id 모으기 · 알림 미리보기는 제목만", () => {
   assert.deepEqual(meetingCardUserIds(row()).sort(), ["gone", "u1", "u2"])
   assert.equal(meetingPushText({ kind: "internal", title: "주간회의" }), "[회의록 · 내부 회의] 주간회의")
 })
+
+test("카드 — 기사화 여부. 칸이 없거나 모르는 값이면 미정", () => {
+  assert.deepEqual([meetingCardOf(row({ pressPlan: "planned" }), nameOf)].map((c) => [c.pressPlan, c.pressLabel]), [["planned", "기사화"]])
+  assert.equal(meetingCardOf(row({ pressPlan: "none" }), nameOf).pressLabel, "안 함")
+  assert.equal(meetingCardOf(row(), nameOf).pressPlan, "undecided")
+  assert.equal(meetingCardOf(row({ pressPlan: "x" }), nameOf).pressLabel, "미정")
+})

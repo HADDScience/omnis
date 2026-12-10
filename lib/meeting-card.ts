@@ -2,7 +2,7 @@
 // 글 본문(content)은 그대로 남는다(검색 · 알림 · 옴니스 AI · MCP 가 읽는다). 카드는 화면 표시만 바꾼다.
 // 서버(lib/chat-message-shape.ts · lib/chat-task-room.ts)가 이 모양을 만들고, 화면(components/chat/meeting-card.tsx)이 그린다. prisma 를 들이지 않는다.
 import { meetingWhenLabel } from "@/lib/meeting-note-format"
-import { MEETING_KINDS, MEETING_KIND_LABEL, isExternalKind, type MeetingKind } from "@/lib/schemas/meeting-note"
+import { MEETING_KINDS, MEETING_KIND_LABEL, MEETING_PRESS_DEFAULT, MEETING_PRESS_LABEL, MEETING_PRESS_PLANS, isExternalKind, type MeetingKind, type MeetingPressPlan } from "@/lib/schemas/meeting-note"
 
 /** 카드를 만들 때 읽는 MeetingNote 칸 */
 export const MEETING_CARD_SELECT = {
@@ -17,6 +17,7 @@ export const MEETING_CARD_SELECT = {
   attendees: true,
   agenda: true,
   takeaways: true,
+  pressPlan: true,
 } as const
 
 export interface MeetingCardRow {
@@ -31,6 +32,8 @@ export interface MeetingCardRow {
   attendees: unknown
   agenda: unknown
   takeaways: string | null
+  /** 칸이 생기기 전 행 · 시험 행은 없을 수 있다 — 미정으로 본다 */
+  pressPlan?: string | null
 }
 
 export interface MeetingCard {
@@ -47,6 +50,9 @@ export interface MeetingCard {
   attendees: string[]
   agenda: { title: string; owner: string | null; notes: string[] }[]
   takeaways: string | null
+  pressPlan: MeetingPressPlan
+  /** "기사화" · "안 함" · "미정" */
+  pressLabel: string
 }
 
 /** 서울 기준 날짜 · 시각 — 시각은 "HH:MM" */
@@ -77,6 +83,7 @@ export function meetingCardOf(row: MeetingCardRow, nameOf: (userId: string) => s
   const start = seoulParts(row.startsAt)
   const end = row.endsAt ? seoulParts(row.endsAt) : null
   const external = isExternalKind(kind)
+  const pressPlan = ((MEETING_PRESS_PLANS as readonly string[]).includes(row.pressPlan ?? "") ? row.pressPlan : MEETING_PRESS_DEFAULT) as MeetingPressPlan
 
   const attendees: string[] = []
   for (const a of Array.isArray(row.attendees) ? row.attendees : []) {
@@ -109,6 +116,8 @@ export function meetingCardOf(row: MeetingCardRow, nameOf: (userId: string) => s
     attendees,
     agenda,
     takeaways: external ? row.takeaways || null : null,
+    pressPlan,
+    pressLabel: MEETING_PRESS_LABEL[pressPlan],
   }
 }
 

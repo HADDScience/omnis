@@ -1,6 +1,6 @@
 // 회의록 → 채팅 글 본문(맨 글자) · 시각 계산. 채팅 말풍선은 마크다운을 그리지 않아 ** · ### 를 쓰지 않는다(# 은 업무 언급으로 읽힌다). 시트의 미리보기(⑥)와 서버 저장이 같은 함수를 쓴다 — 미리본 것이 그대로 올라간다.
 // 브라우저에서도 불러온다(prisma 없음). 모양은 과장님 웍스 회의록(사람별 안건 번호 목록 · 머리말 · 참고할 점)을 따른다.
-import { MEETING_KIND_LABEL, isExternalKind, type MeetingNoteInput } from "@/lib/schemas/meeting-note"
+import { MEETING_KIND_LABEL, MEETING_PRESS_LABEL, isExternalKind, type MeetingNoteInput } from "@/lib/schemas/meeting-note"
 
 const WEEKDAY = ["일", "월", "화", "수", "목", "금", "토"]
 
@@ -40,6 +40,7 @@ export function formatMeetingNote(note: MeetingNoteInput, ctx: MeetingFormatCont
   const outside = note.attendees.flatMap((a) => ("name" in a ? [a.affiliation ? `${a.name}(${a.affiliation})` : a.name] : []))
   if (inside.length) head.push(`- 참석: ${inside.join(", ")}`)
   if (outside.length) head.push(`- 외부 참석: ${outside.join(", ")}`)
+  head.push(`- 기사화: ${MEETING_PRESS_LABEL[note.pressPlan]}`)
   out.push(head.join("\n"))
 
   const item = (n: number, a: MeetingNoteInput["agenda"][number]) =>

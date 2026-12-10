@@ -9,6 +9,7 @@ import { PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
 import { ATTACH_MAX } from "@/lib/file-access"
 import { formatMeetingNote, meetingUserIds, meetingVisibility, seoulInstant } from "@/lib/meeting-note-format"
 import { meetingPushText } from "@/lib/meeting-card"
+import { meetingPressSeed, onMeetingPressPlanned } from "@/lib/meeting-press"
 import type { CreateMeetingNote } from "@/lib/schemas/meeting-note"
 
 export type CreateMeetingResult =
@@ -88,12 +89,15 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
         attendees: note.attendees,
         agenda: note.agenda,
         takeaways: note.kind === "internal" ? null : note.takeaways,
+        pressPlan: note.pressPlan,
         visibility: meetingVisibility({ id: roomId, kind }),
       },
       select: { id: true },
     })
     // 글을 먼저 읽어 간 화면(폴링)도 카드로 다시 그리게 — 회의록 행은 글보다 늦게 생긴다
     await prisma.chatMessage.update({ where: { id: messageId }, data: { changedAt: new Date() } }).catch(() => {})
+    // 기사화로 고른 회의록 — 홈페이지 기사 초안으로 이을 자리(지금은 만들지 않는다)
+    if (note.pressPlan === "planned") await onMeetingPressPlanned(meetingPressSeed(created.id, messageId, note)).catch(() => {})
     return { ok: true, noteId: created.id, messageId, company: !people, rebuild }
   } catch (err) {
     // 속을 못 남겼으면 겉 글을 거둔다 — 회의록 없는 「회의록」 글이 남지 않게(첨부는 글과 함께 지워진 것으로 보인다)

@@ -3108,6 +3108,8 @@ model MeetingNote {
   agenda     Json        @default("[]")
   /// 외부 자리의 「참고할 점」
   takeaways  String?
+  /// 홈페이지 기사(뉴스)로 낼지 — planned 기사화 · none 안 함 · undecided 미정(CHECK MeetingNote_pressPlan_check, 옵션 묶음 meeting_press_plan)
+  pressPlan  String      @default("undecided")
   /// 공개 범위 토큰 하나(lib/objects/records.ts VISIBILITY_TOKEN) — 방을 따른다. 전사방 "internal", 1:1 · 단톡 "room:<id>"(internal 도 함께 요구한다, lib/objects/change.ts visibilityOf)
   visibility String
   createdAt  DateTime    @default(now())

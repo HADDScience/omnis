@@ -14,6 +14,12 @@ export const MEETING_KIND_LABEL: Record<MeetingKind, string> = {
   consult: "상담 · 방문",
 }
 
+/** MeetingNote.pressPlan — 홈페이지 기사(뉴스)로 낼지. 마이그레이션 CHECK(MeetingNote_pressPlan_check) · 옵션 묶음 meeting_press_plan 과 같은 값. 늘리면 셋 다 고친다 */
+export const MEETING_PRESS_PLANS = ["planned", "none", "undecided"] as const
+export type MeetingPressPlan = (typeof MEETING_PRESS_PLANS)[number]
+export const MEETING_PRESS_DEFAULT: MeetingPressPlan = "undecided"
+export const MEETING_PRESS_LABEL: Record<MeetingPressPlan, string> = { planned: "기사화", none: "안 함", undecided: "미정" }
+
 /** 바깥 자리 — 상대 기관 · 참고할 점 칸이 있다 */
 export const isExternalKind = (k: MeetingKind) => k !== "internal"
 
@@ -82,6 +88,8 @@ export const MeetingNoteInputSchema = z
       .min(1, "안건을 하나 이상 입력해 주세요")
       .max(MEETING_AGENDA_MAX, `안건은 ${MEETING_AGENDA_MAX}개까지 쓸 수 있어요`),
     takeaways: optionalText(2000, "참고할 점은 2000자 이내로 입력해 주세요"),
+    // 옛 시트 · 도구가 보내지 않으면 미정
+    pressPlan: z.enum(MEETING_PRESS_PLANS).default(MEETING_PRESS_DEFAULT),
   })
   .superRefine((v, ctx) => {
     if (v.endTime && !v.startTime) ctx.addIssue({ code: "custom", path: ["startTime"], message: "시작 시각을 먼저 골라 주세요" })
