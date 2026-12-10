@@ -15,6 +15,7 @@ import { prisma } from "@/lib/db"
 import { createNotification } from "@/lib/notifications"
 import { rebuildTask } from "@/lib/ai"
 import { persistMentions } from "@/lib/mentions"
+import { internFileWhere, principalFor } from "@/lib/access/principal"
 import { syncEmbeddings, syncEmbeddingsSafe } from "@/lib/embeddings"
 import { getSystemUserId } from "@/lib/system-user"
 import { writeActivity } from "@/lib/api"
@@ -113,20 +114,25 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
   // 파일 연결
   // 참여자만 보는 방(옴니스 1:1 · 사람 방)에 올린 파일은 전사방 글로 옮기지 않는다(lib/file-access.ts)
   if (fileIds && fileIds.length > 0) {
+    // 인턴은 범위 안 파일만 옮겨 붙인다(방금 올린 것 · 범위 안 업무 첨부) — id 만 알아 남의 첨부를 끌어오지 못하게
+    const poster = await principalFor(user.id)
     await prisma.file.updateMany({
-      where: { id: { in: fileIds }, ...PUBLIC_FILE_WHERE },
+      where: { id: { in: fileIds }, ...PUBLIC_FILE_WHERE, ...(poster.kind === "intern" ? { AND: [internFileWhere(user.id, poster.scope)] } : {}) },
       data: { messageId: message.id },
     })
   }
 
   // ChatMention 자동 추출 (#업무명, @사람 멘션을 스레드 뷰 라우팅용으로 DB에 저장)
-  await persistMentions(message.id, trimmedContent).catch(() => {})
+  await persistMentions(message.id, trimmedContent, user.id).catch(() => {})
 
   {
     // 업무 해석: 스레드 연결(taskId)이 먼저, 없으면 #슬러그 멘션.
     // 스레드에서 다른 업무를 #멘션해도 그 업무로 옮겨 가지 않는다 — 스레드 안의 멘션은 참조다(2026-09-14).
     const threadTask = linkedTaskId ? await prisma.task.findUnique({ where: { id: linkedTaskId }, select: taskSelect }) : null
-    const task = threadTask ?? (mention ? await prisma.task.findUnique({ where: { slug: mention.slug }, select: taskSelect }) : null)
+    // 인턴의 #슬러그는 범위 안 업무만 잡는다(lib/access/principal.ts) — 범위 밖 업무로 글이 옮겨 가거나 재구성되지 않게
+    const author = mention && !threadTask ? await principalFor(user.id) : null
+    const mentioned = mention && author?.kind !== "none" ? await prisma.task.findUnique({ where: { slug: mention.slug }, select: taskSelect }) : null
+    const task = threadTask ?? (mentioned && (author?.kind !== "intern" || author.scope.taskIds.has(mentioned.id)) ? mentioned : null)
     const restText = threadTask || !mention ? trimmedContent : mention.restText
     // 채팅에서 완료된 업무를 #멘션한 것은 참조다 — 메시지·파일만 잇고 AI 재구성·상태 변경은 하지 않는다.
     // 예전에는 재구성이 '완료'를 '진행 중'으로 되돌렸다. 완료된 업무의 스레드에 직접 쓴 글은 예전처럼 처리한다.

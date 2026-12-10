@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { roomAccess } from "@/lib/chat-rooms"
 import { displayAuthor, EXTERNAL_SPEAKER_SELECT } from "@/lib/external-speaker"
 import { recordServerUiEventLater } from "@/lib/ui-metrics/server-later"
@@ -33,7 +33,7 @@ export async function GET(req: NextRequest) {
   // 보낸 사람으로 찾기 — 검색어 없이도 된다. 함께 주면 둘 다 맞는 글
   const authorId = searchParams.get("authorId")
   if (!roomId) return NextResponse.json({ error: "roomId 필수" }, { status: 400 })
-  if ((await roomAccess(roomId, session.user.id)) === "forbidden") {
+  if ((await roomAccess(roomId, session.user.id, { taskId })) === "forbidden") {
     return NextResponse.json({ error: "이 방을 볼 수 없습니다" }, { status: 403 })
   }
   if (!q && !authorId) return NextResponse.json({ results: [], hasMore: false, total: 0 })

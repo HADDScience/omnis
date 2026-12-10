@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { demoStorageBlocked } from "@/lib/demo"
 import { drawerGate, resolveDownload } from "@/lib/room-drawer-server"
 import { DOWNLOAD_MAX_FILES } from "@/lib/room-drawer"

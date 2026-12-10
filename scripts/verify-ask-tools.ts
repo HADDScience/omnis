@@ -33,7 +33,7 @@ async function main() {
   // 1) 교집합
   const a = await audienceViewer()
   const users = await prisma.user.findMany({ where: { isActive: true }, select: { id: true, name: true, role: true } })
-  const each = await Promise.all(users.map(async (u) => viewerFor({ userId: u.id, role: u.role, ip: await getIpAccess(u.id) })))
+  const each = await Promise.all(users.map(async (u) => viewerFor({ userId: u.id, role: u.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: await getIpAccess(u.id) })))
   const expect = [...each[0].tokens].filter((t) => each.every((v) => v.tokens.has(t))).sort()
   check(a.active && [...a.tokens].sort().join() === expect.join(), `교집합 보는 사람 — 재직 ${users.length}명 · 토큰 ${[...a.tokens].sort().join(", ")}`)
   const roomsOfSome = new Set(each.flatMap((v) => [...v.tokens].filter((t) => t.startsWith("room:"))))
@@ -62,7 +62,7 @@ async function main() {
 
   // 세 경로의 search_knowledge(types)
   const me = users[0]
-  const caller: Caller = { userId: me.id, name: me.name, role: me.role, ip: await getIpAccess(me.id) }
+  const caller: Caller = { userId: me.id, name: me.name, role: me.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: await getIpAccess(me.id), intern: null }
   const mcp = await runTool("search_knowledge", { query: q, types: ["record"], sources: [] }, caller)
   check("text" in mcp && mcp.text.includes(q.slice(0, 10)), "MCP search_knowledge(types) — 찾음")
   const bad = await runTool("search_knowledge", { query: q, types: ["tool"] }, caller)

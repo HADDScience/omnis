@@ -16,9 +16,15 @@ export interface ViewerCaller {
    * "members" — 답이 여러 사람 앞에 붙는 자리(질문 경로). 부른 사람이 아니라 재직 구성원 모두의 교집합으로 본다(audienceViewer)
    */
   audience?: "members"
+  /** 인턴 범위가 있으면 인턴 — 옴니스 코어를 보지 않는다(빈 공개 범위 행이 「누구나」 라 토큰만 빼면 새기 때문) */
+  intern?: unknown | null
 }
 
+/** 인턴의 보는 사람 — 아무 유형 · 행도 보지 않는다 */
+const internViewer = (userId: string): Viewer => ({ userId, active: false, tokens: new Set() })
+
 export async function viewerFor(caller: ViewerCaller): Promise<Viewer> {
+  if (caller.intern) return internViewer(caller.userId)
   const [user, hr, rooms] = await Promise.all([
     prisma.user.findUnique({ where: { id: caller.userId }, select: { isActive: true, staffProfile: { select: { employment: true } } } }),
     isHrReviewer(caller.userId),
@@ -48,9 +54,10 @@ export function audienceViewer(): Promise<Viewer> {
   const viewer = (async () => {
     const [users, hr, rooms] = await Promise.all([
       // 답을 보는 사람들 — 시험 계정은 뺀다(어느 방에도 없어 교집합을 좁힌다)
-      prisma.user.findMany({ where: ACTIVE_MEMBER_WHERE, select: { id: true, role: true } }),
+      // 인턴은 뺀다 — 교집합에 넣으면 답의 범위가 인턴 범위로 쪼그라든다(인턴의 질문은 인턴 범위로 따로 본다)
+      prisma.user.findMany({ where: { ...ACTIVE_MEMBER_WHERE, role: { not: "INTERN" } }, select: { id: true, role: true } }),
       activeReviewerIds(),
-      prisma.chatRoomMember.findMany({ where: { user: ACTIVE_MEMBER_WHERE, room: { kind: { not: "COMPANY" } } }, select: { userId: true, roomId: true } }),
+      prisma.chatRoomMember.findMany({ where: { user: { ...ACTIVE_MEMBER_WHERE, role: { not: "INTERN" } }, room: { kind: { not: "COMPANY" } } }, select: { userId: true, roomId: true } }),
     ])
     const hrSet = new Set(hr)
     const viewers = await Promise.all(
@@ -77,6 +84,9 @@ export const viewerForCaller = (caller: ViewerCaller): Promise<Viewer> => (calle
 
 /** 화면 API 의 보는 사람 — 세션의 사람 id 로 역할 · IP 구성원을 읽어 viewerFor 와 같은 토큰을 만든다 */
 export async function viewerForUser(userId: string): Promise<Viewer> {
+  // 세션이 없는 채로 불릴 수 있다 — 레이아웃이 인턴을 돌려보내는 동안 화면도 함께 그려진다(Next 는 둘을 나란히 돌린다)
+  if (!userId) return internViewer("")
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+  if (user?.role === "INTERN") return internViewer(userId)
   return viewerFor({ userId, role: user?.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: await getIpAccess(userId) })
 }

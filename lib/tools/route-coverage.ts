@@ -171,6 +171,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "grants/notices/[noticeId]/files/[index] GET": system(UPLOAD),
   "health GET": system(CRON),
   "hr/applications/[id]/files/[slot] GET": system(HRFILE),
+  "invite/[token] GET": system(AUTH),
+  "invite/[token] POST": system(AUTH),
   "hr/applications/[id] PATCH": ["change_application_stage"],
   "hr/applications/[id]/interview-pack GET": ["get_interview_pack"],
   "hr/applications/[id]/summary POST": system(HRSUMMARY),

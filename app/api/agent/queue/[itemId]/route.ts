@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { AgentQueueEditSchema } from "@/lib/schemas/agent"
 import { editQueueItem, removeQueueItem } from "@/lib/agent/queue"

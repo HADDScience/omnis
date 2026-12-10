@@ -2,6 +2,8 @@
 // 라우트에서 그대로 옮겼다(2026-09-16). 보기(view)마다 무엇을 모으는지가 여기 한 곳에 있다.
 import { effectiveCollect, isCollectKind } from "@/lib/room-collect-rules"
 import { prisma } from "@/lib/db"
+import type { Prisma } from "@/generated/prisma/client"
+import { internMessageWhere, principalFor } from "@/lib/access/principal"
 import { kakaoMissingAttachment, type MissingAttachment } from "@/lib/kakao-placeholder"
 import { listRooms, PUBLIC_MESSAGE_WHERE, roomAccess } from "@/lib/chat-rooms"
 import { peopleRoomTitle } from "@/lib/chat-people-rules"
@@ -37,13 +39,18 @@ export async function readChatFeed(input: {
   const take = Math.min(input.take ?? 100, 200)
   const { view, id, userId, currentUserId } = input
   let messages: FeedMessage[] = []
+  // 인턴 — 모든 보기를 범위 안 글로만 좁힌다(전사방 전체 · 범위 밖 업무 글은 나오지 않는다)
+  const principal = await principalFor(currentUserId)
+  if (principal.kind === "none") return { messages: [] }
+  if (principal.kind === "intern" && view === "task" && id && !principal.scope.taskIds.has(id)) return { error: "업무를 찾을 수 없습니다" }
+  const visible: Prisma.ChatMessageWhereInput = principal.kind === "intern" ? { AND: [PUBLIC_MESSAGE_WHERE, internMessageWhere(currentUserId, principal.scope)] } : PUBLIC_MESSAGE_WHERE
 
   if (view === "all") {
-    messages = await prisma.chatMessage.findMany({ where: PUBLIC_MESSAGE_WHERE, orderBy: { createdAt: "desc" }, take, include: INCLUDE })
+    messages = await prisma.chatMessage.findMany({ where: visible, orderBy: { createdAt: "desc" }, take, include: INCLUDE })
   } else if (view === "task" && id) {
     const mentioned = await prisma.chatMention.findMany({ where: { type: "TASK", taskId: id }, select: { messageId: true } })
     messages = await prisma.chatMessage.findMany({
-      where: { ...PUBLIC_MESSAGE_WHERE, OR: [{ id: { in: mentioned.map((m) => m.messageId) } }, { taskId: id }] },
+      where: { ...visible, OR: [{ id: { in: mentioned.map((m) => m.messageId) } }, { taskId: id }] },
       orderBy: { createdAt: "desc" }, take, include: INCLUDE,
     })
   } else if (view === "dm" && userId) {
@@ -58,7 +65,7 @@ export async function readChatFeed(input: {
       select: { messageId: true },
     })
     messages = await prisma.chatMessage.findMany({
-      where: { ...PUBLIC_MESSAGE_WHERE, id: { in: mentioned.map((m) => m.messageId) } },
+      where: { ...visible, id: { in: mentioned.map((m) => m.messageId) } },
       orderBy: { createdAt: "desc" }, take, include: INCLUDE,
     })
   } else if (view === "ai") {
@@ -66,7 +73,7 @@ export async function readChatFeed(input: {
     messages = aiUser
       ? await prisma.chatMessage.findMany({
           where: {
-            ...PUBLIC_MESSAGE_WHERE,
+            ...visible,
             OR: [{ authorId: aiUser.id }, { mentions: { some: { type: "USER", userId: aiUser.id } } }],
           },
           orderBy: { createdAt: "desc" }, take, include: INCLUDE,
@@ -88,8 +95,12 @@ export const ROOM_KIND_LABEL: Record<string, string> = {
 
 /** 이 사람이 읽을 수 있는 방 전부 — 전사방 + 지금 참여자인 방. 업무방(표가 없다)은 view=task 로 읽는다 */
 export async function readableRooms(userId: string): Promise<PickableRoom[]> {
+  // 인턴 — 전사방은 CLI 로 연 방(grant room)만. 업무 스레드는 view=task 로(범위 안 업무만)
+  const principal = await principalFor(userId)
+  if (principal.kind === "none") return []
+  const company = principal.kind === "intern" ? { kind: "COMPANY" as const, id: { in: [...principal.scope.grantedRoomIds] } } : { kind: "COMPANY" as const }
   const rows = await prisma.chatRoom.findMany({
-    where: { OR: [{ kind: "COMPANY" }, { kind: { in: ["OMNIS_DM", "GROUP", "DM"] }, members: { some: { userId } } }] },
+    where: { OR: [company, { kind: { in: ["OMNIS_DM", "GROUP", "DM"] }, members: { some: { userId } } }] },
     orderBy: [{ lastMessageAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
     take: 300,
     select: {

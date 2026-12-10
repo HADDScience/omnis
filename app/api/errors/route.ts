@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 import { z } from "zod"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { sendAlertMail, alertMailConfigured } from "@/lib/alert-mail"
 import { fileIssue, githubIssueConfigured, issueFingerprint, redactForPublic } from "@/lib/github-issue"
 

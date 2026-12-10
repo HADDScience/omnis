@@ -18,6 +18,7 @@ import { sharedLabel } from "@/lib/omnis-session-share-rules"
 import { groupFaceNames, omnisFaceNames, peopleRoomTitle } from "@/lib/chat-people-rules"
 import { kakaoMissingAttachment, missingAttachmentLabel } from "@/lib/kakao-placeholder"
 import { attachAwareText, visibleBody } from "@/lib/attachment-text"
+import { principalFor } from "@/lib/access/principal"
 
 /** 「전체」 팀 채팅. 채팅 패널 · 업무 생성 · MCP 가 이 id 로 쓴다 */
 export const COMPANY_ROOM_ID = "default-room"
@@ -39,14 +40,26 @@ export function visibleMessageWhere(userId: string) {
 
 export type RoomAccess = "ok" | "missing" | "forbidden"
 
-/** 방을 읽고 쓸 수 있는가. 없는 방은 missing — 새 DB 에서 default-room 이 아직 없을 수 있어 호출자가 정한다 */
-export async function roomAccess(roomId: string, userId: string): Promise<RoomAccess> {
-  const room = await prisma.chatRoom.findUnique({
-    where: { id: roomId },
-    select: { kind: true, members: { where: { userId }, select: { userId: true } } },
-  })
+/**
+ * 방을 읽고 쓸 수 있는가. 없는 방은 missing — 새 DB 에서 default-room 이 아직 없을 수 있어 호출자가 정한다.
+ * 인턴: 전사방은 grant room 일 때만, 아니면 `taskId` 가 인턴 범위 안 업무일 때 그 업무 스레드만(부르는 쪽은 taskId 로 글을 거른다).
+ * 참여자 방은 직원과 같다(lib/access/principal.ts)
+ */
+export async function roomAccess(roomId: string, userId: string, opts: { taskId?: string | null } = {}): Promise<RoomAccess> {
+  const [room, principal] = await Promise.all([
+    prisma.chatRoom.findUnique({
+      where: { id: roomId },
+      select: { kind: true, members: { where: { userId }, select: { userId: true } } },
+    }),
+    principalFor(userId),
+  ])
   if (!room) return "missing"
-  if (room.kind === "COMPANY") return "ok"
+  if (principal.kind === "none") return "forbidden"
+  if (room.kind === "COMPANY") {
+    if (principal.kind === "staff") return "ok"
+    if (principal.scope.grantedRoomIds.has(roomId)) return "ok"
+    return opts.taskId && principal.scope.taskIds.has(opts.taskId) ? "ok" : "forbidden"
+  }
   return room.members.length > 0 ? "ok" : "forbidden"
 }
 
@@ -244,6 +257,11 @@ async function unreadCounts(userId: string, roomIds: string[], taskIds: string[]
  */
 export async function listRooms(userId: string, opts: { q?: string } = {}): Promise<RoomList> {
   const query = opts.q ? normalizeQuery(opts.q) : ""
+  // 인턴 — 전사방은 grant room 만, 업무방은 범위 안 업무만(최근 업무방 · 검색 · 즐겨찾기 · 규칙 폴더 모두)
+  const principal = await principalFor(userId)
+  const intern = principal.kind === "intern" ? principal.scope : null
+  const inScope = (ids: string[]) => (intern ? ids.filter((id) => intern.taskIds.has(id)) : ids)
+  const scopedIds = intern ? [...intern.taskIds] : undefined
   const [baseline, prefs, folders] = await Promise.all([
     ensureReadBaseline(userId),
     prisma.chatRoomPref.findMany({ where: { userId, roomKey: { not: READ_BASELINE_KEY } }, select: { roomKey: true, favorite: true, hiddenAt: true, muted: true } }),
@@ -257,7 +275,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
   // 최근 30개 밖이라도 즐겨찾기 · 수동 폴더에 넣은 업무방, 규칙 폴더(내 업무 · 프로젝트)에 드는 업무방은
   // 목록에 와야 칩에서 보인다. 규칙 폴더 쪽은 업무 수가 많을 수 있어 RULE_TASK_LIMIT 개까지
   const ruleTaskIds = query ? [] : await ruleFolderTaskIds(userId, folders)
-  const pinnedTaskIds = [
+  const pinnedTaskIds = inScope([
     ...new Set([
       ...[...favorites, ...folders.flatMap((f) => f.roomKeys)]
         .map(parseRoomKey)
@@ -265,7 +283,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
         .map((k) => k.id),
       ...ruleTaskIds,
     ]),
-  ]
+  ])
 
   const [mine, companyRooms, recentTasks, pinnedTasks] = await Promise.all([
     // 내가 참여한 방(옴니스 1:1 · 사람끼리 1:1 · 단톡) — 최근 글 순
@@ -295,7 +313,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
     }),
     // 전사방은 여러 경로가 글을 써서 lastMessageAt 을 믿지 않는다 — 최신 글을 직접 읽는다
     prisma.chatRoom.findMany({
-      where: { kind: "COMPANY" },
+      where: { kind: "COMPANY", ...(intern ? { id: { in: [...intern.grantedRoomIds] } } : {}) },
       select: {
         id: true, name: true, createdAt: true,
         messages: {
@@ -306,7 +324,7 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
         },
       },
     }),
-    query ? taskHeads(userId, { pattern: likePattern(query), limit: TASK_SEARCH_LIMIT }) : taskHeads(userId, { limit: TASK_ROOM_LIMIT }),
+    query ? taskHeads(userId, { taskIds: scopedIds, pattern: likePattern(query), limit: TASK_SEARCH_LIMIT }) : taskHeads(userId, { taskIds: scopedIds, limit: TASK_ROOM_LIMIT }),
     pinnedTaskIds.length === 0 || query
       ? ([] as TaskHead[])
       : taskHeads(userId, { taskIds: pinnedTaskIds, limit: pinnedTaskIds.length }),

@@ -2,7 +2,8 @@ import { randomBytes } from "crypto"
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { createNotification } from "@/lib/notifications"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
+import { principalFor, internMessageWhere } from "@/lib/access/principal"
 import { syncEmbeddingsSafe } from "@/lib/embeddings"
 import { apiError, parseJson, writeActivity } from "@/lib/api"
 import { normalizeName } from "@/lib/name-match"
@@ -21,6 +22,9 @@ export async function GET(req: NextRequest) {
   if (!session?.user?.id) {
     return apiError(401, "인증 필요")
   }
+  const principal = await principalFor(session.user.id)
+  if (principal.kind === "none") return apiError(401, "인증 필요")
+  const intern = principal.kind === "intern" ? principal.scope : null
 
   const { searchParams } = new URL(req.url)
   const ownerId = searchParams.get("ownerId")
@@ -32,6 +36,8 @@ export async function GET(req: NextRequest) {
   if (ownerId) where.assignees = { some: { userId: ownerId } }
   if (status) where.status = status
   if (projectId) where.projectId = projectId
+  // 인턴은 자기 업무와 그 하위만
+  if (intern) where.id = { in: [...intern.taskIds] }
 
   // #12: TaskCategory 폐기. category include/filter 제거.
   const tasks = await prisma.task.findMany({
@@ -49,11 +55,17 @@ export async function GET(req: NextRequest) {
         },
       },
       // 글 수도 볼 수 있는 방의 글만 센다 — 참여자 전용 방에서 카드에 이어진 줄 수가 드러나지 않게
-      _count: { select: { messages: { where: visibleMessageWhere(session.user.id) }, files: true } },
+      _count: {
+        select: {
+          messages: { where: intern ? internMessageWhere(session.user.id, intern) : visibleMessageWhere(session.user.id) },
+          files: true,
+        },
+      },
     },
   })
 
-  return NextResponse.json(tasks)
+  // 인턴에게는 프로젝트 이름을 내보내지 않는다 — 같은 프로젝트의 다른 업무 · 위 업무가 드러나는 실마리다
+  return NextResponse.json(intern ? tasks.map((t) => ({ ...t, project: null })) : tasks)
 }
 
 function generateSlug(name: string): string {
@@ -113,6 +125,8 @@ interface CreateTaskBody {
    */
   newProduct?: { name?: string; color?: string }
   newProject?: { name?: string; purpose?: string; goal?: string }
+  /** 상위 업무. 주면 하위 업무가 되고, 프로젝트를 따로 주지 않으면 상위의 프로젝트를 따른다 */
+  parentTaskId?: string | null
 }
 
 export async function POST(req: NextRequest) {
@@ -121,8 +135,29 @@ export async function POST(req: NextRequest) {
     return apiError(401, "인증 필요")
   }
 
+  const principal = await principalFor(session.user.id)
+  if (principal.kind === "none") return apiError(401, "인증 필요")
+  const intern = principal.kind === "intern" ? principal.scope : null
+
   const body = await parseJson<CreateTaskBody>(req)
   if (!body) return apiError(400, "잘못된 JSON 요청")
+  if (intern) {
+    // 인턴은 프로젝트 · 제품을 고르지 않는다(회사 전체 목록이다). 상위가 있으면 상위의 프로젝트를 따른다
+    if (body.projectId || body.projectName?.trim() || body.productId || body.newProject?.name?.trim() || body.newProduct?.name?.trim()) {
+      return apiError(400, "프로젝트는 고를 수 없습니다")
+    }
+    // 채팅 글을 업무에 잇거나 전사방에 올리지 않는다 — 범위 밖 글이 업무 스레드로 들어온다
+    body.messageIds = undefined
+    body.postToChat = false
+  }
+  const parentTaskId = typeof body.parentTaskId === "string" && body.parentTaskId ? body.parentTaskId : null
+  let parentProjectId: string | null = null
+  if (parentTaskId) {
+    if (intern && !intern.taskIds.has(parentTaskId)) return apiError(400, "상위 업무를 찾을 수 없습니다")
+    const parent = await prisma.task.findUnique({ where: { id: parentTaskId }, select: { projectId: true } })
+    if (!parent) return apiError(400, "상위 업무를 찾을 수 없습니다")
+    parentProjectId = parent.projectId
+  }
   // categoryId는 #12로 폐기 (UI/AI 미사용). DB 컬럼은 Phase 4 drop 예정.
   const {
     name,
@@ -207,7 +242,7 @@ export async function POST(req: NextRequest) {
   const runCreate = (slug: string) =>
     prisma.$transaction(async (tx) => {
       let finalProductId = productId || null
-      let finalProjectId = projectId || null
+      let finalProjectId = projectId || (wantsNewProject ? null : parentProjectId)
       let createdProduct: { name: string; reused: boolean } | null = null
       let createdProject: { name: string; reused: boolean } | null = null
 
@@ -238,6 +273,7 @@ export async function POST(req: NextRequest) {
           instructorId,
           projectId: finalProjectId,
           productId: finalProductId,
+          parentTaskId,
           priority: priority || "NORMAL",
           background: background || instruction || null,
           sourceMessages: sourceMessages ?? undefined,

@@ -1,5 +1,9 @@
 import { Suspense } from "react"
-import { auth } from "@/lib/auth"
+import { authWithIntern } from "@/lib/auth"
+import { headers } from "next/headers"
+import { BASE_PATH } from "@/lib/base-path"
+import { RETURN_HEADER } from "@/lib/login-return"
+import { INTERN_HOME, internPageAllowed } from "@/lib/access/intern-policy"
 import { prisma } from "@/lib/db"
 import { FloatingNav } from "@/components/layout/floating-nav"
 import { CurrentUserProvider } from "@/components/layout/current-user"
@@ -39,10 +43,19 @@ async function MainShell({
 }: {
   children: React.ReactNode
 }) {
-  const session = await auth()
+  const session = await authWithIntern()
 
   if (!session?.user) {
     return redirectToLogin()
+  }
+  // 인턴 — 연 화면(INTERN_PAGES)이 아니면 채팅으로. 경로는 proxy 가 실어 준 머리에서 읽는다(없으면 막는다).
+  // 역할은 jwt 콜백이 요청마다 DB 에서 다시 읽은 값이라 역할을 바꾸면 다음 화면부터 먹는다
+  const intern = (session.user as { role?: string }).role === "INTERN"
+  if (intern) {
+    const back = (await headers()).get(RETURN_HEADER)
+    const path = back ? (BASE_PATH && back.startsWith(BASE_PATH) ? back.slice(BASE_PATH.length) : back).split("?")[0] : null
+    // 머리가 없으면(proxy 를 안 거친 요청) 판단하지 않는다 — 채팅으로 보내면 채팅 자신도 다시 보내 돌기 때문. 화면 · API 의 auth() 가 인턴을 막는다
+    if (path !== null && !internPageAllowed(path)) redirect(INTERN_HOME)
   }
 
   const [onboarding, onboardingCurrent] = await Promise.all([
@@ -64,7 +77,7 @@ async function MainShell({
     <div className="flex min-h-[calc(var(--app-vh)-var(--demo-banner-height,0px))] w-full">
       <PwaRegister />
       <PushPresence />
-      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending}>
+      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern}>
         <RightPanelProvider userId={session.user.id as string}>
         <OnboardingProvider key={session.user.id} survey={await surveyAllowedNow(session.user.id)} currentVersion={onboardingCurrent} initialState={{
           onboardingVideoSeenAt: onboarding.onboardingVideoSeenAt?.toISOString() ?? null,

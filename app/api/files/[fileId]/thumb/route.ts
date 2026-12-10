@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { demoStorageBlocked } from "@/lib/demo"
 import { findVisibleFile } from "@/lib/file-access-server"
 import { fileResponseHeaders, NOSNIFF } from "@/lib/file-serving"

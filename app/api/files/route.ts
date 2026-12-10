@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server"
 import { randomUUID } from "crypto"
 import { prisma } from "@/lib/db"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { putObject, objectKeyFor, MAX_UPLOAD_BYTES } from "@/lib/storage"
 import { demoStorageBlocked } from "@/lib/demo"
 import { recentVisibleFiles } from "@/lib/nas-link"
+import { internMessageWhere, principalFor } from "@/lib/access/principal"
 
 /** 최근 파일 — 내가 볼 수 있는 것만(참여자만 보는 방의 파일은 그 방 사람에게만, lib/file-access.ts) */
 export async function GET() {
@@ -34,6 +35,14 @@ export async function POST(req: NextRequest) {
 
   if (!file) {
     return NextResponse.json({ error: "파일 필수" }, { status: 400 })
+  }
+  // 인턴 — 범위 밖 업무 · 글에는 붙이지 못한다(없는 것과 같은 404)
+  const principal = await principalFor(session.user.id)
+  if (principal.kind === "none") return NextResponse.json({ error: "인증 필요" }, { status: 401 })
+  if (principal.kind === "intern" && !isPrivate) {
+    if (taskId && !principal.scope.taskIds.has(taskId)) return NextResponse.json({ error: "업무를 찾을 수 없습니다" }, { status: 404 })
+    if (messageId && (await prisma.chatMessage.count({ where: { AND: [{ id: messageId }, internMessageWhere(session.user.id, principal.scope)] } })) === 0)
+      return NextResponse.json({ error: "글을 찾을 수 없습니다" }, { status: 404 })
   }
   if (file.size > MAX_UPLOAD_BYTES) {
     const limitMb = Math.floor(MAX_UPLOAD_BYTES / 1024 / 1024)

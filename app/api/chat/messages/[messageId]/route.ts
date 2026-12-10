@@ -6,7 +6,7 @@
 import { attachAwareText } from "@/lib/attachment-text"
 import { after, NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { extractMentionSlug, runTaskRebuild } from "@/lib/chat-post"
 import { replaceMentions } from "@/lib/mentions"
 import { syncEmbeddingsSafe, deleteEmbeddingsSafe } from "@/lib/embeddings"
@@ -152,7 +152,7 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   })])
 
   // 멘션은 더하지 않고 갈아끼운다 — 옛 멘션이 남으면 스레드 라우팅이 옛 업무를 가리킨다
-  void replaceMentions(messageId, content).catch(() => {})
+  void replaceMentions(messageId, content, session.user.id).catch(() => {})
   void syncEmbeddingsSafe("CHAT_MESSAGE", messageId, session.user.id)
 
   const user = { id: session.user.id, name: session.user.name ?? "" }

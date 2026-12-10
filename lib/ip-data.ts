@@ -77,6 +77,9 @@ export async function getMembership(userId: string): Promise<IpMembership | null
  * 비활성 계정만 null 이다. 다시 조이려면 이 함수를 getMembership 으로 되돌리면 된다.
  */
 export async function getIpAccess(userId: string): Promise<IpMembership | null> {
+  // 인턴은 지식재산권 구성원 명단에 있어도 들이지 않는다(lib/access/intern-policy.ts)
+  const who = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } })
+  if (who?.role === "INTERN") return null
   const member = await getMembership(userId)
   if (member) return member.role === "viewer" ? { ...member, role: "editor" } : member
 

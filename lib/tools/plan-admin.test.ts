@@ -7,7 +7,7 @@ import assert from "node:assert/strict"
 import type { Caller } from "../omnis-mcp"
 import { ADMIN_PLANNERS, runAdminRead } from "./plan-admin"
 
-const member: Caller = { userId: "u-member", name: "시험 구성원", role: "MEMBER", ip: null }
+const member: Caller = { userId: "u-member", name: "시험 구성원", role: "MEMBER", ip: null, intern: null }
 const ADMIN_ONLY_WRITES = ["update_company_profile", "save_company_year", "delete_company_year", "set_calendar_audience", "set_ai_budget", "set_feature_status"] as const
 
 const ARGS: Record<string, Record<string, unknown>> = {

@@ -9,7 +9,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { LinkedAccounts } from "@/components/settings/linked-accounts"
 import { SocialBadge } from "@/components/settings/social-badge"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { loadMyProfile } from "@/lib/my-profile"
 
 export const dynamic = "force-dynamic"

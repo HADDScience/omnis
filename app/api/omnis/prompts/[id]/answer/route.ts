@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { proactiveOn } from "@/lib/proactive/config"
 import { answerPrompt } from "@/lib/proactive/store"

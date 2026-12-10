@@ -29,8 +29,8 @@ async function main() {
   // 지금은 재직자 모두가 지식재산권 구성원이다(getIpAccess) — 비구성원은 같은 사람을 ip: null 로 부른다(MCP 가 비구성원에게 주는 caller 모양)
   const plain = withIp.find((u) => !u.ip) ?? withIp.find((u) => u.role !== "ADMIN") ?? ipUser
   if (!ipUser || !plain) throw new Error("재직 구성원 계정이 있어야 한다")
-  const ipCaller: Caller = { userId: ipUser.id, name: ipUser.name, role: ipUser.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: ipUser.ip }
-  const plainCaller: Caller = { userId: plain.id, name: plain.name, role: "MEMBER", ip: null }
+  const ipCaller: Caller = { userId: ipUser.id, name: ipUser.name, role: ipUser.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: ipUser.ip, intern: null }
+  const plainCaller: Caller = { userId: plain.id, name: plain.name, role: "MEMBER", ip: null, intern: null }
   const LEDGER = ["stock_move", "tax_invoice", "payment", "ip_progress"]
 
   // ─── 읽기 — 목록 · 한 건, 걸린 시간 ───

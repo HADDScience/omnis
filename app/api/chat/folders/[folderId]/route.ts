@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { deleteFolder, renameFolder } from "@/lib/chat-prefs"
 import { RenameFolderSchema } from "@/lib/schemas/chat-folder"

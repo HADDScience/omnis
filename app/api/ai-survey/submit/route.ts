@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server"
 
 import { apiError, writeActivity } from "@/lib/api"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { submitSurvey } from "@/lib/ai-survey/service"
 

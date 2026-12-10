@@ -1,5 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { AgentTurnSchema } from "@/lib/schemas/agent"
 import { loadAgentRoom, loadAgentRoomOlder, loadQueueState, startAgentTurn } from "@/lib/agent/service"

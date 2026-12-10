@@ -1,4 +1,7 @@
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
+import { internFileWhere, internMessageWhere, principalFor } from "@/lib/access/principal"
+import { ancestorsOf, breadcrumbFor, childrenOf } from "@/lib/task-tree"
+import { scrubReplies } from "@/lib/access/where"
 import { attachAwareText } from "@/lib/attachment-text"
 import { NOT_EXTERNAL_WHERE } from "@/lib/external-speaker"
 import { visibleMessageWhere } from "@/lib/chat-rooms"
@@ -8,6 +11,7 @@ import { notFound } from "next/navigation"
 import Link from "next/link"
 import { Header } from "@/components/layout/header"
 import { TaskDetail } from "./task-detail"
+import { TaskTreePanel } from "./task-tree-panel"
 import { StartWithOmnis } from "@/components/tasks/start-with-omnis"
 import { RegisterPanelTask } from "@/components/layout/right-panel-context"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
@@ -24,8 +28,16 @@ export default async function TaskDetailPage({ params }: Props) {
   const session = await auth()
   if (!session?.user?.id) notFound()
   const { taskId } = await params
+  const userId = session.user.id
+  const principal = await principalFor(userId)
+  if (principal.kind === "none") notFound()
+  const intern = principal.kind === "intern" ? principal.scope : null
+  // 인턴 범위 밖은 없는 업무와 같다
+  if (intern && !intern.taskIds.has(taskId)) notFound()
+  const messageWhere = intern ? internMessageWhere(userId, intern) : visibleMessageWhere(userId)
+  const fileWhere = intern ? internFileWhere(userId, intern) : visibleFileWhere(userId)
 
-  const [task, feedbackMessages, files, projects, users] = await Promise.all([
+  const [task, rawMessages, files, projects, users, ancestors, children] = await Promise.all([
     prisma.task.findUnique({
       where: { id: taskId },
       include: {
@@ -43,21 +55,22 @@ export default async function TaskDetailPage({ params }: Props) {
     }),
     prisma.chatMessage.findMany({
       // 참여자 전용 방의 글이 카드에 연결돼도 그 방 사람에게만
-      where: { taskId, ...NOT_EXTERNAL_WHERE, ...visibleMessageWhere(session.user.id) },
+      where: { taskId, ...NOT_EXTERNAL_WHERE, ...messageWhere },
       orderBy: { createdAt: "asc" },
       include: {
         author: { select: { id: true, name: true } },
         // 참여자 전용 방의 글이 카드에 연결돼도 첨부는 그 방 사람에게만(lib/file-access.ts)
-        files: { where: visibleFileWhere(session.user.id), select: { id: true, name: true, path: true, size: true, mimeType: true } },
+        files: { where: fileWhere, select: { id: true, name: true, path: true, size: true, mimeType: true } },
         replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
       },
     }),
     prisma.file.findMany({
-      where: { taskId, ...visibleFileWhere(session.user.id) },
+      where: { taskId, ...fileWhere },
       orderBy: { createdAt: "asc" },
       select: { id: true, name: true, path: true, size: true, mimeType: true, createdAt: true },
     }),
-    prisma.project.findMany({
+    // 인턴에게는 프로젝트 목록을 내리지 않는다 — 회사 전체 목록이다
+    intern ? Promise.resolve([]) : prisma.project.findMany({
       where: { archived: false },
       select: {
         id: true,
@@ -71,12 +84,23 @@ export default async function TaskDetailPage({ params }: Props) {
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    ancestorsOf(taskId),
+    childrenOf(taskId),
   ])
+  // 인턴 — 범위 밖 글을 인용한 답장은 인용을 뺀다(lib/access/where.ts)
+  const feedbackMessages = await scrubReplies(rawMessages, userId)
 
   if (!task) notFound()
 
+  // 빵부스러기 — 직원은 프로젝트 › 상위 업무들 › 이 업무, 인턴은 범위 안 상위부터(프로젝트 이름 없이)
+  const path = breadcrumbFor(ancestors, intern)
+  const visibleParentId = task.parentTaskId && path.some((a) => a.id === task.parentTaskId) ? task.parentTaskId : null
+  const subtasks = intern ? children.filter((c) => intern.taskIds.has(c.id)) : children
+  const projectLabel = intern ? null : task.project?.name ?? null
+
   const serialized = {
     ...task,
+    project: intern ? null : task.project,
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     deadline: task.deadline?.toISOString() ?? null,
@@ -154,7 +178,29 @@ export default async function TaskDetailPage({ params }: Props) {
               }}
             />
           </div>
-          <TaskDetail task={serialized} projects={projects} users={users} />
+          {(projectLabel || path.length > 0) && (
+            <nav aria-label="업무 위치" className="mx-auto w-full max-w-3xl px-4 pt-3" data-task-breadcrumb>
+              <ol className="flex flex-wrap items-center gap-1 text-xs text-muted-foreground">
+                {projectLabel && <li className="truncate">{projectLabel}</li>}
+                {path.map((a, i) => (
+                  <li key={a.id} className="flex min-w-0 items-center gap-1">
+                    {(projectLabel || i > 0) && <span aria-hidden>›</span>}
+                    <Link href={`/tasks/${a.id}`} className="truncate hover:text-foreground hover:underline">
+                      {a.name}
+                    </Link>
+                  </li>
+                ))}
+                <li className="flex min-w-0 items-center gap-1 text-foreground">
+                  <span aria-hidden>›</span>
+                  <span className="truncate">{task.name}</span>
+                </li>
+              </ol>
+            </nav>
+          )}
+          <TaskDetail task={serialized} projects={projects} users={users} hideProject={!!intern} />
+          <div className="mx-auto w-full max-w-3xl px-4 pb-4">
+            <TaskTreePanel taskId={task.id} currentUserId={userId} parentId={visibleParentId} subtasks={subtasks} />
+          </div>
         </div>
       </div>
     </>

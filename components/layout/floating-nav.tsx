@@ -18,7 +18,8 @@ import { tapHaptic } from "@/lib/haptics"
 import { cn } from "@/lib/utils"
 import { useKeyboardOpen } from "@/hooks/use-keyboard-open"
 import { useMediaQuery } from "@/hooks/use-media-query"
-import { MeAvatarLink } from "./current-user"
+import { MeAvatarLink, useCurrentUser } from "./current-user"
+import { INTERN_NAV_TABS } from "@/lib/access/intern-policy"
 import { useRightPanel } from "./right-panel-context"
 import { NotificationBell } from "./notification-bell"
 import { chatTabHref } from "@/lib/panel-chat-rules"
@@ -399,6 +400,7 @@ function TabCapsule({
   archiveHref?: string
 }) {
   const rightPanel = useRightPanel()
+  const { intern } = useCurrentUser()
   const capsule = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<string, HTMLElement>())
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null)
@@ -425,7 +427,7 @@ function TabCapsule({
     return () => ro.disconnect()
   }, [measure])
 
-  const mainTabs = TABS.map((tab) => {
+  const mainTabs = TABS.filter((tab) => !intern || INTERN_NAV_TABS.includes(tab.key)).map((tab) => {
         const active = tab.key === activeKey
         // 채팅 화면이 없는 동안의 채팅 탭은 이동이 아니라 패널 여닫기다
         const panelTab = tab.key === "chat" && !CHAT_HOME_READY

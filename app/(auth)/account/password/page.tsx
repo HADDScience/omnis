@@ -1,6 +1,6 @@
 import type { Metadata } from "next"
 import Link from "next/link"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { passwordNoticeFor } from "@/lib/password-state"
 import { ChangePasswordForm } from "@/components/auth/change-password-form"
 import { redirectToLogin } from "@/lib/login-redirect"

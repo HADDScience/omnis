@@ -20,7 +20,7 @@ import { PROPOSAL_READ_NAMES } from "./defs-proposals"
 import { PROMPT_READ_NAMES } from "./defs-prompts"
 import { WEB_READ_NAMES } from "./defs-web"
 
-const caller: Caller = { userId: "u1", name: "시험 사용자", role: "MEMBER", ip: null }
+const caller: Caller = { userId: "u1", name: "시험 사용자", role: "MEMBER", ip: null, intern: null }
 
 function counting(problem?: string): { planner: Planner; runs: () => number } {
   let n = 0

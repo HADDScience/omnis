@@ -66,7 +66,7 @@ function pick<T extends { key?: string } | string>(all: readonly T[], csv: strin
 async function resolveCaller(name: string): Promise<Caller> {
   const user = await prisma.user.findFirst({ where: { name: { contains: name }, isActive: true }, select: { id: true, name: true, role: true } })
   if (!user) throw new Error(`사용자 "${name}" 를 찾지 못했습니다 (--user 로 지정)`)
-  return { userId: user.id, name: user.name, role: user.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: null }
+  return { userId: user.id, name: user.name, role: user.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: null, intern: null }
 }
 
 async function main() {

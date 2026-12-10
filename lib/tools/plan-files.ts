@@ -6,11 +6,15 @@ import { readNasFileText } from "@/lib/nas-read"
 import { linkNasFile, recentVisibleFiles } from "@/lib/nas-link"
 import { IS_DEMO } from "@/lib/demo"
 import { blocked, str, type Planner } from "./planned"
+import { nasPathAllowed } from "@/lib/access/intern-policy"
 import type { FileReadName, FileWriteName } from "./defs-files"
 
 const kb = (n: number | null) => (n === null ? "" : n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)}MB` : `${Math.round(n / 1024)}KB`)
 
 export async function runFileRead(name: FileReadName, args: Record<string, unknown>, caller: Caller): Promise<{ text: string } | { error: string }> {
+  // 인턴 — NAS 는 CLI 로 연 폴더(grant nas_folder) 아래만. 밖은 없는 경로와 같게
+  const folders = caller.intern ? caller.intern.nasFolders.map((f) => normalizeNasPath(f)).filter((f): f is string => !!f) : null
+  const nasOk = (p: string) => !folders || nasPathAllowed(p, folders)
   switch (name) {
     case "list_files": {
       const rows = await recentVisibleFiles(caller.userId)
@@ -20,6 +24,9 @@ export async function runFileRead(name: FileReadName, args: Record<string, unkno
     case "browse_nas": {
       const path = normalizeNasPath(str(args.path))
       if (!path) return { error: "열 수 없는 경로입니다 — HADD Science 공유폴더 안의 경로만 봅니다." }
+      if (folders && path === "/" && !folders.includes("/"))
+        return { text: folders.length ? [`열린 폴더 ${folders.length}개`, ...folders.map((f) => `- 📁 ${f}`)].join("\n") : "열린 NAS 폴더가 없습니다." }
+      if (!nasOk(path)) return { error: `찾을 수 없습니다 — ${path}` }
       const entries = await listDirectory(path)
       // 연 폴더는 이름 색인도 그 자리에서 고친다(search_nas 가 오늘 바뀐 것을 보게). 실패해도 열람은 그대로
       if (entries) void recordListing(path, entries).catch((e) => console.error("[nas-index] browse_nas 색인 고치기 실패", path, String(e).slice(0, 200)))
@@ -36,6 +43,7 @@ export async function runFileRead(name: FileReadName, args: Record<string, unkno
       if (!query) return { error: "찾을 이름(query)을 주세요." }
       const under = args.under ? normalizeNasPath(str(args.under)) : null
       if (args.under && !under) return { error: "under 는 HADD Science 공유폴더 안의 경로만 됩니다." }
+      if (folders && (!under || !nasOk(under))) return { error: folders.length ? `under 에 열린 폴더를 주세요: ${folders.join(", ")}` : "열린 NAS 폴더가 없습니다." }
       const kind = args.kind === "file" || args.kind === "dir" ? args.kind : undefined
       const limit = Number(args.limit) || 30
       const r = await searchNasIndex(query, { under: under ?? undefined, kind, limit })
@@ -56,6 +64,7 @@ export async function runFileRead(name: FileReadName, args: Record<string, unkno
       if (IS_DEMO) return { error: "시연용 사이트에서는 NAS 에 붙지 않습니다." }
       const path = normalizeNasPath(str(args.path))
       if (!path) return { error: "열 수 없는 경로입니다 — HADD Science 공유폴더 안의 경로만 읽습니다." }
+      if (!nasOk(path)) return { error: `찾을 수 없습니다 — ${path}` }
       return readNasFileText(path, Number(args.from) || 0)
     }
   }

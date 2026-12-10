@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { auth, authWithIntern } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { listRooms } from "@/lib/chat-rooms"
 import { createOmnisRoom } from "@/lib/omnis-room"
@@ -15,7 +15,8 @@ export const maxDuration = 60
  * `?q=` 는 방 이름 · 업무 이름 · 슬러그 · 마지막 글 미리보기로 거른다(업무방은 최근 30개 밖까지 찾는다).
  */
 export async function GET(req: NextRequest) {
-  const session = await auth()
+  // 인턴도 목록을 본다 — listRooms 가 인턴 범위로 거른다. 방 만들기(POST)는 직원만
+  const session = await authWithIntern()
   if (!session?.user?.id) {
     return NextResponse.json({ error: "인증 필요" }, { status: 401 })
   }

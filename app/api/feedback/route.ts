@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { apiError, parseJson } from "@/lib/api"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { feedbackReply, feedbackRequest } from "@/lib/feedback"
 import { featureForReply, submitFeatureRequest } from "@/lib/feature-requests"

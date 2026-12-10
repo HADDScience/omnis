@@ -4,6 +4,7 @@
 // 문이 없어져도(제공자 서비스 종료, 회사 도구 교체) 계정과 업무 데이터는 남는다.
 //
 // 콜백 안에 로직을 두면 실제 OAuth 왕복 없이는 검증할 수 없으므로 여기로 분리했다.
+import { accessExpired } from "@/lib/access/intern-policy"
 import { prisma } from "./db"
 
 export interface SocialAccount {
@@ -35,11 +36,13 @@ export async function resolveIdentity(account: SocialAccount): Promise<ResolvedU
         providerAccountId: account.providerAccountId,
       },
     },
-    select: { user: { select: { id: true, name: true, email: true, role: true, isActive: true, isTestAccount: true } } },
+    select: { user: { select: { id: true, name: true, email: true, role: true, isActive: true, isTestAccount: true, accessUntil: true } } },
   })
 
   // 시험 계정은 소셜로 들어오지 못한다 — MCP 토큰으로만 쓴다(lib/test-accounts.ts)
   if (!identity || !identity.user.isActive || identity.user.isTestAccount) return null
+  // 기간이 끝난 계정(인턴 마지막 날 다음 날 0시, lib/access/intern-policy.ts)도 들어오지 못한다
+  if (accessExpired(identity.user.accessUntil, new Date())) return null
   const { id, name, email, role } = identity.user
   return { id, name, email, role }
 }

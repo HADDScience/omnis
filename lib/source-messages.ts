@@ -5,8 +5,8 @@
  */
 import type { Prisma } from "@/generated/prisma/client"
 import { prisma } from "@/lib/db"
-import { visibleMessageWhere } from "@/lib/chat-rooms"
-import { PUBLIC_FILE_WHERE, visibleFileWhere } from "@/lib/file-access"
+import { fileWhereFor, messageWhereFor } from "@/lib/access/where"
+import { PUBLIC_FILE_WHERE } from "@/lib/file-access"
 import { EXTERNAL_SPEAKER_SELECT, displayAuthor } from "@/lib/external-speaker"
 import {
   MENTION_FILES_MAX,
@@ -29,9 +29,11 @@ export interface SourceFactOptions {
 export async function sourceMessageFacts(ids: string[], userId: string, opts: SourceFactOptions = {}): Promise<SourceFact[]> {
   const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0 && id.length <= 64))].slice(0, SOURCE_FACTS_MAX)
   if (unique.length === 0) return []
-  const filesWhere: Prisma.FileWhereInput = opts.publicOnly ? { AND: [visibleFileWhere(userId), PUBLIC_FILE_WHERE] } : visibleFileWhere(userId)
+  // 인턴이면 범위로(lib/access/where.ts) — 직원은 예전 규칙 그대로
+  const [visibleFiles, visibleMessages] = await Promise.all([fileWhereFor(userId), messageWhereFor(userId)])
+  const filesWhere: Prisma.FileWhereInput = opts.publicOnly ? { AND: [visibleFiles, PUBLIC_FILE_WHERE] } : visibleFiles
   const rows = await prisma.chatMessage.findMany({
-    where: { id: { in: unique }, deletedAt: null, ...visibleMessageWhere(userId) },
+    where: { AND: [{ id: { in: unique }, deletedAt: null }, visibleMessages] },
     select: {
       id: true,
       roomId: true,
@@ -84,7 +86,7 @@ async function mentionCandidates(names: string[], userId: string, filesWhere: Pr
       AND: [
         filesWhere,
         { OR: forms.map((n) => ({ name: { equals: n, mode: "insensitive" as const } })) },
-        { OR: [{ messageId: null }, { message: visibleMessageWhere(userId) }] },
+        { OR: [{ messageId: null }, { message: await messageWhereFor(userId) }] },
       ],
     },
     select: {

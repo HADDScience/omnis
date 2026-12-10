@@ -31,6 +31,8 @@ model User {
   /// 시험 계정 — 에이전트 측정 · 회귀 질문용(lib/test-accounts.ts). 권한은 구성원과 같고, 목록 · 멘션 · 통계 · 알림 · 회사 AI 월 예산에서 빠진다.
   /// 비밀번호 · 로그인 코드 · 소셜 로그인은 막고 MCP 토큰으로만 쓴다
   isTestAccount         Boolean   @default(false)
+  /// 끝나는 날 — 이 시각부터 로그인 · 기존 세션 · MCP 토큰이 막힌다(기록은 남는다). 인턴 초대가 채운다. 비면 기한 없음
+  accessUntil           DateTime?
   createdAt             DateTime  @default(now())
 
   assignedTasks         TaskAssignee[]
@@ -64,11 +66,49 @@ model User {
   /// 맡은 인증(아카이브 › 인증 탭의 담당)
   ownedCertifications   CompanyCertification[] @relation("CertOwner")
   meetingNotes          MeetingNote[]
+  internGrants          InternGrant[]          @relation("InternGrantUser")
+  inviteLink            InviteLink?            @relation("InviteLinkUser")
 }
 
 enum Role {
   ADMIN
   MEMBER
+  /// 인턴 — 기본 거부. 맡은 업무와 그 하위, 든 방, CLI 로 연 것만 본다(lib/access/principal.ts)
+  INTERN
+}
+
+/// 인턴에게 따로 연 것 — CLI(scripts/intern.ts)로만 만들고 닫는다. 닫아도 행은 남는다(revokedAt)
+model InternGrant {
+  id        String    @id @default(uuid())
+  /// null = 인턴 전체
+  userId    String?
+  user      User?     @relation("InternGrantUser", fields: [userId], references: [id], onDelete: Cascade)
+  /// knowledge_card · category · nas_folder · task · room (CHECK 제약)
+  kind      String
+  /// id 또는 NAS 경로
+  target    String
+  note      String?
+  /// CLI 를 돌린 사람(--by). 비면 시스템
+  createdBy String?
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+  revokedBy String?
+
+  @@index([userId, kind])
+  @@index([kind, target])
+}
+
+/// 초대 링크 — 계정을 비활성으로 미리 만들고, 링크로 비밀번호를 정하면 켠다. 한 번만 · 만료 있음
+model InviteLink {
+  id        String    @id @default(uuid())
+  /// 링크 원문의 sha256. 원문은 만들 때 한 번만 보여 준다
+  tokenHash String    @unique
+  userId    String    @unique
+  user      User      @relation("InviteLinkUser", fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdBy String?
+  createdAt DateTime  @default(now())
 }
 
 // ─── 채팅 ────────────────────────────────────────────────
@@ -354,6 +394,10 @@ model Task {
   instructor     User           @relation("TaskInstructor", fields: [instructorId], references: [id])
   projectId      String?
   project        Project?       @relation(fields: [projectId], references: [id])
+  /// 상위 업무 — 업무 위계(P1 → A → B → …). 비면 맨 위. 순환은 lib/task-tree.ts 가 막는다
+  parentTaskId   String?
+  parent         Task?          @relation("TaskTree", fields: [parentTaskId], references: [id], onDelete: SetNull)
+  children       Task[]         @relation("TaskTree")
   productId      String?
   product        Product?       @relation(fields: [productId], references: [id])
   /// @deprecated 2026-05-06 (Phase 2 #12) — UI/AI에서 제거됨. Phase 4에 컬럼 drop 예정.
@@ -383,6 +427,7 @@ model Task {
 
   @@index([status])
   @@index([projectId])
+  @@index([parentTaskId])
   @@index([productId])
   @@index([categoryId])
 }

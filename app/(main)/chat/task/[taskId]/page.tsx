@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { loadTaskRoom } from "@/lib/chat-task-room"
 import { TaskRoom } from "@/components/messenger/task-room"
 

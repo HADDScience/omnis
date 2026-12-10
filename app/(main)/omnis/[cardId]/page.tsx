@@ -3,7 +3,8 @@ import { notFound } from "next/navigation"
 import { Header } from "@/components/layout/header"
 import { OmnisCardDetail } from "./card-detail"
 import { VersionHistory } from "@/components/omnis/version-history"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
+import { principalFor } from "@/lib/access/principal"
 import { writeActivity } from "@/lib/api"
 
 export const dynamic = "force-dynamic"
@@ -16,6 +17,11 @@ export default async function OmnisCardPage({ params }: Props) {
   const { cardId } = await params
   const session = await auth()
   const userId = session?.user?.id as string | undefined
+  // 인턴 — CLI 로 연 카드(grant knowledge_card · category)만. 아니면 없는 카드와 같은 404. 잇는 카드 목록도 연 것만
+  const principal = await principalFor(userId)
+  if (principal.kind === "none") notFound()
+  const intern = principal.kind === "intern" ? principal.scope : null
+  if (intern && !intern.cardIds.has(cardId)) notFound()
 
   const [card, allCards, bookmark] = await Promise.all([
     prisma.omnisCard.findUnique({
@@ -26,7 +32,7 @@ export default async function OmnisCardPage({ params }: Props) {
       },
     }),
     prisma.omnisCard.findMany({
-      where: { id: { not: cardId } },
+      where: { id: { not: cardId, ...(intern ? { in: [...intern.cardIds] } : {}) } },
       select: { id: true, title: true },
     }),
     userId

@@ -1,3 +1,4 @@
+import type { InternScope } from "@/lib/access/principal"
 import { createHash } from "crypto"
 import { prisma } from "@/lib/db"
 import { Prisma } from "@/generated/prisma/client"
@@ -517,6 +518,28 @@ export interface RetrieveOptions {
    * 질문 경로가 도구 고르기에 쓴 질문 벡터를 search_knowledge 가 같은 글을 찾을 때 나눠 쓴다(lib/omnis-ask.ts)
    */
   queryVector?: Promise<number[]> | number[]
+  /**
+   * 묻는 사람이 인턴이면 그 범위(lib/access/principal.ts) — 범위 안 업무 · 그 스레드 글 · 든 방 글 · 연 카드 · 그 사진만.
+   * 주간보고 · 지식재산권 · 옴니스 코어 조각은 0. 인턴이 부르는 길(search_knowledge · ask_omnis · 앱 AI)은 반드시 넘긴다
+   */
+  intern?: { userId: string; scope: InternScope }
+}
+
+/** 인턴 범위 — 원천마다 무엇을 보는지. 조각 표는 sourceId 로만 원천과 이어진다 */
+export function internChunkScope(userId: string, scope: InternScope): Prisma.Sql {
+  const tasks = [...scope.taskIds]
+  const cards = [...scope.cardIds]
+  const rooms = [...scope.roomIds]
+  return Prisma.sql`(
+    ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${tasks}::text[]))
+    OR ("source" = 'OMNIS_CARD'::"EmbeddingSource" AND "sourceId" = ANY(${cards}::text[]))
+    OR ("source" = 'CHAT_MESSAGE'::"EmbeddingSource" AND EXISTS (
+      SELECT 1 FROM "ChatMessage" m WHERE m."id" = "EmbeddingChunk"."sourceId"
+        AND (m."taskId" = ANY(${tasks}::text[]) OR m."roomId" = ANY(${rooms}::text[]))))
+    OR ("source" = 'PHOTO'::"EmbeddingSource" AND EXISTS (
+      SELECT 1 FROM "File" f LEFT JOIN "ChatMessage" m ON m."id" = f."messageId" WHERE f."id" = "EmbeddingChunk"."sourceId"
+        AND (f."taskId" = ANY(${tasks}::text[]) OR m."taskId" = ANY(${tasks}::text[]) OR m."roomId" = ANY(${rooms}::text[]))))
+  )`
 }
 
 /** 원천 · 유형 · 공개 범위 조건 — 벡터 · 키워드 검색이 같이 쓴다 */
@@ -526,7 +549,8 @@ export function chunkScope(opts: RetrieveOptions): Prisma.Sql {
   const bySource = sources.length ? Prisma.sql`"source" = ANY(${sources}::"EmbeddingSource"[])` : Prisma.sql`FALSE`
   const byType = types ? Prisma.sql`("source" = 'OBJECT'::"EmbeddingSource" AND "typeKey" = ANY(${types}::text[]))` : Prisma.sql`FALSE`
   const vis = opts.visibleTo ? Prisma.sql`AND "visibility" <@ ${[...opts.visibleTo]}::text[]` : Prisma.empty
-  return Prisma.sql`(${bySource} OR ${byType}) ${vis}`
+  const intern = opts.intern ? Prisma.sql`AND ${internChunkScope(opts.intern.userId, opts.intern.scope)}` : Prisma.empty
+  return Prisma.sql`(${bySource} OR ${byType}) ${vis} ${intern}`
 }
 
 /**

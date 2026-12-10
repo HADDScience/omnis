@@ -1,0 +1,72 @@
+/**
+ * 인턴 권한 표 — 경로 패턴 · NAS 폴더 · 기간 · 도구. 실행: pnpm test:unit
+ */
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import {
+  accessExpired,
+  internAgentToolAllowed,
+  internApiAllowed,
+  internPageAllowed,
+  internToolAllowed,
+  nasPathAllowed,
+  pathMatches,
+  untilFromSeoulDate,
+} from "./intern-policy"
+
+const ID = "3f2b8c1e-4d5a-4b6c-8d7e-9f0a1b2c3d4e"
+
+test("경로 패턴 — * 는 한 마디, ** 는 아래 전부, :uuid 는 uuid 한 마디", () => {
+  assert.equal(pathMatches("tasks/*", "tasks/abc"), true)
+  assert.equal(pathMatches("tasks/*", "tasks/abc/rebuild-status"), false)
+  assert.equal(pathMatches("chat/**", "chat/task/abc"), true)
+  assert.equal(pathMatches("files/:uuid", `files/${ID}`), true)
+  assert.equal(pathMatches("files/:uuid", "files/not-a-uuid"), false)
+  assert.equal(pathMatches("tasks", "tasks/abc"), false)
+})
+
+test("API — 열린 것과 닫힌 것, 메서드로 나뉜 것", () => {
+  assert.equal(internApiAllowed("/api/chat/messages", "POST"), true)
+  assert.equal(internApiAllowed("/api/tasks/abc", "PATCH"), true)
+  assert.equal(internApiAllowed("/api/chat/rooms", "GET"), true)
+  assert.equal(internApiAllowed("/api/chat/rooms", "POST"), false)
+  assert.equal(internApiAllowed("/api/omnis", "GET"), true)
+  assert.equal(internApiAllowed("/api/omnis", "DELETE"), false)
+  for (const closed of ["/api/crm/orgs", "/api/ip", "/api/calendar", "/api/projects", "/api/objects", "/api/admin/users", "/api/tasks/abc/rebuild-status"])
+    assert.equal(internApiAllowed(closed, "GET"), false, closed)
+  assert.equal(internApiAllowed("/chat", "GET"), false)
+})
+
+test("화면 — 채팅 · 업무 · 내 설정 · 연 카드만", () => {
+  for (const open of ["/chat", "/chat/task/abc", "/tasks", "/tasks/abc", "/settings", "/settings/profile", `/omnis/${ID}`])
+    assert.equal(internPageAllowed(open), true, open)
+  for (const closed of ["/", "/home", "/calendar", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas"])
+    assert.equal(internPageAllowed(closed), false, closed)
+})
+
+test("NAS — 연 폴더 아래만, 마디 단위, .. 는 막는다", () => {
+  const folders = ["/공유폴더/연구/인턴자료"]
+  assert.equal(nasPathAllowed("/공유폴더/연구/인턴자료", folders), true)
+  assert.equal(nasPathAllowed("/공유폴더/연구/인턴자료/1주차/a.pdf", folders), true)
+  assert.equal(nasPathAllowed("/공유폴더/연구/인턴자료2", folders), false)
+  assert.equal(nasPathAllowed("/공유폴더/연구", folders), false)
+  assert.equal(nasPathAllowed("/공유폴더/연구/인턴자료/../재무", folders), false)
+  assert.equal(nasPathAllowed("/공유폴더/연구", []), false)
+})
+
+test("기간 — 마지막 날 다음 날 0시(서울)부터 막는다", () => {
+  const until = untilFromSeoulDate("2027-02-24")
+  assert.equal(until.toISOString(), "2027-02-24T15:00:00.000Z")
+  assert.equal(accessExpired(until, new Date("2027-02-24T14:59:59Z")), false)
+  assert.equal(accessExpired(until, new Date("2027-02-24T15:00:00Z")), true)
+  assert.equal(accessExpired(null), false)
+  assert.throws(() => untilFromSeoulDate("2027/02/24"))
+})
+
+test("도구 — 인턴 표 밖은 닫힌다", () => {
+  for (const open of ["search_knowledge", "get_task", "create_task", "post_message", "list_members", "browse_nas"]) assert.equal(internToolAllowed(open), true, open)
+  for (const closed of ["list_ip", "crm_overview", "list_calendar", "company_profile", "list_objects", "write_omnis_card", "list_tax_invoices", "list_weekly_reports", "list_projects"])
+    assert.equal(internToolAllowed(closed), false, closed)
+  assert.equal(internAgentToolAllowed("draft_document"), true)
+  assert.equal(internAgentToolAllowed("propose_records"), false)
+})

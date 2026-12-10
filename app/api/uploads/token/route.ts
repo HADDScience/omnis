@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { clientTokenFor, largeUploadEnabled } from "@/lib/large-upload/server"
 import { verifyUploadSession } from "@/lib/large-upload/session"
 
