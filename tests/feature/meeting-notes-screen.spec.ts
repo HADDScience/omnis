@@ -1,6 +1,7 @@
 /**
  * 회의록 화면(/omnis/meetings) — 옴니스 코어 읽기 층(list_objects · get_object 와 같은 권한)으로 목록 · 거르기 · 검색 · 상세 · PDF.
  * 지키는 것: 전사방 회의록은 보이고, 내가 없는 단톡방 회의록은 목록 · 검색 · 상세 · PDF 어디에도 없다(없는 것과 같은 404).
+ * 지키는 것: 채팅의 회의록 카드에서도 같은 PDF 를 받는다.
  * 지키는 것: 검색은 겉 글 본문까지 찾는다. PDF 는 한글 글꼴을 통째로 넣은 PDF 다(시스템 글꼴에 기대지 않는다).
  */
 import { randomUUID } from "node:crypto"
@@ -106,6 +107,15 @@ test.describe("회의록 화면 @omnis", () => {
       if (obj instanceof PDFDict && obj.get(PDFName.of("Type")) === PDFName.of("FontDescriptor") && obj.get(PDFName.of("FontFile2"))) fonts.push(String(obj.get(PDFName.of("FontName"))))
     expect(fonts.length).toBe(3)
     expect(fonts.every((n) => n.includes("NanumSquare"))).toBe(true)
+
+    // 채팅의 회의록 카드에서도 같은 PDF 를 그 자리에서 받는다
+    await page.goto("/chat/default-room")
+    const card = page.locator(`[data-meeting-card="${shown.id}"]`)
+    await expect(card).toBeVisible({ timeout: 60_000 })
+    const [fromCard] = await Promise.all([page.waitForEvent("download"), card.locator("[data-meeting-card-pdf]").click()])
+    expect(fromCard.suggestedFilename()).toBe(download.suggestedFilename())
+    const cardPdf = await PDFDocument.load(await (await import("node:fs/promises")).readFile((await fromCard.path())!))
+    expect(cardPdf.getPageCount()).toBe(pdf.getPageCount())
 
     // 내가 없는 방의 회의록 — 상세 · PDF 모두 없는 것과 같다
     const pdfRes = await page.request.get(`/api/meeting-notes/${hidden.id}/pdf`)
