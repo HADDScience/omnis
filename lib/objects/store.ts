@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db"
 import { Prisma } from "@/generated/prisma/client"
 import { backingModel, type Datamodel } from "./backing"
 import type { TypeDef } from "./define"
-import type { ColumnFilter, EvidenceRow, ObjectQuery, ObjectStore, RevisionRow, Row } from "./read"
+import type { ColumnFilter, EvidenceRow, NameKind, ObjectQuery, ObjectStore, RevisionRow, Row } from "./read"
 
 interface Delegate {
   findMany(a: { where?: unknown; orderBy?: unknown; skip?: number; take?: number }): Promise<Row[]>
@@ -169,7 +169,28 @@ const LINKS: Record<string, (id: string) => Promise<{ id: string; label: string 
     ).map((o) => ({ id: o.user.id, label: o.role ? `${o.user.name}(${o.role})` : o.user.name })),
 }
 
+type IdName = { id: string; name: string }
+
+/** id → 이름 읽기(종류마다). 권한은 보지 않는다 — read.ts 가 볼 수 있는 행의 칸 값만 넘긴다 */
+const NAME_READERS: Record<NameKind, (ids: string[]) => Promise<IdName[]>> = {
+  member: (ids) => prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  room: (ids) => prisma.chatRoom.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  task: (ids) => prisma.task.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  project: (ids) => prisma.project.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  card_category: (ids) => prisma.omnisCategory.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  product: (ids) => prisma.crmProduct.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
+  trademark: (ids) =>
+    prisma.$queryRaw<IdName[]>`SELECT id::text AS id, COALESCE(NULLIF(name_ko, ''), name) AS name FROM ip.trademarks WHERE id::text IN (${Prisma.join(ids)})`,
+  patent: (ids) => prisma.$queryRaw<IdName[]>`SELECT id::text AS id, title AS name FROM ip.patents WHERE id::text IN (${Prisma.join(ids)})`,
+}
+
 export const prismaObjectStore: ObjectStore = {
+  async names(kind, ids) {
+    const uniq = [...new Set(ids)].filter(Boolean).slice(0, 500)
+    if (!uniq.length) return new Map()
+    const rows = await NAME_READERS[kind](uniq)
+    return new Map(rows.filter((r) => r.name).map((r) => [String(r.id), r.name]))
+  },
   list: (def, q) => tableReader(def).list(q),
   get: (def, id) => tableReader(def).get(id),
   async revisions(def, id, take): Promise<RevisionRow[]> {
