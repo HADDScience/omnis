@@ -1,4 +1,4 @@
-import NextAuth, { CredentialsSignin } from "next-auth"
+import NextAuth, { CredentialsSignin, type Session } from "next-auth"
 import type { Provider } from "next-auth/providers"
 import Credentials from "next-auth/providers/credentials"
 import Google from "next-auth/providers/google"
@@ -12,6 +12,7 @@ import { encodeAttemptCode, normalizeLoginName } from "./login-attempts"
 import { verifyLoginCode } from "./login-code-server"
 import { isCodeShape } from "./login-code"
 import { PASSWORD_ENTITY } from "./password-state"
+import { accessExpired } from "./access/intern-policy"
 
 /**
  * 로그인 실패 — `code` 에 남은 횟수 · 잠금 시각을 싣는다(lib/login-attempts.ts, 로그인 화면이 읽는다).
@@ -46,7 +47,8 @@ const providers: Provider[] = [
       const user = await prisma.user.findUnique({ where: { name } })
 
       // 시험 계정은 비밀번호로 들어오지 못한다 — MCP 토큰으로만 쓴다(lib/test-accounts.ts). 실패와 같은 모양으로 답한다
-      if (!user || !user.isActive || user.isTestAccount || !compareSync(credentials.password as string, user.passwordHash)) {
+      // 끝나는 날이 지난 계정(인턴 기간 끝)도 쉬는 계정과 같은 모양으로 막는다 — 기록은 그대로 남는다
+      if (!user || !user.isActive || accessExpired(user.accessUntil) || user.isTestAccount || !compareSync(credentials.password as string, user.passwordHash)) {
         await recordLoginFailure(name, ip)
         throw new LoginFailed(encodeAttemptCode(await loginAttemptInfo(name, ip)))
       }
@@ -98,7 +100,7 @@ export const enabledSocialProviders = providers
   .map((p) => p.id)
   .filter((id): id is "google" | "kakao" => id === "google" || id === "kakao")
 
-export const { handlers, signIn, signOut, auth } = NextAuth({
+const nextAuth = NextAuth({
   providers,
   callbacks: {
     /**
@@ -126,7 +128,7 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
         return true
       }
 
-      const current = await auth()
+      const current = await authWithIntern()
       if (!current?.user?.id) return "/login?error=notlinked"
 
       const result = await linkIdentity(current.user.id, social)
@@ -153,19 +155,21 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
           token.email = owner.email
         }
       } else if (token.id) {
-        // 방어 코드: DB가 reseed되어 token.id가 더 이상 존재하지 않으면 세션 무효화
-        // (그러지 않으면 후속 write에서 FK violation 발생)
-        const exists = await prisma.user.findUnique({
+        // 요청마다 계정을 다시 읽는다 — 역할 · 비활성 · 끝나는 날이 다음 요청에 바로 먹는다(인턴 ↔ 직원 전환 포함).
+        // 없는 계정(DB reseed)도 세션을 끊는다(그러지 않으면 후속 write 에서 FK violation)
+        const current = await prisma.user.findUnique({
           where: { id: token.id as string },
-          select: { id: true },
+          select: { role: true, isActive: true, accessUntil: true },
         })
-        if (!exists) return {}
+        if (!current || !current.isActive || accessExpired(current.accessUntil)) return {}
+        token.role = current.role
       }
       token.lastActiveAt = Date.now()
       return token
     },
 
     async session({ session, token }) {
+      // jwt 가 {} 를 돌려준 세션(끊긴 계정)은 사람이 없는 세션이다
       if (session.user && token.id) {
         session.user.id = token.id as string
         ;(session.user as { role?: string }).role = token.role as string
@@ -200,3 +204,23 @@ export const { handlers, signIn, signOut, auth } = NextAuth({
     maxAge: 90 * 24 * 60 * 60,
   },
 })
+
+export const { handlers, signIn, signOut } = nextAuth
+
+type SessionOf = Session | null
+
+/**
+ * 인턴 세션도 돌려준다 — 인턴에게 연 화면 · API(lib/access/intern-policy.ts INTERN_PAGES · INTERN_API)만 이걸 부른다.
+ * 부르는 쪽은 인턴이면 lib/access/principal.ts 의 범위로 행을 거른다. 짝 시험: lib/access/intern-gate.test.ts
+ */
+export const authWithIntern = (): Promise<SessionOf> => (nextAuth.auth as () => Promise<SessionOf>)()
+
+/**
+ * 세션 — 인턴은 없는 것으로 본다(기본 거부). 새 화면 · 새 API 가 이것을 부르면 인턴에게는 저절로 닫힌다.
+ * 역할은 jwt 콜백이 요청마다 DB 에서 다시 읽은 값이다.
+ */
+export async function auth(): Promise<SessionOf> {
+  const session = await authWithIntern()
+  if ((session?.user as { role?: string } | undefined)?.role === "INTERN") return null
+  return session
+}

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { UI_SURVEY_ENABLED, uiSurveyAnswerSchema } from "@/lib/ui-metrics/rules"
 import { surveyTargetFor, uiMetricsServerEnabled } from "@/lib/ui-metrics/server"

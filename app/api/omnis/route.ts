@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
-import { auth } from "@/lib/auth"
+import { auth, authWithIntern } from "@/lib/auth"
+import { principalFor } from "@/lib/access/principal"
 import { apiError, parseJson } from "@/lib/api"
 import { createOmnisCategory, deleteOmnisCategory } from "@/lib/omnis-card-ops"
 
 export async function GET(req: NextRequest) {
-  const session = await auth()
+  // 인턴도 부른다 — CLI 로 연 카드(grant knowledge_card · category)만 돌려준다. 분류 만들기 · 지우기(POST · DELETE)는 직원만
+  const session = await authWithIntern()
   if (!session?.user?.id) {
     return apiError(401, "인증 필요")
   }
+  const principal = await principalFor(session.user.id)
+  if (principal.kind === "none") return apiError(401, "인증 필요")
+  const only = principal.kind === "intern" ? { id: { in: [...principal.scope.cardIds] } } : {}
 
   const { searchParams } = new URL(req.url)
   const q = searchParams.get("q")
@@ -16,6 +21,7 @@ export async function GET(req: NextRequest) {
 
   if (sort === "popular") {
     const cards = await prisma.omnisCard.findMany({
+      where: only,
       orderBy: [{ viewLogs: { _count: "desc" } }, { updatedAt: "desc" }],
       include: {
         category: { select: { name: true, icon: true } },
@@ -37,7 +43,7 @@ export async function GET(req: NextRequest) {
       LIMIT 50
     `
     const cards = rows.length === 0 ? [] : await prisma.omnisCard.findMany({
-      where: { id: { in: rows.map((row) => row.id) } },
+      where: { AND: [{ id: { in: rows.map((row) => row.id) } }, only] },
       include: { category: { select: { name: true, icon: true } } },
       orderBy: { updatedAt: "desc" },
     })
@@ -45,9 +51,12 @@ export async function GET(req: NextRequest) {
   }
 
   const categories = await prisma.omnisCategory.findMany({
+    // 인턴은 연 카드가 든 분류만(분류 이름도 연 것만 보인다)
+    where: principal.kind === "intern" ? { cards: { some: only } } : {},
     orderBy: { sortOrder: "asc" },
     include: {
       cards: {
+        where: only,
         orderBy: { updatedAt: "desc" },
         include: { updatedBy: { select: { name: true } } },
       },

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { buildReturnUrl, issueGrant, resolveApp, safeReturnPath, ssoEnabled } from "@/lib/sso"
 
 import { apiUrl, publicUrl } from "@/lib/base-path"
@@ -59,6 +59,10 @@ export async function GET(req: NextRequest) {
   }
 
   const session = await auth()
+  // 인턴은 다른 사내 앱으로 넘기지 않는다 — 로그인으로 돌려보내면 다시 이리 와서 돈다
+  if ((session?.user as { role?: string } | undefined)?.role === "INTERN") {
+    return fail(403, "이 계정으로는 열 수 없습니다", "인턴 계정은 옴니스 채팅 · 업무만 씁니다.")
+  }
   if (!session?.user?.id) {
     // 로그인 화면으로 보냈다가 이 요청을 그대로 다시 태운다.
     // callbackUrl 은 같은 오리진의 상대 경로라 NextAuth 의 기본 검사를 통과한다.

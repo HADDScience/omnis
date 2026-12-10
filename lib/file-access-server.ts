@@ -1,6 +1,7 @@
 // 첨부 파일 접근 — DB 를 읽는 쪽. 규칙은 lib/file-access.ts canSeeFile
 import { prisma } from "@/lib/db"
 import { canSeeFile } from "@/lib/file-access"
+import { internFileWhere, principalFor } from "@/lib/access/principal"
 
 const ACCESS_SELECT = {
   id: true, name: true, path: true, size: true, mimeType: true, privateToUserId: true, messageId: true,
@@ -16,5 +17,9 @@ export async function findVisibleFile(fileId: string, userId: string) {
     userId,
   )
   if (!ok) return null
+  // 인턴 — 공개 파일도 id 만으로는 열리지 않는다. 범위 안 글 · 업무에 붙은 것 · 내가 올린 것만(lib/access/principal.ts)
+  const p = await principalFor(userId)
+  if (p.kind === "none") return null
+  if (p.kind === "intern" && (await prisma.file.count({ where: { AND: [{ id: f.id }, internFileWhere(userId, p.scope)] } })) === 0) return null
   return { id: f.id, name: f.name, path: f.path, size: f.size, mimeType: f.mimeType, isPrivate: f.privateToUserId !== null }
 }

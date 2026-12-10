@@ -1,0 +1,175 @@
+/**
+ * 인턴 역할(2026-12-10 결정) — 업무 위계 P → A → B → D(인턴 담당) → E, 그리고 A 아래 옆 업무 X.
+ * 인턴은 D 와 그 아래만 본다. 위(A · B) · 옆(X) · 프로젝트 이름 · 전사방 바닥 글은 이름까지 안 보인다.
+ * grant · 기간은 CLI 가 DB 에 쓰는 값이라 여기서는 DB 에 직접 써서 바로 먹는지 본다.
+ * 설계: omnis-reports/intern-role-design-261209.md
+ */
+import { createHash, randomBytes } from "node:crypto"
+import { expect, test, type Page } from "@playwright/test"
+import { hashSync } from "bcryptjs"
+import { PrismaClient } from "../../generated/prisma/client"
+import { DEMO_PASSWORD, hideSurveyBanner } from "./_setup"
+
+const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "")
+test.use({ viewport: { width: 1280, height: 860 } })
+test.describe.configure({ mode: "serial" })
+// 첫 시험은 닫힌 화면 다섯 · 업무 화면 둘 · API 여럿을 한 번에 돈다
+test.setTimeout(180_000)
+
+const prisma = new PrismaClient()
+const tag = `인턴시험${Date.now().toString(36)}`
+const INTERN = `${tag}인턴`
+const ids: Record<string, string> = {}
+
+async function task(key: string, name: string, opts: { parent?: string; assignee?: string; instructor: string; project?: string }) {
+  const t = await prisma.task.create({
+    data: {
+      name,
+      slug: `${tag}-${key}`.toLowerCase(),
+      instructorId: opts.instructor,
+      parentTaskId: opts.parent ?? null,
+      projectId: opts.project ?? null,
+      ...(opts.assignee ? { assignees: { create: [{ userId: opts.assignee }] } } : {}),
+    },
+  })
+  ids[key] = t.id
+  return t
+}
+
+async function loginAs(page: Page, name: string) {
+  await hideSurveyBanner(page)
+  await page.addInitScript(() => {
+    localStorage.setItem("omnis:nudge-off:install", "1")
+    localStorage.setItem("omnis:nudge-off:push", "1")
+  })
+  await page.goto("/login")
+  await page.getByRole("textbox", { name: "이름" }).fill(name)
+  await page.getByRole("textbox", { name: "비밀번호" }).fill(DEMO_PASSWORD)
+  await page.getByRole("button", { name: "로그인", exact: true }).click()
+  await page.waitForURL("**/chat", { timeout: 20_000 })
+}
+
+test.beforeAll(async () => {
+  if (!LOCAL_DB) return
+  const lead = await prisma.user.findFirstOrThrow({ where: { name: "팀장" }, select: { id: true } })
+  const intern = await prisma.user.create({
+    data: { name: INTERN, role: "INTERN", position: "인턴", passwordHash: hashSync(DEMO_PASSWORD, 10) },
+  })
+  ids.intern = intern.id
+  const project = await prisma.project.create({ data: { name: `${tag} 비밀 프로젝트` } })
+  await task("a", `${tag} 상위A`, { instructor: lead.id, project: project.id })
+  await task("b", `${tag} 상위B`, { instructor: lead.id, project: project.id, parent: ids.a })
+  await task("d", `${tag} 맡은D`, { instructor: lead.id, project: project.id, parent: ids.b, assignee: intern.id })
+  await task("e", `${tag} 하위E`, { instructor: lead.id, project: project.id, parent: ids.d })
+  await task("x", `${tag} 옆X`, { instructor: lead.id, project: project.id, parent: ids.a })
+  await prisma.chatMessage.create({ data: { roomId: "default-room", authorId: lead.id, taskId: ids.d, content: `${tag} D 첫 글` } })
+  await prisma.chatMessage.create({ data: { roomId: "default-room", authorId: lead.id, taskId: ids.x, content: `${tag} X 비밀 글` } })
+  await prisma.chatMessage.create({ data: { roomId: "default-room", authorId: lead.id, content: `${tag} 전사방 바닥 글` } })
+})
+
+test.afterAll(async () => {
+  await prisma.$disconnect()
+})
+
+test("인턴은 맡은 업무와 그 아래만 보고, 위 · 옆 · 프로젝트는 이름도 보지 못한다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  await loginAs(page, INTERN)
+
+  // 닫힌 화면은 채팅으로
+  for (const closed of ["/calendar", "/crm", "/ip", "/omnis", "/settings/ai-budget"]) {
+    await page.goto(closed)
+    await page.waitForURL("**/chat", { timeout: 15_000 })
+  }
+
+  // 업무 목록 — D · E 만
+  const list = await page.request.get("/api/tasks")
+  expect(list.status()).toBe(200)
+  const rows = (await list.json()) as { id: string; name: string; project?: unknown }[]
+  const mine = rows.map((r) => r.id).sort()
+  expect(mine).toEqual([ids.d, ids.e].sort())
+  expect(JSON.stringify(rows)).not.toContain("비밀 프로젝트")
+
+  // 위 · 옆 업무는 없는 업무와 같다
+  for (const k of ["a", "b", "x"]) expect((await page.request.get(`/api/tasks/${ids[k]}`)).status(), k).toBe(404)
+  const d = await page.request.get(`/api/tasks/${ids.d}`)
+  expect(d.status()).toBe(200)
+  const dText = await d.text()
+  for (const hidden of ["상위A", "상위B", "옆X", "비밀 프로젝트"]) expect(dText).not.toContain(hidden)
+
+  // 업무 화면 — D 스레드 첫 글이 보이고, 빵부스러기는 D 에서 시작
+  await page.goto(`/tasks/${ids.d}`)
+  await expect(page.getByText(`${tag} D 첫 글`).first()).toBeVisible({ timeout: 20_000 })
+  const body = await page.locator("body").innerText()
+  for (const hidden of ["상위A", "상위B", "옆X", "비밀 프로젝트"]) expect(body).not.toContain(hidden)
+  await page.goto(`/tasks/${ids.x}`)
+  await expect(page.getByText(`${tag} X 비밀 글`)).toHaveCount(0)
+
+  // 채팅 — 전사방 바닥은 닫히고, D 스레드는 열린다
+  expect([403, 404]).toContain((await page.request.get("/api/chat/messages?roomId=default-room")).status())
+  const thread = await page.request.get(`/api/chat/messages?roomId=default-room&taskId=${ids.d}`)
+  expect(thread.status()).toBe(200)
+  expect(await thread.text()).toContain(`${tag} D 첫 글`)
+  expect([403, 404]).toContain((await page.request.get(`/api/chat/messages?roomId=default-room&taskId=${ids.x}`)).status())
+  // 범위 밖 업무로 글을 쓸 수 없다
+  const post = await page.request.post("/api/chat/messages", { data: { roomId: "default-room", taskId: ids.x, content: "새 글" } })
+  expect(post.status()).toBe(404)
+
+  // 닫힌 API · 구성원 명단(역할 없이 이름 · 직급 · 부서)
+  for (const closed of ["/api/crm/orgs", "/api/projects", "/api/calendar", "/api/activity"]) expect((await page.request.get(closed)).status(), closed).toBe(401)
+  const people = (await (await page.request.get("/api/users")).json()) as Record<string, unknown>[]
+  expect(people.some((p) => p.name === "팀장")).toBe(true)
+  expect(people.every((p) => !("role" in p))).toBe(true)
+  // 연 카드가 없으면 지식 카드도 없다
+  expect(await (await page.request.get("/api/omnis")).json()).toEqual([])
+})
+
+test("하위 업무를 만들면 바로 범위에 들고, 자기 하위 아래로는 옮기지 못한다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  await loginAs(page, INTERN)
+  const made = await page.request.post("/api/tasks", { data: { name: `${tag} 내가만든F`, parentTaskId: ids.d, ownerIds: [ids.intern] } })
+  expect(made.status(), await made.text()).toBeLessThan(300)
+  const list = (await (await page.request.get("/api/tasks")).json()) as { name: string }[]
+  expect(list.some((t) => t.name === `${tag} 내가만든F`)).toBe(true)
+  // 범위 밖 상위 아래에는 만들 수 없다
+  expect((await page.request.post("/api/tasks", { data: { name: "몰래", parentTaskId: ids.x, ownerIds: [ids.intern] } })).status()).toBe(400)
+  // 고리 — D 를 자기 하위 E 아래로
+  const cycle = await page.request.patch(`/api/tasks/${ids.d}`, { data: { parentTaskId: ids.e } })
+  expect(cycle.status()).toBe(400)
+})
+
+test("grant 를 주고 거두면 다음 요청부터 바로 바뀌고, 기간이 끝나면 끊긴다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  await loginAs(page, INTERN)
+  expect((await page.request.get(`/api/tasks/${ids.x}`)).status()).toBe(404)
+  const grant = await prisma.internGrant.create({ data: { userId: ids.intern, kind: "task", target: ids.x, note: "e2e" } })
+  expect((await page.request.get(`/api/tasks/${ids.x}`)).status()).toBe(200)
+  await prisma.internGrant.update({ where: { id: grant.id }, data: { revokedAt: new Date() } })
+  expect((await page.request.get(`/api/tasks/${ids.x}`)).status()).toBe(404)
+
+  // 마지막 날이 지나면 — jwt 가 요청마다 다시 읽어 세션째 끊는다
+  await prisma.user.update({ where: { id: ids.intern }, data: { accessUntil: new Date(Date.now() - 60_000) } })
+  expect((await page.request.get("/api/tasks")).status()).toBe(401)
+  await prisma.user.update({ where: { id: ids.intern }, data: { accessUntil: null } })
+})
+
+test("초대 링크로 비밀번호를 정하면 바로 채팅으로 들어가고, 링크는 한 번만 쓴다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  const token = randomBytes(32).toString("base64url")
+  const name = `${tag}초대`
+  const user = await prisma.user.create({
+    data: { name, role: "INTERN", isActive: false, passwordHash: hashSync(randomBytes(16).toString("hex"), 10) },
+  })
+  await prisma.inviteLink.create({
+    data: { userId: user.id, tokenHash: createHash("sha256").update(token).digest("hex"), expiresAt: new Date(Date.now() + 86_400_000) },
+  })
+  await hideSurveyBanner(page)
+  await page.goto(`/invite/${token}`)
+  await expect(page.getByText(`${name} 님, 반갑습니다`)).toBeVisible({ timeout: 20_000 })
+  await page.getByLabel("비밀번호", { exact: true }).fill("intern-pass-2026")
+  await page.getByLabel("비밀번호 확인").fill("intern-pass-2026")
+  await page.getByRole("button", { name: "시작하기" }).click()
+  await page.waitForURL("**/chat", { timeout: 20_000 })
+  expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).isActive).toBe(true)
+  // 다시 열면 쓸 수 없는 링크
+  expect((await page.request.get(`/api/invite/${token}`)).status()).toBe(404)
+})

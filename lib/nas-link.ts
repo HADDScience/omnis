@@ -3,7 +3,7 @@
 import { prisma } from "@/lib/db"
 import { normalizeNasPath, statNasFile, mimeTypeFromName } from "@/lib/nas"
 import { nasLinkPath } from "@/lib/file-source"
-import { visibleFileWhere } from "@/lib/file-access"
+import { fileWhereFor } from "@/lib/access/where"
 
 /** File.size 는 Int(32비트)다. 표시용이라 넘치면 상한으로 적는다. */
 const INT_MAX = 2_147_483_647
@@ -29,9 +29,9 @@ export async function linkNasFile(userId: string, rawPath: string, isPrivate: bo
 }
 
 /** 내가 볼 수 있는 최근 파일 50개 */
-export function recentVisibleFiles(userId: string) {
+export async function recentVisibleFiles(userId: string) {
   return prisma.file.findMany({
-    where: visibleFileWhere(userId),
+    where: await fileWhereFor(userId),
     orderBy: { createdAt: "desc" },
     take: 50,
     select: { id: true, name: true, path: true, mimeType: true, size: true },

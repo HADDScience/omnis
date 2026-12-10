@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server"
 
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { sendPushToUser } from "@/lib/push"
 
 /**

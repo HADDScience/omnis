@@ -1,11 +1,12 @@
 import { after, NextRequest, NextResponse } from "next/server"
 import { attachAwareText } from "@/lib/attachment-text"
 import { prisma } from "@/lib/db"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { postChatMessage, runTaskRebuild } from "@/lib/chat-post"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
 import { roomAccess } from "@/lib/chat-rooms"
 import { MESSAGE_INCLUDE, shapeMessages, type MessageRow } from "@/lib/chat-message-shape"
+import { scrubReplies } from "@/lib/access/where"
 import { loadPeopleRoom, postPeopleMessage } from "@/lib/chat-people"
 import { PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
 import { callOmnisFromRoom } from "@/lib/omnis-mention"
@@ -47,7 +48,8 @@ export async function GET(req: NextRequest) {
   const roomId = searchParams.get("roomId")
   if (!roomId) return NextResponse.json({ error: "roomId 필수" }, { status: 400 })
   // 옴니스 1:1 · 단톡 방은 참여자만 읽는다. 없는 방은 예전처럼 빈 목록으로 떨어진다
-  if ((await roomAccess(roomId, session.user.id)) === "forbidden") {
+  // 인턴은 전사방을 업무 스레드(taskId) 로만 연다 — 아래 질의가 모두 taskId 로 거른다
+  if ((await roomAccess(roomId, session.user.id, { taskId: searchParams.get("taskId") })) === "forbidden") {
     return NextResponse.json({ error: "이 방을 볼 수 없습니다" }, { status: 403 })
   }
 
@@ -99,7 +101,7 @@ export async function GET(req: NextRequest) {
     ])
     return NextResponse.json({
       targetId: target.id,
-      messages: await shapeMessages([...older.reverse(), target, ...newer]),
+      messages: await shapeMessages(await scrubReplies([...older.reverse(), target, ...newer], session.user.id)),
       hasMoreOlder: older.length === AROUND_SIZE,
       hasMoreNewer: newer.length === AROUND_SIZE,
     })
@@ -136,7 +138,7 @@ export async function GET(req: NextRequest) {
     include: MESSAGE_INCLUDE,
   })
 
-  const shaped = await shapeMessages(messages)
+  const shaped = await shapeMessages(await scrubReplies(messages, session.user.id))
 
   // 폴링이 changes=1 을 실으면 남이 고치거나 지운 글도 함께 — 새 글만 받으면 그 글들이 옛 모습으로 남는다.
   // 받는 모양이 배열에서 객체로 바뀌므로 묻는 화면에만 준다(설치된 앱이 캐시한 옛 번들은 배열을 기대한다)
@@ -152,7 +154,7 @@ export async function GET(req: NextRequest) {
       take: 200,
       include: MESSAGE_INCLUDE,
     })
-    return NextResponse.json({ messages: shaped, changed: await shapeMessages(changed), checkedAt: checkedAt.toISOString() })
+    return NextResponse.json({ messages: shaped, changed: await shapeMessages(await scrubReplies(changed, session.user.id)), checkedAt: checkedAt.toISOString() })
   }
 
   // 초기 로드·이전 메시지는 desc로 가져왔으므로 화면 표시용 오름차순으로 정렬
@@ -238,6 +240,10 @@ export async function POST(req: NextRequest) {
   }
   if (access && access.kind !== "COMPANY") {
     return NextResponse.json({ error: "이 방에는 여기로 글을 쓸 수 없습니다" }, { status: 403 })
+  }
+  // 전사방 — 인턴은 grant room 이거나 범위 안 업무 스레드일 때만(lib/chat-rooms.ts roomAccess). 없는 방과 같은 404
+  if ((await roomAccess(roomId, me, { taskId: typeof taskId === "string" ? taskId : null })) === "forbidden") {
+    return NextResponse.json({ error: "방을 찾을 수 없습니다" }, { status: 404 })
   }
   // 답장 대상은 같은 방의 글만 — 다른 방(1:1 · 단톡) 글 id 를 넣으면 그 글 앞 80자가 전사방 인용으로 샌다
   if (replyToId) {

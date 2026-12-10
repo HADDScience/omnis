@@ -48,7 +48,7 @@ test("보호된 화면 — app/(main) 의 최상위 폴더 전부 + 비밀번호
   assert.equal(needsLogin("/settings/ai-survey"), true)
   assert.equal(needsLogin("/account/password"), true)
   assert.equal(needsLogin("/chat"), true)
-  for (const open of ["/", "/login", "/landing", "/sso/authorize", "/splash", "/privacy", "/chatbot", "/settingsx"]) assert.equal(needsLogin(open), false, open)
+  for (const open of ["/", "/login", "/landing", "/sso/authorize", "/splash", "/privacy", "/chatbot", "/settingsx", "/invite", "/invite/abc_DEF-123"]) assert.equal(needsLogin(open), false, open)
   assert.ok(PROTECTED_PREFIXES.every((p) => p.startsWith("/") && !p.endsWith("/")))
 })
 

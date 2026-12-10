@@ -1,4 +1,4 @@
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { MessengerShell } from "@/components/messenger/messenger-shell"
 import { redirectToLogin } from "@/lib/login-redirect"
 

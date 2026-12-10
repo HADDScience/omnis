@@ -1,6 +1,6 @@
 // R2 업로드 라우트의 공통 문 — 켜짐 · 로그인 · 데모 · 세션 서명 · 본인 · R2 세션인지. 하나라도 아니면 응답을 돌려준다
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { demoStorageBlocked } from "@/lib/demo"
 import { verifyUploadSession, type UploadSession } from "@/lib/large-upload/session"
 import { r2Config } from "./server"

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
 import { prisma } from "@/lib/db"
 import { AgentPermissionModeSchema, parseAgentPermissionMode } from "@/lib/agent/permission-mode"

@@ -25,6 +25,8 @@ import type { Caller } from "@/lib/omnis-mcp"
 import { AGENT_READ_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, legacyDescription, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
 import { READ_CONVERSATION_SPEC, readConversation } from "./conversation"
 import { format } from "date-fns"
+import { isIntern, principalFor } from "@/lib/access/principal"
+import { internAgentToolAllowed } from "@/lib/access/intern-policy"
 import { ko } from "date-fns/locale"
 
 export type ToolRisk = "read" | "write"
@@ -127,6 +129,8 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
   const { workbenchEnabledFor } = await import("@/lib/workbench/config")
   const workbench = !forUser || workbenchEnabledFor(forUser.userId)
   specs.push(...OUTPUT_TOOL_SPECS.filter((s) => workbench || !isWorkbenchTool(s.name)))
+  // 인턴 — 연 도구만 모델에 보인다(lib/access/intern-policy.ts). 실행 쪽도 같은 표로 막는다
+  if (forUser && (await isIntern(forUser.userId))) return specs.filter((s) => internAgentToolAllowed(s.name))
   return specs
 }
 
@@ -134,7 +138,11 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
 export async function callerFor(userId: string): Promise<Caller> {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, name: true, role: true, isActive: true } })
   if (!user || !user.isActive) throw new Error("사용자를 찾지 못했습니다")
-  return { userId: user.id, name: user.name, role: user.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: await getIpAccess(user.id) }
+  // 인턴이면 범위를 싣는다 — 도구 목록 · 실행 · 검색 조각이 모두 이 범위로 좁아진다(lib/access/principal.ts)
+  const principal = await principalFor(user.id)
+  if (principal.kind === "none") throw new Error("사용자를 찾지 못했습니다")
+  const intern = principal.kind === "intern" ? principal.scope : null
+  return { userId: user.id, name: user.name, role: user.role === "ADMIN" ? "ADMIN" : "MEMBER", ip: intern ? null : await getIpAccess(user.id), intern }
 }
 
 // ─── 읽기 ───────────────────────────────────────────────────────────
@@ -148,6 +156,7 @@ export async function runReadTool(
   run?: { roomId: string }
 ): Promise<{ text: string; sources: AskSource[] }> {
   if (!(AGENT_READ_TOOLS as readonly string[]).includes(name)) return { text: `오류: 열려 있지 않은 도구입니다: ${name}`, sources }
+  if (caller.intern && !internAgentToolAllowed(name)) return { text: `오류: 열려 있지 않은 도구입니다: ${name}`, sources }
   if (name === READ_CONVERSATION_SPEC.name) {
     if (!run) return { text: "오류: 대화방을 알 수 없습니다.", sources }
     return { text: await readConversation(run.roomId, args), sources }
@@ -159,13 +168,18 @@ export async function runReadTool(
       ? args.sources.filter((s): s is EmbeddingSource => typeof s === "string" && s in SOURCE_LABEL)
       : undefined
     const limit = Math.min(Math.max(Number(args.limit) || 8, 1), 20)
-    // 옴니스 코어 조각(types)과 공개 범위 — 이 경로의 답은 요청한 사람만 보므로 그 사람의 토큰으로 거른다
-    const viewer = await viewerForCaller(caller)
-    if (!viewer.active) return { text: "비슷한 조각이 없습니다.", sources }
-    const typed = checkSearchTypes(args.types, viewer)
+    // 옴니스 코어 조각(types)과 공개 범위 — 이 경로의 답은 요청한 사람만 보므로 그 사람의 토큰으로 거른다.
+    // 인턴은 코어 조각 없이 인턴 범위로만 찾는다(lib/embeddings.ts internChunkScope)
+    const viewer = caller.intern ? null : await viewerForCaller(caller)
+    if (viewer && !viewer.active) return { text: "비슷한 조각이 없습니다.", sources }
+    const typed = viewer ? checkSearchTypes(args.types, viewer) : { types: undefined, error: undefined }
     if (typed.error) return { text: `오류: ${typed.error}`, sources }
     if (typed.types) await processBeforeSearch()
-    const { chunks } = await retrieveHybrid(q, { limit, sources: kinds, userId: caller.userId, types: typed.types, visibleTo: [...viewer.tokens] })
+    const { chunks } = await retrieveHybrid(q, {
+      limit, sources: kinds, userId: caller.userId, types: typed.types,
+      visibleTo: viewer ? [...viewer.tokens] : [],
+      intern: caller.intern ? { userId: caller.userId, scope: caller.intern } : undefined,
+    })
     if (chunks.length === 0) return { text: "비슷한 조각이 없습니다.", sources }
     // 채팅 글에는 원문 바로가기 · 첨부 ID · 이름이 같은 파일을 붙인다 — 파일 이름만 보고는 실물을 찾아가지 못한다.
     // 이 경로의 답은 요청한 사람만 보므로 그 사람이 볼 수 있는 첨부를 다 싣는다
@@ -232,6 +246,7 @@ const clip = (t: string, n = 400) => (t.length > n ? `${t.slice(0, n)}…` : t)
 export async function buildPreview(name: string, args: Record<string, unknown>, ctx: { userId: string; roomId: string }): Promise<WritePreview> {
   const { findTask } = await import("@/lib/omnis-mcp")
   const { isOutputTool, buildOutputPreview } = await import("./outputs")
+  if (!internAgentToolAllowed(name) && (await isIntern(ctx.userId))) throw new Error(`열려 있지 않은 도구입니다: ${name}`)
   if (isOutputTool(name)) return buildOutputPreview(name, args, ctx)
   switch (name) {
     case "write_weekly_report": {

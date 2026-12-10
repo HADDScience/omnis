@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
+import { principalFor } from "@/lib/access/principal"
 import { prisma } from "@/lib/db"
 
 export const runtime = "nodejs"
@@ -32,7 +33,8 @@ export async function GET() {
 
   // archived된 업무는 제외
   const tasks = await prisma.task.findMany({
-    where: { id: { in: orderedTaskIds }, archived: false },
+    // 인턴은 지금 범위 안 업무만 — 글을 쓴 뒤 범위에서 빠진 업무의 이름도 내놓지 않는다
+    where: { id: { in: await inScope(session.user.id, orderedTaskIds) }, archived: false },
     select: { id: true, name: true, slug: true },
   })
   const taskMap = new Map(tasks.map((t) => [t.id, t]))
@@ -43,4 +45,9 @@ export async function GET() {
     .slice(0, 3)
 
   return NextResponse.json(threads)
+}
+
+async function inScope(userId: string, ids: string[]): Promise<string[]> {
+  const p = await principalFor(userId)
+  return p.kind === "intern" ? ids.filter((id) => p.scope.taskIds.has(id)) : ids
 }

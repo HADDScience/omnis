@@ -94,9 +94,12 @@ export function TaskDetail({
   task: initial,
   projects = [],
   users = [],
+  hideProject = false,
 }: {
   task: Task
   projects?: Project[]
+  /** 인턴 — 프로젝트 칸을 그리지 않는다(회사 전체 목록이라 내려 주지 않는다) */
+  hideProject?: boolean
   /** 담당자·지시자를 고를 사람들 — 재직자만. 이 업무에 이미 걸린 퇴사자는 peopleChoices 가 붙인다. */
   users?: { id: string; name: string }[]
 }) {
@@ -449,7 +452,7 @@ export function TaskDetail({
             </div>
 
             {/* 프로젝트 */}
-            <div className="col-span-2">
+            {!hideProject && <div className="col-span-2">
               <div className="text-xs text-muted-foreground mb-1">프로젝트</div>
               <Select
                 value={task.project?.id ?? "none"}
@@ -486,7 +489,7 @@ export function TaskDetail({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
 
           </div>
 

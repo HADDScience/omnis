@@ -15,6 +15,8 @@ import { recordAgentBigRun } from "./big-run"
 import { costOf } from "@/lib/ai-pricing"
 import type { AskSource } from "@/lib/omnis-ask"
 import { agentInstructions } from "./prompt"
+import { isIntern } from "@/lib/access/principal"
+import { internAgentToolAllowed } from "@/lib/access/intern-policy"
 import { agentToolSpecs, buildPreview, callerFor, executeWrite, isWriteTool, runReadTool, type AgentToolSpec, type AgentWriteTool, type WritePreview } from "./tools"
 import { executeOutput, isOutputTool } from "./outputs"
 import { checkExecution, planHash, type StepStatus } from "./approval"
@@ -111,6 +113,7 @@ export async function writeTool(runId: string, name: string, input: Record<strin
   const check = checkExecution(step ? { ...step, status: step.status as StepStatus } : null, { toolName: name, input })
   if (!check.ok) return `실행하지 않았습니다: ${check.error}`
   if (!isWriteTool(name) && !isOutputTool(name)) return `실행하지 않았습니다: 열려 있지 않은 쓰기 도구입니다 (${name})`
+  if (!internAgentToolAllowed(name) && (await isIntern(run.userId))) return `실행하지 않았습니다: 열려 있지 않은 쓰기 도구입니다 (${name})`
 
   const claimed = await prisma.agentStep.updateMany({
     where: { id: step!.id, status: "APPROVED" },

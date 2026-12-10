@@ -13,7 +13,7 @@ import { runPlanned, type WritePlan } from "./planned"
 import { planPropose, planRunAction, type ActionDeps, type ProposeDeps } from "./plan-object-write"
 import { toolPolicy } from "./registry"
 
-const caller: Caller = { userId: "u1", name: "시험", role: "MEMBER", ip: null }
+const caller: Caller = { userId: "u1", name: "시험", role: "MEMBER", ip: null, intern: null }
 const askCaller: Caller = { ...caller, audience: "members" }
 const member = viewerFrom({ userId: "u1", active: true, admin: false, ip: false, hr: false, roomIds: [] })
 const inX = viewerFrom({ userId: "u2", active: true, admin: false, ip: false, hr: false, roomIds: ["X"] })

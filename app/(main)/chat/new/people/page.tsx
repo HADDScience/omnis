@@ -1,5 +1,5 @@
 import { notFound } from "next/navigation"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { NewPeopleChat } from "@/components/messenger/new-people-chat"
 
 // 「사람과 대화」 — 구성원을 골라 1:1 · 단톡방을 연다(5단계). 옴니스 「새 대화」 는 /chat/new

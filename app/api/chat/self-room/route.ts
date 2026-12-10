@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { apiError } from "@/lib/api"
 import { openSelfRoom } from "@/lib/chat-people"
 

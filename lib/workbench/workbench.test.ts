@@ -275,7 +275,7 @@ test("결과 파일은 20개까지만 받는다", async () => {
 
 test("MCP — 작업용 컴퓨터 토큰은 허용 목록 밖 도구를 거절하고, 목록에도 허용 목록만 보인다", async () => {
   const { runTool, toolsFor, TOOLS } = await import("../omnis-mcp")
-  const caller = { userId: "u1", name: "시험", role: "MEMBER" as const, ip: null, scope: "workbench" as const }
+  const caller = { userId: "u1", name: "시험", role: "MEMBER" as const, ip: null, intern: null, scope: "workbench" as const }
   const r = await runTool("create_task", { title: "x" }, caller)
   assert.ok("error" in r && /읽기 도구만/.test(r.error))
   const names = toolsFor(caller).map((t) => t.name).sort()

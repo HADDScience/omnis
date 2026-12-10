@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server"
 
 import { apiError, parseJson } from "@/lib/api"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { advanceSurvey, type SurveyEvent } from "@/lib/ai-survey/service"
 import { SurveyTurnSchema } from "@/lib/schemas/ai-survey"

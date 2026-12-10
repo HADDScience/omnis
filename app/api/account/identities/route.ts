@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { listIdentities, unlinkIdentity } from "@/lib/auth-identity"
 
 /** 내가 연결해 둔 소셜 로그인 수단 목록. */

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { recordSuggestionEvent } from "@/lib/home-suggestions/server"
 
 const Body = z.object({ runId: z.string().min(1).max(64), itemKey: z.string().min(1).max(200), kind: z.enum(["impression", "click"]) })

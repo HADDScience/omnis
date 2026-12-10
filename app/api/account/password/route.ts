@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { compare, hash } from "bcryptjs"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { apiError, parseJson } from "@/lib/api"
 import { clientIp, loginLockState, recordLoginFailure } from "@/lib/login-guard"

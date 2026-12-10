@@ -3,6 +3,7 @@
 import { pendingActionWhere } from "@/lib/notification-snooze"
 import { Prisma } from "@/generated/prisma"
 import { prisma } from "@/lib/db"
+import { internMessageWhere, principalFor } from "@/lib/access/principal"
 import { callGemini } from "@/lib/ai"
 import { isHrReviewer } from "@/lib/hr/reviewers"
 import { readSetting } from "@/lib/app-settings"
@@ -40,6 +41,11 @@ const repliedAfter = async (userId: string, msg: { roomId: string; taskId: strin
 export async function gatherCandidates(userId: string, now = new Date()): Promise<Candidate[]> {
   const today = seoulMidnight(seoulDay(now))
   const dayAfterTomorrow = new Date(today.getTime() + 2 * 86_400_000)
+  // 인턴 — 글 · 업무를 범위 안으로만(전사방에서 이름이 불린 글 · 범위에서 빠진 업무도 띄우지 않는다)
+  const principal = await principalFor(userId)
+  const intern = principal.kind === "intern" ? principal.scope : null
+  const msgScope: Prisma.ChatMessageWhereInput = intern ? internMessageWhere(userId, intern) : {}
+  const taskInScope = (id: string) => !intern || intern.taskIds.has(id)
   const [pending, tasks, mentions, grants, hr] = await Promise.all([
     // 1) 응답을 기다리는 알림(업무 수락 · 완료 확인)
     prisma.notification.findMany({
@@ -55,7 +61,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
     }),
     // 3) 나를 부른 글 — 다른 사람이 쓴 것, 그 뒤에 내가 그 방에 쓴 글이 없는 것
     prisma.chatMention.findMany({
-      where: { userId, type: "USER", createdAt: { gte: new Date(now.getTime() - MENTION_DAYS * 86_400_000) }, message: { deletedAt: null, authorId: { not: userId } } },
+      where: { userId, type: "USER", createdAt: { gte: new Date(now.getTime() - MENTION_DAYS * 86_400_000) }, message: { deletedAt: null, authorId: { not: userId }, AND: [msgScope] } },
       select: { createdAt: true, message: { select: { id: true, roomId: true, taskId: true, content: true, createdAt: true, author: { select: { name: true } } } } },
       orderBy: { createdAt: "desc" }, take: 10,
     }),
@@ -130,6 +136,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
         deletedAt: null, authorId: { not: userId },
         room: { kind: { not: "OMNIS_DM" }, OR: [{ kind: "COMPANY" }, { members: { some: { userId } } }] },
         OR: forms.map((f) => ({ content: { contains: f } })),
+        AND: [msgScope],
       },
       select: { id: true, roomId: true, taskId: true, content: true, createdAt: true, author: { select: { name: true } }, externalSpeaker: { select: { name: true } } },
       orderBy: { createdAt: "desc" }, take: 30,
@@ -155,7 +162,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
   const myLast = await prisma.chatMessage.groupBy({
     by: ["taskId"], where: { authorId: userId, deletedAt: null, taskId: { not: null }, createdAt: { gte: since3 } }, _max: { createdAt: true },
   })
-  for (const g of myLast.slice(0, 10)) {
+  for (const g of myLast.filter((x) => x.taskId && taskInScope(x.taskId)).slice(0, 10)) {
     if (!g.taskId || !g._max.createdAt) continue
     const after = await prisma.chatMessage.findMany({
       where: { taskId: g.taskId, deletedAt: null, authorId: { not: userId }, createdAt: { gt: g._max.createdAt } },
@@ -179,7 +186,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
     where: { authorId: userId, deletedAt: null, taskId: { not: null }, createdAt: { gte: new Date(now.getTime() - PARTICIPATION_DAYS * 86_400_000) } },
     _count: { _all: true },
   })
-  const joined = mine.filter((g) => g.taskId && g._count._all >= PARTICIPATION_MIN_MESSAGES).map((g) => g.taskId!)
+  const joined = mine.filter((g) => g.taskId && taskInScope(g.taskId) && g._count._all >= PARTICIPATION_MIN_MESSAGES).map((g) => g.taskId!)
   if (joined.length > 0) {
     const ptasks = await prisma.task.findMany({
       where: { id: { in: joined }, archived: false, status: { not: "DONE" }, assignees: { none: { userId } }, deadline: { gte: today, lt: dayAfterTomorrow } },

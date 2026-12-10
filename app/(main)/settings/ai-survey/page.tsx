@@ -6,7 +6,7 @@ import { Header } from "@/components/layout/header"
 import { AiSurvey } from "@/components/survey/ai-survey"
 import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
 import { getSurvey } from "@/lib/ai-survey/service"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 
 export const metadata: Metadata = { title: "AI 활용 설문" }
 export const dynamic = "force-dynamic"

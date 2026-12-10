@@ -1,5 +1,5 @@
 import { redirect } from "next/navigation"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { LandingPage } from "@/components/landing/motion/landing-page"
 
 export default async function RootPage() {

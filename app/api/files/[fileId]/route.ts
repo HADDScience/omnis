@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { findVisibleFile } from "@/lib/file-access-server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 
 interface Props {
   params: Promise<{ fileId: string }>

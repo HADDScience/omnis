@@ -36,9 +36,9 @@ async function main() {
   const retired = await prisma.user.findFirst({ where: { isActive: false }, select: { id: true, name: true } })
   if (!insider || !outsider || !retired) throw new Error("방 참여자 · 비참여자 · 퇴사자 계정이 모두 있어야 한다")
   const callers: { who: string; c: Caller; sees: string[] }[] = [
-    { who: "방 참여자(관리자)", c: { userId: insider.id, name: insider.name, role: "ADMIN", ip: await getIpAccess(insider.id) }, sees: marks },
-    { who: "방 비참여 일반 구성원(MEMBER)", c: { userId: outsider.id, name: outsider.name, role: "MEMBER", ip: await getIpAccess(outsider.id) }, sees: [M.int, M.note, M.pub, M.hist, M.evPub] },
-    { who: "퇴사자", c: { userId: retired.id, name: retired.name, role: "MEMBER", ip: null }, sees: [] },
+    { who: "방 참여자(관리자)", c: { userId: insider.id, name: insider.name, role: "ADMIN", ip: await getIpAccess(insider.id), intern: null }, sees: marks },
+    { who: "방 비참여 일반 구성원(MEMBER)", c: { userId: outsider.id, name: outsider.name, role: "MEMBER", ip: await getIpAccess(outsider.id), intern: null }, sees: [M.int, M.note, M.pub, M.hist, M.evPub] },
+    { who: "퇴사자", c: { userId: retired.id, name: retired.name, role: "MEMBER", ip: null, intern: null }, sees: [] },
   ]
 
   // ─── 심기 ───

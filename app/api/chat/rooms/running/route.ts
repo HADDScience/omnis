@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { runningRoomIds } from "@/lib/agent/running-rooms"
 
 export const runtime = "nodejs"

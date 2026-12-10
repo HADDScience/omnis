@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server"
 import { apiError } from "@/lib/api"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { sourceMessageFacts } from "@/lib/source-messages"
 
 export const runtime = "nodejs"

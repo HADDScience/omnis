@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { demoStorageBlocked } from "@/lib/demo"
 import { largeUploadEnabled, openUploadSession } from "@/lib/large-upload/server"
 import { r2UploadEnabled } from "@/lib/r2/server"

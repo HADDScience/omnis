@@ -2,7 +2,9 @@ import Link from "next/link"
 import { assigneeLabel } from "@/lib/task-assignees"
 import { isUnassignedOpen } from "@/lib/task-unassigned"
 import { Header } from "@/components/layout/header"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
+import { principalFor } from "@/lib/access/principal"
+import { InternTaskTree } from "./intern-task-tree"
 import { TaskCreateButton } from "@/components/chat/task-create-button"
 import { loadTasksOverview } from "./overview/load-overview"
 import { TasksStatusBand } from "./overview/tasks-status-band"
@@ -17,6 +19,17 @@ export const dynamic = "force-dynamic"
 export default async function TasksPage() {
   const session = await auth()
   const currentUserId = session?.user?.id ?? ""
+
+  // 인턴은 회사 전체 현황(loadTasksOverview)을 읽지 않는다 — 자기 업무 나무만
+  const principal = await principalFor(currentUserId)
+  if (principal.kind === "intern") {
+    return (
+      <div className="flex h-full flex-col">
+        <Header title="업무" />
+        <InternTaskTree taskIds={[...principal.scope.taskIds]} />
+      </div>
+    )
+  }
 
   const overview = await loadTasksOverview()
   const { now, allTasks, stalledIds } = overview
