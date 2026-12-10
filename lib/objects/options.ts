@@ -153,4 +153,15 @@ export const ipEntityKind = defineOptionSet({
   ],
 })
 
-export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus, meetingKind, stockDirection, taxInvoiceDirection, ipNextTurn, ipEntityKind] as const
+/** MeetingNote.pressPlan(text + CHECK) — 홈페이지 기사(뉴스)로 낼지. 이름표: lib/schemas/meeting-note.ts MEETING_PRESS_LABEL */
+export const meetingPressPlan = defineOptionSet({
+  key: "meeting_press_plan",
+  label: "기사화 여부",
+  options: [
+    { key: "planned", label: "기사화", legacyValue: "planned" },
+    { key: "none", label: "안 함", legacyValue: "none" },
+    { key: "undecided", label: "미정", legacyValue: "undecided" },
+  ],
+})
+
+export const OPTION_SETS = [recordKind, recordVisibility, grantStage, orgTypeOptions, quoteStatus, shipmentKind, shipmentStatus, sampleStatus, meetingKind, meetingPressPlan, stockDirection, taxInvoiceDirection, ipNextTurn, ipEntityKind] as const

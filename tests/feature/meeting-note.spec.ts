@@ -179,7 +179,11 @@ test.describe("회의록 @chat", () => {
     await step(sheet, 5).getByLabel("제목").fill("주간 회의")
     await sheet.getByLabel("안건 1", { exact: true }).fill(agendaTitle)
     await sheet.getByRole("group", { name: "안건 1 담당" }).getByRole("button", { name: "사원1" }).click()
+    // 기사화 여부 — 처음엔 미정, 고르면 접힌 요약 · 겉 글 · 카드에 남는다
+    await expect(sheet.locator('[data-meeting-press="undecided"]')).toHaveAttribute("aria-pressed", "true")
+    await sheet.locator('[data-meeting-press="planned"]').click()
     await next(sheet, 5).click()
+    await expect(folded(sheet, 5)).toContainText(" · 기사화")
     await expect(step(sheet, 6)).toBeVisible()
     await sheet.locator("[data-meeting-file-input]").setInputFiles({ name: "녹음.m4a", mimeType: "audio/mp4", buffer: Buffer.alloc(2048, 1) })
     await expect(sheet.locator('[data-meeting-file="녹음.m4a"]')).toBeVisible({ timeout: 30_000 })
@@ -192,10 +196,11 @@ test.describe("회의록 @chat", () => {
     await expect(card).toBeVisible({ timeout: 30_000 })
     await expect(card).toContainText(" 종일")
     await expect(card).toContainText("[사원1]")
+    await expect(card.locator('[data-meeting-card-press="planned"]')).toHaveText("기사화")
 
     const note = await prisma.meetingNote.findFirstOrThrow({ where: { roomId: groupId }, orderBy: { createdAt: "desc" }, include: { message: { include: { files: true } } } })
     const me = await prisma.user.findFirstOrThrow({ where: { name: "팀장" } })
-    expect(note).toMatchObject({ kind: "internal", title: "주간 회의", roomId: groupId, visibility: `room:${groupId}`, allDay: true, endsAt: null, orgText: null, takeaways: null })
+    expect(note).toMatchObject({ pressPlan: "planned", kind: "internal", title: "주간 회의", roomId: groupId, visibility: `room:${groupId}`, allDay: true, endsAt: null, orgText: null, takeaways: null })
     // 종일은 그날 서울 자정
     expect(note.startsAt.toISOString()).toMatch(/T15:00:00\.000Z$/)
     expect(note.message.files).toHaveLength(1)

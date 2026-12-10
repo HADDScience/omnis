@@ -45,7 +45,7 @@ test("내부 회의 — 사람별 묶음, 참석자 순서, 담당 없는 안건
     formatMeetingNote(note, ctx),
     [
       "[회의록 · 내부 회의] 주간회의",
-      "- 일시: 2026.12.09(수) 10:15~11:50\n- 참석: 팀장, 사원1",
+      "- 일시: 2026.12.09(수) 10:15~11:50\n- 참석: 팀장, 사원1\n- 기사화: 미정",
       "1. 공통 안건",
       "[팀장]\n1. 과제 현황\n   - 결과 통보 일정",
       "[사원1]\n1. 리플렛\n   - 최종본 합의",
@@ -108,4 +108,33 @@ test("공개 범위는 방을 따르고, 옴니스 코어 토큰으로 바뀐다
 test("안건 담당 · 참석자 id 를 모은다", () => {
   const note = base({ agenda: [{ ownerUserId: "u3", title: "a", notes: [] }] })
   assert.deepEqual(meetingUserIds(note).sort(), ["u1", "u2", "u3"])
+})
+
+test("기사화 여부 — 기본 미정, 세 값만 받고 겉 글 머리말에 적는다", () => {
+  assert.equal(base().pressPlan, "undecided")
+  assert.equal(base({ pressPlan: "planned" }).pressPlan, "planned")
+  assert.equal(MeetingNoteInputSchema.safeParse({ ...base(), pressPlan: "maybe" }).success, false)
+  assert.match(formatMeetingNote(base({ pressPlan: "planned" }), ctx), /\n- 기사화: 기사화(\n|$)/)
+  assert.match(formatMeetingNote(base({ pressPlan: "none" }), ctx), /\n- 기사화: 안 함(\n|$)/)
+})
+
+test("기사화 여부 — meeting 유형의 press_plan 칸이 pressPlan 칼럼 · 옵션 묶음 meeting_press_plan 과 같은 값이다", async () => {
+  const f = meetingType.fields.find((x) => x.key === "press_plan")
+  assert.ok(f)
+  assert.equal(f.column, "pressPlan")
+  assert.equal(f.optionSetKey, "meeting_press_plan")
+  assert.ok(!f.required)
+  const { meetingPressPlan } = await import("./objects/options")
+  const { MEETING_PRESS_PLANS, MEETING_PRESS_LABEL } = await import("./schemas/meeting-note")
+  assert.deepEqual(meetingPressPlan.options.map((o) => o.key), [...MEETING_PRESS_PLANS])
+  assert.deepEqual(meetingPressPlan.options.map((o) => o.label), MEETING_PRESS_PLANS.map((k) => MEETING_PRESS_LABEL[k]))
+})
+
+test("기사화 여부 — 마이그레이션 CHECK 가 같은 세 값이고 기본값은 미정이다", async () => {
+  const { readFileSync } = await import("node:fs")
+  const sql = readFileSync("prisma/migrations/20261210120000_meeting_note_press_plan/migration.sql", "utf8")
+  const { MEETING_PRESS_PLANS } = await import("./schemas/meeting-note")
+  const check = /"MeetingNote_pressPlan_check" CHECK \("pressPlan" IN \(([^)]*)\)\)/.exec(sql)![1]
+  assert.deepEqual(check.split(",").map((v) => v.trim().replace(/'/g, "")), [...MEETING_PRESS_PLANS])
+  assert.match(sql, /"pressPlan" TEXT NOT NULL DEFAULT 'undecided'/)
 })

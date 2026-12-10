@@ -17,7 +17,18 @@ import { isLargeUpload } from "@/lib/large-upload/rules"
 import { startLargeUpload } from "@/lib/large-upload/client"
 import { formatMeetingNote, meetingWhenLabel } from "@/lib/meeting-note-format"
 import { attachKindLabel, fileTimeLabel, meetingTimeMismatch, readFileTime, type FileTime } from "@/lib/meeting-file-time"
-import { MEETING_FILES_MAX, MEETING_KINDS, MEETING_KIND_LABEL, MeetingNoteInputSchema, isExternalKind, type MeetingKind } from "@/lib/schemas/meeting-note"
+import {
+  MEETING_FILES_MAX,
+  MEETING_KINDS,
+  MEETING_KIND_LABEL,
+  MEETING_PRESS_DEFAULT,
+  MEETING_PRESS_LABEL,
+  MEETING_PRESS_PLANS,
+  MeetingNoteInputSchema,
+  isExternalKind,
+  type MeetingKind,
+  type MeetingPressPlan,
+} from "@/lib/schemas/meeting-note"
 import type { MeetingDraft } from "@/lib/meeting-draft"
 import { Chip, Folded, NextButton, Pill, SkipButton, StepSheet, StepSheetBody, StepSheetFooter } from "./step-sheet"
 
@@ -135,6 +146,7 @@ function MeetingNoteForm({
     draft?.agenda.length ? draft.agenda.map((a) => ({ ...newAgenda(a.ownerUserId), title: a.title, notes: a.notes.join("\n") })) : [newAgenda()]
   )
   const [takeaways, setTakeaways] = useState(draft?.takeaways ?? "")
+  const [pressPlan, setPressPlan] = useState<MeetingPressPlan>(MEETING_PRESS_DEFAULT)
   const [files, setFiles] = useState<UploadedDraft[]>([])
   const [uploading, setUploading] = useState(0)
   const [posting, setPosting] = useState(false)
@@ -164,6 +176,7 @@ function MeetingNoteForm({
       .filter((a) => a.title.trim())
       .map((a) => ({ ownerUserId: kind === "internal" && a.owner && inside.includes(a.owner) ? a.owner : null, title: a.title, notes: lines(a.notes) })),
     takeaways: external ? takeaways || null : null,
+    pressPlan,
   }
   const parsed = MeetingNoteInputSchema.safeParse(input)
 
@@ -228,7 +241,13 @@ function MeetingNoteForm({
     2: meetingWhenLabel(date, start, end),
     3: [place, external ? orgText : ""].filter(Boolean).join(" · ") || "건너뜀",
     4: [...inside.map(nameOf), ...outside.map((o) => o.name)].filter(Boolean).join(", ") || "건너뜀",
-    5: [title, input.agenda.length ? `${input.agenda[0].title}${input.agenda.length > 1 ? ` 외 ${input.agenda.length - 1}건` : ""}` : ""].filter(Boolean).join(" · "),
+    5: [
+      title,
+      input.agenda.length ? `${input.agenda[0].title}${input.agenda.length > 1 ? ` 외 ${input.agenda.length - 1}건` : ""}` : "",
+      pressPlan === "planned" ? "기사화" : pressPlan === "none" ? "기사화 안 함" : "",
+    ]
+      .filter(Boolean)
+      .join(" · "),
     6: files.length ? files.map((f) => f.name).join(", ") : "건너뜀",
   }
   /** 이 단계를 펼쳐 둘까 — 지금 차례이거나, 고치려고 다시 연 단계 */
@@ -453,6 +472,15 @@ function MeetingNoteForm({
                   <Textarea value={takeaways} onChange={(e) => setTakeaways(e.target.value)} aria-label="참고할 점" rows={2} maxLength={2000} className="text-[14px]" />
                 </Field>
               )}
+              <Field label="기사화">
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="기사화 여부">
+                  {MEETING_PRESS_PLANS.map((p) => (
+                    <Pill key={p} small data-meeting-press={p} pressed={pressPlan === p} onClick={() => setPressPlan(p)}>
+                      {MEETING_PRESS_LABEL[p]}
+                    </Pill>
+                  ))}
+                </div>
+              </Field>
               <NextButton disabled={!valid[5]} onClick={() => finish(5)} />
             </div>
           </Step>

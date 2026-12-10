@@ -52,6 +52,9 @@ export function MeetingNoteCard({ meeting, files, messageId }: { meeting: Meetin
         {meeting.place && <Row label="장소">{meeting.place}</Row>}
         {meeting.orgText && <Row label="기관">{meeting.orgText}</Row>}
         {meeting.attendees.length > 0 && <Row label="참석">{meeting.attendees.join(", ")}</Row>}
+        <Row label="기사화">
+          <span data-meeting-card-press={meeting.pressPlan}>{meeting.pressLabel}</span>
+        </Row>
       </dl>
 
       {meeting.agenda.length > 0 && (
