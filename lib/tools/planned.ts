@@ -29,6 +29,8 @@ export interface WritePlan {
   problem?: string
   /** 확인 단추 글 — 지우기는 「지우기」 */
   confirmLabel?: string
+  /** 초안 — 남길 글 그대로(회의록 등). 앱 AI 카드는 본문 미리보기로, MCP 미리보기는 글 끝에 붙인다 */
+  draft?: { body: string }
   /** 확인되면 부른다. problem 이 없으면 있어야 한다 */
   run?: () => Promise<RunResult>
 }
@@ -42,6 +44,7 @@ export function planText(p: WritePlan): string {
     ...p.changes.map((c) => `- ${c.label}: ${c.before !== null ? `${c.before} → ${c.after}` : c.after}`),
     p.warning ? `⚠ ${p.warning}` : null,
     p.risk ? `(${p.risk})` : null,
+    p.draft ? `\n--- 올라갈 글 ---\n${p.draft.body}` : null,
   ].filter(Boolean).join("\n")
 }
 

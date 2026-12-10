@@ -164,7 +164,7 @@ export const ADMIN_TOOLS = [
   },
   {
     name: "send_feedback",
-    description: "개발자에게 문의 · 의견 · 기능 요청을 보낸다 — 앱 정보의 「문의 · 의견 보내기」 와 같다. 사용자가 한 말을 옮긴다. reply_to 에 완료 알림을 받은 요청 ID 를 주면 그 요청에 답장한다.",
+    description: "개발자에게 문의 · 의견 · 기능 요청을 보낸다 — 앱 정보의 「문의 · 의견 보내기」 와 같다. 사용자가 한 말을 옮긴다. reply_to 에 완료 알림을 받은 요청 ID 를 주면 그 요청에 답장한다. 「개발자에게 전달하겠다」 고 말만 하지 말고 이 도구를 부른다. 보내면 결과의 「요청 번호 xxxxxxxx」 를 답에 그대로 적는다.",
     inputSchema: {
       type: "object",
       properties: {

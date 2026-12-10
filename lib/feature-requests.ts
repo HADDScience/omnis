@@ -20,6 +20,7 @@ import {
 } from "@/lib/feature-requests-shared"
 export { FEATURE_STATUSES, FEATURE_STATUS_LABEL, isFeatureStatus, type FeatureStatus } from "@/lib/feature-requests-shared"
 export { FEATURE_DONE_NOTIFY_TYPE, doneNoticeText, parseDoneNotice, type DoneNotice } from "@/lib/feature-requests-shared"
+export { featureNoText, featureRequestNo } from "@/lib/feature-requests-shared"
 
 /** 알림 종류 — lib/schemas/notification.ts notificationHref 가 관리 화면으로 잇는다 */
 export const FEATURE_NOTIFY_TYPE = "feature_request"

@@ -15,6 +15,8 @@ const WRITE_TOOLS = [
   "create_quote", "update_quote", "delete_quote", "record_shipment", "record_payment",
   // #248 묶음 1 — 질문 경로에는 미리보기로만
   "create_project", "merge_projects", "manage_room", "manage_notifications", "set_notification_prefs", "delete_weekly_report",
+  // 회의록 만들기(2026-12-10) — 질문 경로에는 미리보기로만
+  "create_meeting_note",
   "update_shipment", "delete_shipment", "delete_stock_move", "delete_payment", "settle_payments",
   "create_contact", "decide_inquiry", "link_tax_invoice", "delete_tax_invoice", "import_tax_invoice",
   "delete_omnis_card", "manage_omnis_category", "restore_omnis_card", "decide_card_proposal", "manage_bookmarks",

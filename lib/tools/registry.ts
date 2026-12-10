@@ -173,6 +173,8 @@ export const TOOL_POLICY = {
   manage_notifications: PW,
   set_notification_prefs: PW,
   delete_weekly_report: PW,
+  // 회의록 만들기(2026-12-10) — 채팅 「＋ › 회의록」 과 같은 저장 함수. 질문 경로는 미리보기만
+  create_meeting_note: PW,
 
   // ─── 묶음 2(#248) CRM 나머지 — lib/tools/defs-crm.ts ───
   list_stock_moves: R,

@@ -232,6 +232,7 @@ const B1_WRITE = [
   "manage_notifications",
   "set_notification_prefs",
   "delete_weekly_report",
+  "create_meeting_note",
 ]
 // #248 묶음 3 — 지식 카드. 내 질문 기록은 질문 경로에 열지 않는다
 const B3_READ = ["omnis_card_history", "list_card_proposals", "list_bookmarks"]

@@ -207,7 +207,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "ip/progress DELETE": ["ip_progress_edit"],
   "ip/snapshot GET": ["list_ip", "get_ip", "ip_records", "list_stages", "list_todo"],
   // 회의록 M1(2026-12-09) — 겉 글(같은 방 · 같은 권한)은 post_message 로 올릴 수 있다. 회의록 구조(MeetingNote)까지 남기는 도구는 M2 에서 정한다
-  "meeting-notes POST": ["post_message"],
+  "meeting-notes POST": ["create_meeting_note"],
   // 회의록 한 건 PDF — 같은 내용을 AI 는 get_object(type meeting, 같은 코어 읽기 층 · 같은 권한)로 읽는다
   "meeting-notes/[noteId]/pdf GET": ["get_object"],
   "nas GET": ["browse_nas"],

@@ -23,7 +23,10 @@ import { checkExecution, planHash, type StepStatus } from "./approval"
 import { redactSecrets, secretBlockReason } from "./secrets"
 import { limitMessage, limitReason, type Spent, type StepUsage } from "./limits"
 import { approvalResponses, pendingApprovals } from "./messages"
-import { alreadyNudged, calledWriteTool, NOTHING_WRITTEN_NOTE, writePromise, writePromiseNudge } from "./chat-approval"
+import {
+  alreadyNudged, calledWriteTool, FORWARD_TOOLS, forwardedNumbers, forwardPromise, forwardPromiseNudge, missingNumbersLine,
+  NOTHING_FORWARDED_NOTE, NOTHING_WRITTEN_NOTE, writePromise, writePromiseNudge,
+} from "./chat-approval"
 import { RUN_STOPPED_RESULT } from "./stop-stream"
 import { dispatchAgentPushSafe } from "@/lib/chat-push"
 import { noticeRunEnd } from "@/lib/omnis-mention-notice"
@@ -317,17 +320,25 @@ export async function savePass(runId: string, pass: PassResult): Promise<{ autoC
 
   // 「적겠습니다」 라고 하면서 이 실행에서 쓰기 도구를 하나도 부르지 않았다(2026-11-10 김아리 1:1) — 판정은 lib/agent/chat-approval.ts.
   // 한 번 더 돌려 도구를 부르게 하고(부르면 확인 카드), 그래도 쓰지 않았으면 답 끝에 사실 한 줄을 붙인다
+  // 「개발자에게 전달하겠습니다」 라고 하면서 request_feature · send_feedback 을 부르지 않았다(2026-12-10 노혜린 요청 8f15fec6) — 같은 방식으로 잡는다
   let note = ""
-  const promise = writePromise(lastText)
-  if (promise && !calledWriteTool(messages, (n) => isWriteTool(n) || isOutputTool(n))) {
+  const forward = forwardPromise(lastText)
+  const forwardMissed = forward !== null && !calledWriteTool(messages, (n) => FORWARD_TOOLS.includes(n))
+  const promise = forwardMissed ? null : writePromise(lastText)
+  const writeMissed = promise !== null && !calledWriteTool(messages, (n) => isWriteTool(n) || isOutputTool(n))
+  if (forwardMissed || writeMissed) {
     if (!alreadyNudged(messages) && !pass.lastPass && !reason) {
-      if (!(await moveFromRunning(run, { ...base, messages: [...messages, writePromiseNudge(promise)] as unknown as Prisma.InputJsonValue }))) {
+      const nudge = forwardMissed ? forwardPromiseNudge(forward) : writePromiseNudge(promise!)
+      if (!(await moveFromRunning(run, { ...base, messages: [...messages, nudge] as unknown as Prisma.InputJsonValue }))) {
         return saveStopped(run, base, lastText)
       }
       return { autoContinue: true, status: "RUNNING" }
     }
-    note = `\n\n${NOTHING_WRITTEN_NOTE}`
+    note = `\n\n${forwardMissed ? NOTHING_FORWARDED_NOTE : NOTHING_WRITTEN_NOTE}`
   }
+  // 전달된 요청의 번호가 답에 없으면 붙인다 — 사용자가 번호로 다시 물을 수 있게
+  const numbersLine = missingNumbersLine(lastText, forwardedNumbers(messages))
+  if (numbersLine) note = `\n\n${numbersLine}${note}`
 
   const question = await runQuestionText(run)
   const answer = (lastText || "관련 내용을 찾지 못했습니다.") + note
