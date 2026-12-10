@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Attachment01Icon, ClipboardPenIcon } from "@hugeicons/core-free-icons"
+import { Attachment01Icon, ClipboardPenIcon, Download04Icon } from "@hugeicons/core-free-icons"
 import { apiUrl } from "@/lib/base-path"
 import { safeInlineType } from "@/lib/file-serving"
 import { isLargeUpload } from "@/lib/large-upload/rules"
@@ -38,10 +38,25 @@ export function MeetingNoteCard({ meeting, files, messageId }: { meeting: Meetin
       className="flex w-[min(380px,calc(var(--app-vw,100vw)*0.78))] flex-col gap-2.5 rounded-2xl border border-primary/25 bg-background px-4 py-3 text-left text-[13.5px] leading-[1.55] text-foreground in-data-[messenger]:text-[14.5px]"
     >
       <div className="flex flex-col gap-1">
-        <span className="inline-flex w-fit items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11.5px] font-semibold text-primary in-data-[messenger]:text-[12.5px]">
-          <HugeiconsIcon icon={ClipboardPenIcon} size={12} aria-hidden />
-          회의록 · {meeting.kindLabel}
-        </span>
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex w-fit items-center gap-1 rounded-full bg-primary/10 px-2 py-0.5 text-[11.5px] font-semibold text-primary in-data-[messenger]:text-[12.5px]">
+            <HugeiconsIcon icon={ClipboardPenIcon} size={12} aria-hidden />
+            회의록 · {meeting.kindLabel}
+          </span>
+          {/* 회의록 화면(/omnis/meetings)과 같은 PDF · 같은 권한(GET /api/meeting-notes/[id]/pdf — 코어 읽기 층 canSeeRow).
+              카드가 보이는 사람은 그 방 글을 보는 사람이고, 회의록 공개 범위가 방을 따르므로 같은 사람만 받는다 */}
+          <a
+            href={apiUrl(`/api/meeting-notes/${meeting.id}/pdf`)}
+            download
+            data-meeting-card-pdf
+            aria-label="회의록 PDF 내려받기"
+            onClick={(e) => e.stopPropagation()}
+            className="-my-1 inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2.5 text-[12px] font-semibold text-primary hover:bg-muted/60 md:min-h-7"
+          >
+            <HugeiconsIcon icon={Download04Icon} size={13} aria-hidden />
+            PDF
+          </a>
+        </div>
         <span data-meeting-card-title className="text-[15px] font-semibold leading-snug break-keep [overflow-wrap:anywhere] in-data-[messenger]:text-[16.5px]">
           {meeting.title}
         </span>
