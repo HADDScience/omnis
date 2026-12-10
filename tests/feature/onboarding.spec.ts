@@ -192,7 +192,7 @@ test.describe("onboarding", { tag: ["@onboarding", "@nav"] }, () => {
     await page.clock.runFor(1500)
     await spotlightFitsTab(page, "resources")
     await expect(page.locator(".spotlight-card")).toContainText(
-      "지식 카드 · 시놀로지 · 지식재산권 · 고객·견적"
+      "회사 정보 · 시놀로지 · 지식재산권 · 고객·견적"
     )
     await page.screenshot({
       animations: "disabled",
