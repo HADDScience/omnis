@@ -2922,9 +2922,11 @@ export async function runTool(
         return {
           error: `모르거나 재직 중이 아닌 이름: ${missing.join(", ")}. list_members 로 확인하세요.`,
         }
-      // 인턴은 프로젝트 · 제품을 고르지 않는다. 상위 없이 만들면 본인이 지시자라 그대로 범위 안 뿌리가 된다
+      // 인턴은 프로젝트 · 제품을 고르지 않고, 맡은 업무의 하위로만 만든다(화면 POST /api/tasks 와 같은 규칙)
       if (caller.intern && (str(args.project) || str(args.product)))
         return { error: "프로젝트 · 제품은 고를 수 없습니다." }
+      if (caller.intern && !str(args.parent))
+        return { error: "상위 업무(parent)를 골라야 합니다 — 맡은 업무의 하위로만 만들 수 있습니다." }
 
       // 상위 업무 — 인턴은 범위 안 업무만 고른다. project 를 안 주면 상위의 프로젝트를 따른다
       let parentTaskId: string | null = null

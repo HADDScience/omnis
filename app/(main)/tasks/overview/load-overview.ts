@@ -7,7 +7,7 @@ import type { MemberStat } from "./dashboard-members"
 import { ACTIVE_MEMBER_WHERE } from "@/lib/active-members"
 
 /** 진행 중으로 둔 채 이만큼 움직임이 없으면 「멈춤」 으로 본다 */
-const STALE_DAYS = 3
+export const STALE_DAYS = 3
 
 /**
  * 「업무」 탭 한 화면에 필요한 것을 한 번에 읽는다 — 목록·보드·관계도와 그 위 현황 띠.
@@ -99,11 +99,43 @@ export async function loadTasksOverview() {
     // 띠에는 칩이 한 줄로 늘어선다 — 지금 일이 많은 사람이 앞에 오게
     .sort((a, b) => b.inProgress - a.inProgress || b.total - a.total)
 
-  // 멈춰 있는 업무 — 재촉을 사람이 아니라 화면이 하게 한다(인수인계 §4-2 위반 가시화).
+  const { stalledGroups, stalledIds } = stalledOf(allTasks, pendingActions, now)
+
+  return {
+    now,
+    allTasks,
+    users,
+    userStats,
+    stalledGroups,
+    stalledIds,
+    gajumMarkdown: (gajumCard?.content as { text?: string })?.text ?? "",
+    gwajaeMarkdown: (gwajaeCard?.content as { text?: string })?.text ?? "",
+    workspaceProducts: products.map((p) => ({ id: p.id, name: p.name, color: p.color })),
+    workspaceProjects: allProjects.map((p) => ({
+      id: p.id,
+      name: p.name,
+      productId: p.productId,
+      status: "진행 중" as string,
+    })),
+  }
+}
+
+
+type StallTask = { id: string; name: string; slug: string; status: string; updatedAt: Date; assignees: { user: { id: string; name: string } }[] }
+
+/**
+ * 멈춰 있는 업무 — 재촉을 사람이 아니라 화면이 하게 한다(인수인계 §4-2 위반 가시화).
+ * 받은 업무 안에서만 센다 — 인턴 화면은 범위 안 업무만 넘긴다(load-intern-overview.ts).
+ */
+export function stalledOf<T extends StallTask>(
+  allTasks: readonly T[],
+  pendingActions: readonly { entityId: string | null; actionType: string | null; createdAt: Date }[],
+  now: Date,
+) {
   const staleCutoff = subDays(now, STALE_DAYS)
   const taskById = new Map(allTasks.map((t) => [t.id, t]))
 
-  const toStalled = (t: (typeof allTasks)[number], since: Date): StalledTask => ({
+  const toStalled = (t: T, since: Date): StalledTask => ({
     id: t.id,
     name: t.name,
     slug: t.slug,
@@ -133,24 +165,7 @@ export async function loadTasksOverview() {
   const stalledIds = new Set(
     [...stalledGroups.unacknowledged, ...stalledGroups.stale, ...stalledGroups.awaitingDone].map((t) => t.id)
   )
-
-  return {
-    now,
-    allTasks,
-    users,
-    userStats,
-    stalledGroups,
-    stalledIds,
-    gajumMarkdown: (gajumCard?.content as { text?: string })?.text ?? "",
-    gwajaeMarkdown: (gwajaeCard?.content as { text?: string })?.text ?? "",
-    workspaceProducts: products.map((p) => ({ id: p.id, name: p.name, color: p.color })),
-    workspaceProjects: allProjects.map((p) => ({
-      id: p.id,
-      name: p.name,
-      productId: p.productId,
-      status: "진행 중" as string,
-    })),
-  }
+  return { stalledGroups, stalledIds }
 }
 
 export type TasksOverview = Awaited<ReturnType<typeof loadTasksOverview>>
