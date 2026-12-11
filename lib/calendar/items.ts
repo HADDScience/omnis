@@ -9,15 +9,18 @@
  * - 주간보고: 내 것만 (주간보고 API 가 그렇다)
  * - 회사 기록 · CRM · 세금계산서: 구성원 전체 (각 화면이 그렇다)
  * - 웍스 캘린더: 관리자가 연 캘린더만. 관리자는 전부
+ * - 인턴: 본인 업무 범위의 마감만(types.ts INTERN_CALENDAR_GROUPS). 웍스 · 그 밖의 묶음은 부르는 쪽이 무엇을 달라 해도 비운다.
+ *   역할은 여기서 DB 로 다시 읽는다 — 캘린더 API · list_calendar 등 이 함수를 부르는 길이 모두 같은 범위가 된다
  */
 
 import { amountText, mlText, rowProductLabel } from "@/lib/crm-gel"
 import { prisma } from "@/lib/db"
+import { internTaskWhere, principalFor, type InternScope } from "@/lib/access/principal"
 import { configuredCalendarNames, davConfigFromEnv } from "@/lib/caldav/client"
 import { PROVIDER } from "@/lib/caldav/sync"
 import { SEOUL, fromWall, toWall } from "@/lib/calendar/time"
 import { worksItems } from "@/lib/calendar/works"
-import type { CalendarGroup, CalendarItem, CalendarResponse, CalendarSource } from "@/lib/calendar/types"
+import { calendarGroupsFor, type CalendarGroup, type CalendarItem, type CalendarResponse, type CalendarSource } from "@/lib/calendar/types"
 import { RECORD_KIND_LABEL } from "@/lib/schemas/company"
 
 const DAY_MS = 86_400_000
@@ -72,6 +75,8 @@ export type CalendarQuery = {
 }
 
 export async function getCalendarItems(q: CalendarQuery): Promise<CalendarResponse> {
+  const who = await principalFor(q.viewer.id)
+  if (who.kind === "intern") return internCalendarItems(q, who.scope)
   const want = new Set(q.groups)
   const range = widen(q.from, q.until)
   const jobs: Promise<CalendarItem[]>[] = []
@@ -92,6 +97,23 @@ export async function getCalendarItems(q: CalendarQuery): Promise<CalendarRespon
 }
 
 type Range = ReturnType<typeof widen>
+
+/** 인턴 — 범위 안 업무의 마감만. 웍스 캘린더 목록(calendars)도 비운다: 캘린더 이름조차 보이지 않게 */
+async function internCalendarItems(q: CalendarQuery, scope: InternScope): Promise<CalendarResponse> {
+  const want = new Set(calendarGroupsFor(true, q.groups))
+  const empty: CalendarResponse = { items: [], calendars: [], worksConfigured: false }
+  if (!want.has("tasks") || scope.taskIds.size === 0) return empty
+  const range = widen(q.from, q.until)
+  const tasks = await prisma.task.findMany({
+    where: { AND: [internTaskWhere(scope), { archived: false, deadline: range }] },
+    select: { id: true, name: true, deadline: true, status: true },
+  })
+  const items = tasks
+    .map((t) => allDayItem({ id: `task:${t.id}`, group: "tasks", tag: "마감", title: t.name, href: `/tasks/${t.id}`, muted: t.status === "DONE" }, t.deadline!))
+    .filter((i) => inWindow(i, q.from, q.until))
+    .sort((a, b) => a.start.localeCompare(b.start))
+  return { ...empty, items }
+}
 
 async function taskItems(q: CalendarQuery, range: Range): Promise<CalendarItem[]> {
   const tasks = await prisma.task.findMany({

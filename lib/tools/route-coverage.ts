@@ -313,4 +313,5 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "website/visits POST": system(PUBLIC),
   "workspace-layout GET": system(UI),
   "workspace-layout PUT": system(UI),
+  "workspace-layout PATCH": system(UI),
 }

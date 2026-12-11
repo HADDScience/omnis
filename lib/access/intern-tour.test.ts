@@ -12,9 +12,16 @@ test("인턴 안내는 인턴에게 연 화면으로만 옮겨 간다", () => {
     const stops = tourStopsFor({ survey, intern: true })
     for (const s of stops) if (s.route) assert.ok(internPageAllowed(s.route), `${s.id} → ${s.route}`)
     const ids = stops.map((s) => s.id)
-    assert.ok(!ids.includes("calendar") && !ids.includes("archive"))
-    assert.ok(ids.includes("tasks") && ids.includes("create-task"))
+    // 아카이브는 인턴에게 닫힘. 캘린더는 2026-12-10 부터 열림(본인 업무 마감만)
+    assert.ok(!ids.includes("archive"))
+    assert.ok(ids.includes("tasks") && ids.includes("calendar") && ids.includes("create-task"))
   }
+})
+
+test("인턴 캘린더 장면은 웍스 일정을 말하지 않는다", () => {
+  const cal = tourStopsFor({ survey: false, intern: true }).find((s) => s.id === "calendar")
+  assert.ok(cal && !cal.copy.includes("웍스"))
+  assert.ok(tourStopsFor({ survey: false }).find((s) => s.id === "calendar")!.copy.includes("웍스"))
 })
 
 test("직원 안내는 그대로다", () => {

@@ -26,7 +26,7 @@ import {
   thisSeoulMonth,
   todayKey,
 } from "@/lib/calendar/grid"
-import { CALENDAR_GROUPS, type CalendarGroup, type CalendarItem, type CalendarResponse } from "@/lib/calendar/types"
+import { CALENDAR_GROUPS, calendarGroupsFor, type CalendarGroup, type CalendarItem, type CalendarResponse } from "@/lib/calendar/types"
 import { CalendarFilters } from "./calendar-filters"
 import { DayAgenda } from "./day-agenda"
 import { LongSpans } from "./long-spans"
@@ -85,10 +85,13 @@ const SYNC_MS = 60_000
 
 export function CalendarView({
   isAdmin,
+  intern = false,
   initialMonth,
   initialDay = null,
 }: {
   isAdmin: boolean
+  /** 인턴 — 본인 업무 마감만 받는다(서버가 거른다). 묶음 · 웍스 캘린더 거르개는 보이지 않는다 */
+  intern?: boolean
   initialMonth: string | null
   /** 고른 채 열 날(YYYY-MM-DD) — 새 일정 알림을 누르면 온다. initialMonth 가 그 날의 달이다 */
   initialDay?: string | null
@@ -128,8 +131,8 @@ export function CalendarView({
       const qs = new URLSearchParams({
         from: range.from.toISOString(),
         until: range.until.toISOString(),
-        groups: prefs.groups.join(","),
-        taskScope: prefs.taskScope,
+        groups: (intern ? calendarGroupsFor(true, ["tasks"]) : prefs.groups).join(","),
+        taskScope: intern ? "mine" : prefs.taskScope,
       })
       const res = await fetch(`/api/calendar?${qs}`, { cache: "no-store" })
       if (!res.ok) throw new Error((await res.json().catch(() => null))?.error ?? `HTTP ${res.status}`)
@@ -146,7 +149,7 @@ export function CalendarView({
     } finally {
       if (mine === seq.current) setLoading(false)
     }
-  }, [range, ym, prefs.groups, prefs.taskScope])
+  }, [range, ym, prefs.groups, prefs.taskScope, intern])
 
   useEffect(() => {
     if (prefsReady) load()
@@ -287,9 +290,11 @@ export function CalendarView({
             {syncing ? "웍스 확인 중" : "불러오는 중"}
           </span>
         )}
-        <div className="ml-auto">
-          <CalendarFilters prefs={prefs} onChange={setPrefs} data={data} isAdmin={isAdmin} onAudienceChanged={load} />
-        </div>
+        {!intern && (
+          <div className="ml-auto">
+            <CalendarFilters prefs={prefs} onChange={setPrefs} data={data} isAdmin={isAdmin} onAudienceChanged={load} />
+          </div>
+        )}
       </div>
 
       {error && !data && (

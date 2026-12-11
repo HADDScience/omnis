@@ -75,8 +75,8 @@ test("인턴은 맡은 업무와 그 아래만 보고, 위 · 옆 · 프로젝�
   test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
   await loginAs(page, INTERN)
 
-  // 닫힌 화면은 채팅으로
-  for (const closed of ["/calendar", "/crm", "/ip", "/omnis", "/settings/ai-budget"]) {
+  // 닫힌 화면은 채팅으로(캘린더는 2026-12-10 부터 열림 — 아래 캘린더 시험)
+  for (const closed of ["/crm", "/ip", "/omnis", "/settings/ai-budget"]) {
     await page.goto(closed)
     await page.waitForURL("**/chat", { timeout: 15_000 })
   }
@@ -115,7 +115,7 @@ test("인턴은 맡은 업무와 그 아래만 보고, 위 · 옆 · 프로젝�
   expect(post.status()).toBe(404)
 
   // 닫힌 API · 구성원 명단(역할 없이 이름 · 직급 · 부서)
-  for (const closed of ["/api/crm/orgs", "/api/projects", "/api/calendar", "/api/activity"]) expect((await page.request.get(closed)).status(), closed).toBe(401)
+  for (const closed of ["/api/crm/orgs", "/api/projects", "/api/activity"]) expect((await page.request.get(closed)).status(), closed).toBe(401)
   const people = (await (await page.request.get("/api/users")).json()) as Record<string, unknown>[]
   expect(people.some((p) => p.name === "팀장")).toBe(true)
   expect(people.every((p) => !("role" in p))).toBe(true)
@@ -216,10 +216,10 @@ test("초대 가입 뒤 사용 안내를 끝까지 넘겨도 로그인 화면으
     await expect(page.locator("[data-tour-stop]")).not.toHaveAttribute("data-tour-stop", stop, { timeout: 15_000 })
   }
   await expect(next).toBeHidden({ timeout: 10_000 })
-  // 인턴에게 닫힌 화면으로 옮겨 가는 장면(캘린더 · 아카이브)은 없다
-  expect(seen).not.toContain("calendar")
+  // 인턴에게 닫힌 화면으로 옮겨 가는 장면(아카이브)은 없다. 캘린더는 2026-12-10 부터 인턴에게 열려 장면에 있다
   expect(seen).not.toContain("archive")
   expect(seen).toContain("tasks")
+  expect(seen).toContain("calendar")
   expect(page.url()).not.toContain("/login")
   await expect.poll(async () => (await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).onboardingCompletedAt, { timeout: 10_000 }).not.toBeNull()
 
@@ -229,9 +229,117 @@ test("초대 가입 뒤 사용 안내를 끝까지 넘겨도 로그인 화면으
   await expect(next).toBeHidden()
 
   // 인턴에게 닫힌 화면을 주소로 열어도 로그인 화면이 아니라 채팅으로 간다
-  for (const closed of ["/calendar", "/omnis"]) {
+  for (const closed of ["/omnis", "/crm"]) {
     await page.goto(closed)
-    await page.waitForURL("**/chat", { timeout: 20_000 })
+    // 주소가 /chat 으로 바뀌는 것만 본다 — 개발 서버가 채팅 화면을 처음 엮는 동안 load 까지 기다리면 늦을 수 있다
+    await page.waitForURL("**/chat", { timeout: 30_000, waitUntil: "commit" })
     expect(page.url()).not.toContain("/login")
   }
+})
+
+test("인턴 캘린더 — 본인 업무(맡은 D · 그 하위 E)의 마감만, 웍스 일정 · 옆 업무 · 거르개는 없다", async ({ page, browser }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  // 마감은 오늘 — 이 달 칸에 들어오게
+  const today = new Date()
+  for (const k of ["a", "d", "e", "x"]) await prisma.task.update({ where: { id: ids[k] }, data: { deadline: today } })
+  // 웍스 캘린더(CALDAV_CALENDARS 의 이름, 전체 공개)와 오늘 일정 하나 — 직원에게는 보여야 시험이 뜻이 있다
+  const cal = await prisma.externalCalendar.create({
+    data: { provider: "naver-works", externalId: `${tag}-cal`, href: `/e2e/${tag}/`, displayName: "E2E 회사 일정", audience: "ALL" },
+  })
+  const works = `${tag} 대표님 미팅`
+  await prisma.externalCalendarEvent.create({
+    data: { calendarId: cal.id, uid: `${tag}-ev`, recurrenceId: "", href: `/e2e/${tag}/ev.ics`, summary: works, startAt: today, endAt: new Date(today.getTime() + 3_600_000), isAllDay: false },
+  })
+  const qs = new URLSearchParams({
+    from: new Date(today.getTime() - 20 * 86_400_000).toISOString(),
+    until: new Date(today.getTime() + 40 * 86_400_000).toISOString(),
+    groups: "works,tasks,projects,records,crm,finance,reports",
+    taskScope: "all",
+  })
+  try {
+    // 직원(팀장)에게는 웍스 일정과 옆 업무 X 가 보인다 — 설정이 살아 있다는 확인
+    const staffCtx = await browser.newContext()
+    const staff = await staffCtx.newPage()
+    await loginAs(staff, "팀장")
+    const staffData = (await (await staff.request.get(`/api/calendar?${qs}`)).json()) as { items: { title: string }[] }
+    expect(staffData.items.some((i) => i.title === works)).toBe(true)
+    expect(staffData.items.some((i) => i.title === `${tag} 옆X`)).toBe(true)
+    await staffCtx.close()
+
+    // 인턴 — 모든 묶음 · 전체 업무를 달라고 해도 D · E 마감만, 웍스 캘린더 목록도 비어 있다
+    await loginAs(page, INTERN)
+    const res = await page.request.get(`/api/calendar?${qs}`)
+    expect(res.status()).toBe(200)
+    const data = (await res.json()) as { items: { id: string; group: string; title: string }[]; calendars: unknown[]; worksConfigured: boolean }
+    expect(data.calendars).toEqual([])
+    expect(data.worksConfigured).toBe(false)
+    expect(data.items.every((i) => i.group === "tasks")).toBe(true)
+    expect(data.items.map((i) => i.id).sort()).toEqual([`task:${ids.d}`, `task:${ids.e}`].sort())
+    expect(JSON.stringify(data)).not.toContain(works)
+    // 웍스 동기화 · 공개 범위 바꾸기는 닫혀 있다
+    expect((await page.request.post("/api/calendar/sync")).status()).toBe(401)
+
+    // 화면 — 캘린더 탭이 있고, 들어가면 D · E 만 보이고 웍스 일정 · X · 거르개는 없다
+    await expect(page.locator('nav[aria-label="주 메뉴"] a[href$="/calendar"]').first()).toBeVisible()
+    await page.goto("/calendar")
+    await expect(page).toHaveURL(/\/calendar/)
+    await expect(page.getByText(`${tag} 맡은D`).first()).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByText(`${tag} 하위E`).first()).toBeVisible()
+    await expect(page.getByText(works)).toHaveCount(0)
+    await expect(page.getByText(`${tag} 옆X`)).toHaveCount(0)
+    await expect(page.getByText(`${tag} 상위A`)).toHaveCount(0)
+    await expect(page.getByText("E2E 회사 일정")).toHaveCount(0)
+
+    // AI · MCP 의 웍스 일정 도구(list_calendar)가 인턴에게 없다는 것은 단위 시험(lib/calendar/intern-scope.test.ts)이 본다
+  } finally {
+    await prisma.externalCalendar.delete({ where: { id: cal.id } })
+    for (const k of ["a", "d", "e", "x"]) await prisma.task.update({ where: { id: ids[k] }, data: { deadline: null } })
+  }
+})
+
+test("PC nav 접기 — 접으면 아이콘만 남고, 사람별로 기억해 새로고침 뒤에도 접혀 있다", async ({ page, browser }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  await page.setViewportSize({ width: 1280, height: 860 })
+  // 사용 안내가 nav 를 덮지 않게 — 안내를 마친 사람으로
+  await prisma.user.update({ where: { id: ids.intern }, data: { onboardingCompletedAt: new Date(), onboardingVersion: 9999 } })
+  await loginAs(page, INTERN)
+  const nav = page.locator('nav[aria-label="주 메뉴"]').first()
+  const toggle = nav.locator("[data-nav-collapse]")
+  const tasksLabel = nav.locator('a[href$="/tasks"] span').filter({ hasText: "업무" })
+  // 글자는 화면 읽기 프로그램용으로 남아 있다(sr-only, 1px) — 보이는지는 폭으로 본다
+  const labelWidth = () => tasksLabel.evaluate((el) => el.getBoundingClientRect().width)
+  // 기본은 펼침 — 글자가 보인다
+  await expect(toggle).toHaveAttribute("aria-expanded", "true")
+  await expect.poll(labelWidth).toBeGreaterThan(10)
+  const wide = (await nav.boundingBox())!.width
+
+  const saved = page.waitForResponse((r) => r.url().includes("/api/workspace-layout") && r.request().method() === "PATCH")
+  await toggle.click()
+  expect((await saved).status()).toBe(200)
+  await expect(toggle).toHaveAttribute("aria-expanded", "false")
+  await expect.poll(labelWidth).toBeLessThan(2)
+  // 아이콘(탭 링크)은 그대로 남는다
+  await expect(nav.locator('a[href$="/tasks"]')).toBeVisible()
+  await expect.poll(async () => (await nav.boundingBox())!.width).toBeLessThan(wide)
+
+  // 새로고침해도 접혀 있다 — 서버에 남긴 값으로 첫 화면부터
+  await page.reload()
+  await expect(nav.locator("[data-nav-collapse]")).toHaveAttribute("aria-expanded", "false")
+  await expect.poll(labelWidth).toBeLessThan(2)
+
+  // 다른 사람(팀장)은 영향 없이 펼침
+  const other = await browser.newContext({ viewport: { width: 1280, height: 860 } })
+  const staff = await other.newPage()
+  await loginAs(staff, "팀장")
+  await expect(staff.locator('nav[aria-label="주 메뉴"]').first().locator("[data-nav-collapse]")).toHaveAttribute("aria-expanded", "true")
+  await other.close()
+
+  // 다시 펼치면 글자가 돌아오고, 다른 레이아웃 칸(아카이브 탭 등)은 지워지지 않는다
+  await prisma.user.update({ where: { id: ids.intern }, data: { workspaceLayout: { archiveTabs: ["ip"], navCollapsed: true } } })
+  await page.reload()
+  await nav.locator("[data-nav-collapse]").click()
+  await expect.poll(labelWidth).toBeGreaterThan(10)
+  await expect
+    .poll(async () => (await prisma.user.findUniqueOrThrow({ where: { id: ids.intern }, select: { workspaceLayout: true } })).workspaceLayout)
+    .toEqual({ archiveTabs: ["ip"], navCollapsed: false })
 })
