@@ -51,6 +51,8 @@ export interface KanbanTask {
   /** 미완료인데 담당자가 없다 — lib/task-unassigned.ts */
   unassigned?: boolean
   projectName: string | null
+  /** 범위 안 상위 업무 이름(A › B) — 인턴 화면만 채운다 */
+  parentPath?: string | null
   /** 1-hop project.product (CLAUDE.md 규칙 21) */
   productName: string | null
   productColor: string | null
@@ -164,6 +166,11 @@ function TaskCard({ task, members, onAssign }: { task: KanbanTask; members?: Per
         {task.name}
       </Link>
       <div className="mt-1 truncate text-[10.5px] text-muted-foreground">#{task.slug}</div>
+      {task.parentPath && (
+        <div data-task-path className="mt-0.5 truncate text-[10.5px] text-muted-foreground" title={task.parentPath}>
+          {task.parentPath} ›
+        </div>
+      )}
       <div className="mt-2 flex items-center gap-1.5">
         {/* 담당 단추 — 비었으면 「담당 지정」, 있으면 겹친 아바타. 눌러 여러 명을 넣고 뺀다(끌기와 겹치지 않게 data-no-drag) */}
         {members && onAssign ? (

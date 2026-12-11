@@ -44,6 +44,7 @@ export function TaskRowsView({ tasks, members, onAssign, keepOrder = false }: Ta
             t.slug.toLowerCase().includes(q) ||
             (t.ownerSearch ?? t.ownerName ?? "").toLowerCase().includes(q) ||
             (t.projectName ?? "").toLowerCase().includes(q) ||
+            (t.parentPath ?? "").toLowerCase().includes(q) ||
             (t.productName ?? "").toLowerCase().includes(q),
         )
       : tasks
