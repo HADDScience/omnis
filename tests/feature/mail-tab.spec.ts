@@ -74,17 +74,26 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(card.locator("[data-mail-guide]")).toHaveCount(0)
       await shot(page, `${kind}-1-connect`)
 
-      // 안내 창(Document PiP)은 Chrome · Edge 데스크톱만 — PC 는 안내 창, 폰은 이 창 안의 단계 카드
-      const pipOpened = kind === "pc" ? page.context().waitForEvent("page") : null
+      // 안내 창(Document PiP)은 Chrome · Edge 데스크톱만 — PC 는 안내 창 + 웍스 팝업, 폰은 링크 그대로 새 탭 + 이 창 안의 단계 카드.
+      // 웍스에는 실제로 가지 않는다 — 새 탭의 웍스 주소는 빈 화면으로 받는다
+      await page.context().route("https://common.worksmobile.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<title>works</title>" }))
+      const newPage = page.context().waitForEvent("page")
       await card.locator("[data-mail-start]").click()
       const opened = await page.evaluate(() => (window as unknown as { __opened: string[][] }).__opened)
-      expect(opened).toHaveLength(1)
-      expect(opened[0][0]).toBe("https://common.worksmobile.com/security-settings/app-password")
+      let pipOpened: Promise<Page> | null = null
       if (kind === "pc") {
+        expect(opened).toHaveLength(1)
+        expect(opened[0][0]).toBe("https://common.worksmobile.com/security-settings/app-password")
         expect(opened[0][2]).toContain("popup=yes")
         expect(Number(/width=(\d+)/.exec(opened[0][2])?.[1])).toBeGreaterThanOrEqual(1000)
+        pipOpened = newPage
       } else {
-        expect(opened[0][1]).toBe("_blank")
+        // 폰은 스크립트(window.open)로 열지 않는다 — 사파리 · 크롬이 막지 않는 링크 이동
+        expect(opened).toHaveLength(0)
+        const tab = await newPage
+        await expect.poll(() => tab.url()).toBe("https://common.worksmobile.com/security-settings/app-password")
+        await tab.close()
+        await expect(card.locator("[data-mail-guide] [data-mail-open-issuer]")).toHaveAttribute("target", "_blank")
       }
       const pip = pipOpened ? await pipOpened : null
       const view = pip ?? page // 단계 카드가 있는 창

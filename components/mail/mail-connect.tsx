@@ -1,10 +1,10 @@
 "use client"
 
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react"
 import { createPortal } from "react-dom"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Mail01Icon, LinkSquare02Icon, Copy01Icon, Tick02Icon, Add01Icon, ArrowLeft01Icon } from "@hugeicons/core-free-icons"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
@@ -28,21 +28,19 @@ import {
 type PipApi = { requestWindow: (o: { width: number; height: number }) => Promise<Window>; window: Window | null }
 const pipApi = () => (window as unknown as { documentPictureInPicture?: PipApi }).documentPictureInPicture
 
-/** 웍스 화면을 연다. 팝업은 손잡이를 받아 두었다가 연결되면 닫는다(opener 는 끊는다) */
-function openWorks(from: Window): { popup: Window | null; blocked: boolean } {
-  const target = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen)
-  if (target.kind === "tab") {
-    from.open(WORKS_APP_PASSWORD_URL, "_blank", "noopener")
-    return { popup: null, blocked: false }
-  }
-  const popup = from.open(WORKS_APP_PASSWORD_URL, "works-app-password", target.features)
+/** PC 팝업으로 웍스 화면을 연다. 손잡이는 받아 두었다가 연결되면 닫는다(opener 는 끊는다) */
+function openWorksPopup(from: Window, features: string): Window | null {
+  const popup = from.open(WORKS_APP_PASSWORD_URL, "works-app-password", features)
   if (popup) {
     try {
       popup.opener = null
     } catch {}
   }
-  return { popup, blocked: !popup }
+  return popup
 }
+
+/** 웍스 화면 링크 — 폰은 이 링크 그대로 새 탭(브라우저가 막지 않는 사용자 이동), PC 는 클릭에서 팝업으로 바꿔 연다 */
+const issuerLink = { href: WORKS_APP_PASSWORD_URL, target: "_blank", rel: "noopener noreferrer" } as const
 
 /** 안내 창에 옴니스 스타일 · 테마를 옮긴다(MDN 권장 방식 — 같은 출처 규칙은 복사, 아니면 링크) */
 function copyStyles(pip: Window) {
@@ -112,7 +110,7 @@ interface GuideProps {
   inPip?: boolean
   onStep: (n: number) => void
   onCopyName: (win: Window) => void
-  onOpenWorks: (win: Window) => void
+  onOpenWorks: (e: MouseEvent<HTMLAnchorElement>, win: Window) => void
   onAddress: (v: string) => void
   onPassword: (v: string) => void
   onConnect: (pw?: string) => void
@@ -139,10 +137,10 @@ function GuideCard(p: GuideProps) {
             <span key={s.id} className={cn("h-2 rounded-full transition-all", i === p.step ? "w-5 bg-primary" : i < p.step ? "w-2 bg-primary/50" : "w-2 bg-foreground/15")} />
           ))}
         </div>
-        <button type="button" data-mail-open-issuer onClick={() => p.onOpenWorks(p.win)} className="-my-2 -mr-2 flex h-[44px] items-center gap-1 px-2 text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
+        <a {...issuerLink} data-mail-open-issuer onClick={(e) => p.onOpenWorks(e, p.win)} className="-my-2 -mr-2 flex h-[44px] items-center gap-1 px-2 text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
           웍스 화면 열기
           <HugeiconsIcon icon={LinkSquare02Icon} size={14} aria-hidden />
-        </button>
+        </a>
       </div>
 
       {p.step > 0 && (
@@ -157,10 +155,10 @@ function GuideCard(p: GuideProps) {
       )}
 
       {p.issuerBlocked && (
-        <Button type="button" data-mail-issuer-blocked className="mt-3 h-[44px] w-full justify-between rounded-xl text-[14px]" onClick={() => p.onOpenWorks(p.win)}>
+        <a {...issuerLink} data-mail-issuer-blocked className={cn(buttonVariants(), "mt-3 h-[44px] w-full justify-between rounded-xl text-[14px]")} onClick={(e) => p.onOpenWorks(e, p.win)}>
           웍스 열기
           <HugeiconsIcon icon={LinkSquare02Icon} size={16} aria-hidden />
-        </Button>
+        </a>
       )}
 
       <h3 data-mail-step-title className="mt-3 text-[16px] leading-snug font-bold">
@@ -376,12 +374,24 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     return () => offs.forEach((off) => off())
   }, [step, pip, connect])
 
-  function openIssuer(from: Window) {
-    let r = openWorks(window)
+  /**
+   * 웍스 화면 링크를 눌렀을 때 — 클릭 핸들러 안에서 동기로만 연다(await 뒤에 열면 폰 · 사파리가 막는다).
+   * 폰 · 좁은 화면은 막지 않고 링크 그대로 새 탭 · 외부 브라우저로. PC 는 팝업으로 바꿔 열고, 팝업이 막히면 링크 그대로 새 탭.
+   */
+  function openIssuer(e: MouseEvent<HTMLAnchorElement>, from: Window) {
+    const target = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen)
+    if (target.kind === "tab") {
+      setIssuerBlocked(false)
+      return
+    }
+    let popup = openWorksPopup(window, target.features)
     // 안내 창의 클릭이면 그 창에서 다시 시도
-    if (r.blocked && from !== window) r = openWorks(from)
-    if (r.popup) issuer.current = r.popup
-    setIssuerBlocked(r.blocked)
+    if (!popup && from !== window) popup = openWorksPopup(from, target.features)
+    if (popup) {
+      e.preventDefault()
+      issuer.current = popup
+    }
+    setIssuerBlocked(!popup)
   }
 
   async function openPip() {
@@ -401,12 +411,12 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   }
 
   /** 한 번의 클릭으로 안내 창과 웍스 팝업을 함께 연다. 팝업이 막히면 안내 창의 「웍스 열기」 로 */
-  function start() {
+  function start(e: MouseEvent<HTMLAnchorElement>) {
     setStep(0)
     setError(null)
     // requestWindow 는 사용자 동작이 살아 있을 때 먼저 부른다(동기 구간에서 호출된다)
     if (canUsePip(window)) void openPip()
-    openIssuer(window)
+    openIssuer(e, window)
   }
 
   async function copyName(win: Window) {
@@ -463,9 +473,9 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
             </span>
             <h2 className="mt-3 text-[18px] font-bold">메일 탭</h2>
             <p className="mt-1 text-[13px] text-muted-foreground">웍스 메일을 여기서 읽고 답합니다</p>
-            <Button type="button" data-mail-start className="mt-5 h-[44px] w-full rounded-xl text-[14px]" onClick={start}>
+            <a {...issuerLink} data-mail-start onClick={start} className={cn(buttonVariants(), "mt-5 h-[44px] w-full rounded-xl text-[14px]")}>
               웍스 메일 연결
-            </Button>
+            </a>
           </div>
         ) : pip ? (
           <div data-mail-pip-note className="glass flex flex-col items-center rounded-3xl px-5 py-6 text-center">
