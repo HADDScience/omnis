@@ -27,6 +27,8 @@ const sideTab = (page: Page, kind: string) =>
   (kind === "phone" ? page.locator("nav[data-phone-bottom-nav]") : page.locator("nav[aria-label='주 메뉴']:not([data-phone-bottom-nav])")).locator("[data-nav-side]")
 
 async function longPress(page: Page, el: ReturnType<typeof sideTab>) {
+  // 화면에 그려지기 전이면 boundingBox 가 null — 보일 때까지 기다린다
+  await expect(el).toBeVisible({ timeout: 30_000 })
   const box = (await el.boundingBox())!
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
   await page.mouse.down()
