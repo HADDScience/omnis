@@ -110,6 +110,16 @@ test.describe("화면 안내 설명창 — 보이는 화면 안", { tag: ["@onbo
         await expect(page.locator("[data-tour-stop]")).toHaveAttribute("data-tour-stop", stop)
         await expect(page.getByText(`OMNIS GUIDE · ${i + 1} / ${STOPS.length}`)).toBeVisible()
         await page.clock.runFor(1500)
+        // 시연 장면은 그 화면(/chat/new)에 도착해 시연 층이 그려진 뒤에 잰다 — 첫 컴파일이 느린 dev 서버에서 앞질러 재지 않게
+        // 시계를 멈춰 두었으니(자리 재기도 requestAnimationFrame) 조금씩 돌리며 기다린다
+        if (stop === "create-task" || stop === "write-doc") {
+          const demo = page.locator(`[data-tour-demo="${stop}"]`)
+          for (let t = 0; t < 40 && !(await demo.isVisible()); t++) {
+            await page.waitForTimeout(250)
+            await page.clock.runFor(100)
+          }
+          await expect(demo).toBeVisible()
+        }
         // 고치기 전 · 뒤 비교용 — 단언 앞에서 찍는다
         await page.screenshot({ animations: "disabled", path: info.outputPath(`${i + 1}-${stop}.png`) })
         await cardFits(page)
