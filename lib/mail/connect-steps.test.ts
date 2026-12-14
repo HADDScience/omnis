@@ -53,7 +53,7 @@ test("이어하기 저장값 — 범위 밖 · 깨진 값은 버린다", () => {
 
 test("폰 동영상 PiP — iOS 는 webkit, 그 밖은 표준, 데스크톱 · 미지원은 화면 안 카드", async () => {
   const { videoPipMode } = await import("./connect-steps")
-  const base = { wide: false, hasCaptureStream: true, hasRequestPip: false, pictureInPictureEnabled: false, hasWebkitPresentation: false, webkitSupportsPip: false }
+  const base = { wide: false, canPlayMp4: true, hasRequestPip: false, pictureInPictureEnabled: false, hasWebkitPresentation: false, webkitSupportsPip: false }
   // iOS Safari — webkitSetPresentationMode 가 있고 PiP 를 지원
   assert.equal(videoPipMode({ ...base, hasWebkitPresentation: true, webkitSupportsPip: true, hasRequestPip: true, pictureInPictureEnabled: true }), "webkit")
   // Android Chrome 등 — 표준 API
@@ -61,8 +61,18 @@ test("폰 동영상 PiP — iOS 는 webkit, 그 밖은 표준, 데스크톱 · �
   // API 는 있지만 꺼져 있음(pictureInPictureEnabled false) · webkit 은 있지만 PiP 미지원(일부 iPhone)
   assert.equal(videoPipMode({ ...base, hasRequestPip: true, pictureInPictureEnabled: false }), null)
   assert.equal(videoPipMode({ ...base, hasWebkitPresentation: true, webkitSupportsPip: false }), null)
-  // canvas 스트림이 없으면 그릴 수 없다
-  assert.equal(videoPipMode({ ...base, hasCaptureStream: false, hasRequestPip: true, pictureInPictureEnabled: true }), null)
+  // H.264 mp4 를 못 틀면 안내 영상을 쓸 수 없다
+  assert.equal(videoPipMode({ ...base, canPlayMp4: false, hasRequestPip: true, pictureInPictureEnabled: true }), null)
   // 데스크톱은 기존 Document PiP · 화면 안 카드
   assert.equal(videoPipMode({ ...base, wide: true, hasRequestPip: true, pictureInPictureEnabled: true }), null)
+})
+
+test("안내 영상 구간 — 단계마다 겹치지 않는 구간, 범위 밖은 끝으로", async () => {
+  const { stepSegment, STEP_VIDEO, LAST_STEP } = await import("./connect-steps")
+  const seg = STEP_VIDEO.segment
+  assert.deepEqual(stepSegment(0), { start: 0, end: seg })
+  assert.deepEqual(stepSegment(2), { start: 2 * seg, end: 3 * seg })
+  assert.deepEqual(stepSegment(LAST_STEP), { start: LAST_STEP * seg, end: (LAST_STEP + 1) * seg })
+  assert.deepEqual(stepSegment(-3), stepSegment(0))
+  assert.deepEqual(stepSegment(99), stepSegment(LAST_STEP))
 })

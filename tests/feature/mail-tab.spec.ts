@@ -111,11 +111,15 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
         const tab = await newPage
         await expect.poll(() => tab.url()).toBe("https://common.worksmobile.com/security-settings/app-password")
         await tab.close()
-        // 같은 클릭에서 동영상 PiP 로 단계 안내를 띄웠다(canvas → captureStream → video)
+        // 같은 클릭에서 동영상 PiP 로 단계 안내를 띄웠다(public/mail-steps/steps.mp4 의 단계 구간)
         await expect
           .poll(() => page.evaluate(() => (document.pictureInPictureElement as HTMLElement | null)?.dataset.mailVideoPip ?? null))
           .toBe("standard")
         await expect(card.locator("[data-mail-video-pip-on]")).toBeVisible()
+        // 진짜 영상 파일을 재생 중 — 1단계 구간
+        await expect
+          .poll(() => page.evaluate(() => { const v = document.querySelector("video[data-mail-video-pip]") as HTMLVideoElement; return { src: v.currentSrc.endsWith("/mail-steps/steps.mp4"), playing: !v.paused && v.readyState >= 2, inStep1: v.currentTime < 300 } }))
+          .toEqual({ src: true, playing: true, inStep1: true })
         await pipFrame(page, `${kind}-pip-1-create`)
         await expect(card.locator("[data-mail-guide] [data-mail-open-issuer]")).toHaveAttribute("target", "_blank")
       }
@@ -143,7 +147,12 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(guide.locator("[data-mail-steps-done] li")).toHaveCount(1)
       await shot(view, `${kind}-1c-step-name`)
       // 「했어요」 로 단계가 바뀌면 작은 창 안 그림도 바뀐다
-      if (kind === "phone") await pipFrame(page, `${kind}-pip-2-name`)
+      if (kind === "phone") {
+        // 단계가 바뀌면 영상의 2단계 구간으로 옮긴다(PiP 는 그대로)
+        await expect.poll(() => page.evaluate(() => { const v = document.querySelector("video[data-mail-video-pip]") as HTMLVideoElement; return v.currentTime >= 300 && v.currentTime < 600 })).toBe(true)
+        expect(await page.evaluate(() => (document.pictureInPictureElement as HTMLElement | null)?.dataset.mailVideoPip ?? null)).toBe("standard")
+        await pipFrame(page, `${kind}-pip-2-name`)
+      }
       await guide.locator("[data-mail-step-done]").click()
       await expect(guide).toHaveAttribute("data-step", "generate")
       if (!pip) {

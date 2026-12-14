@@ -77,11 +77,24 @@ export function parseSaved(raw: string | null): Saved | null {
   }
 }
 
+/**
+ * 폰 PiP 안내 영상 — 단계 5개를 한 파일에 이어 붙였다(scripts/mail-step-videos.ts 가 만든다).
+ * 단계 n 은 [n*segment, (n+1)*segment) 초 구간의 정지 그림. 단계가 바뀌면 그 구간으로 옮긴다(src 를 바꾸지 않는다 — 다시 읽으면 PiP 가 풀릴 수 있다).
+ */
+export const STEP_VIDEO = { src: "/mail-steps/steps.mp4", segment: 300 } as const
+
+/** 단계 n 구간의 시작 · 끝(초) */
+export function stepSegment(step: number): { start: number; end: number } {
+  const n = Math.max(0, Math.min(LAST_STEP, Math.trunc(step)))
+  return { start: n * STEP_VIDEO.segment, end: (n + 1) * STEP_VIDEO.segment }
+}
+
 /** 동영상 PiP 로 안내를 띄울 수 있는지 판단하는 재료 — 화면(components/mail/step-video-pip.ts)이 브라우저에서 읽어 넘긴다 */
 export type VideoPipEnv = {
   /** 768px 이상 — 데스크톱은 Document PiP · 화면 안 카드를 그대로 쓴다 */
   wide: boolean
-  hasCaptureStream: boolean
+  /** video.canPlayType("video/mp4; codecs=avc1.42E01E") — H.264 baseline mp4 를 재생할 수 있는가 */
+  canPlayMp4: boolean
   hasRequestPip: boolean
   pictureInPictureEnabled: boolean
   hasWebkitPresentation: boolean
@@ -89,11 +102,12 @@ export type VideoPipEnv = {
 }
 
 /**
- * 폰에서 동영상 PiP 로 단계 안내를 띄우는 방법 — 단계를 canvas 에 그려 captureStream 으로 video 에 넣고 PiP 로 띄운다.
- * iOS Safari 는 webkitSetPresentationMode 를 먼저, 그 밖은 표준 requestPictureInPicture. 둘 다 없거나 canvas 스트림이 없으면 null(화면 안 카드).
+ * 폰에서 동영상 PiP 로 단계 안내를 띄우는 방법 — 미리 만든 무음 mp4(단계 그림)를 PiP 로 띄운다.
+ * canvas.captureStream 은 아이폰 PiP 에서 빈 화면이라 쓰지 않는다.
+ * iOS Safari 는 webkitSetPresentationMode 를 먼저, 그 밖은 표준 requestPictureInPicture. 둘 다 없거나 mp4 를 못 틀면 null(화면 안 카드).
  */
 export function videoPipMode(e: VideoPipEnv): "webkit" | "standard" | null {
-  if (e.wide || !e.hasCaptureStream) return null
+  if (e.wide || !e.canPlayMp4) return null
   if (e.hasWebkitPresentation && e.webkitSupportsPip) return "webkit"
   if (e.hasRequestPip && e.pictureInPictureEnabled) return "standard"
   return null
