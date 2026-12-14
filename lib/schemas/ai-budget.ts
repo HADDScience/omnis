@@ -10,6 +10,8 @@ export const SaveBudgetSchema = z.object({
   users: z.record(z.string().min(1), krw).default({}),
   /** 큰 실행 기준(원) — 실행 하나의 비용이 이 이상이면 기록을 남긴다. 비우면 지금 값 그대로 */
   bigRunKrw: krw.optional(),
+  /** 글분류 시스템 월 상한(원) — 글마다 처리가 이번 달 쓸 돈(사람 몫 아님). 비우면 지금 값 그대로 */
+  collectMonthlyKrw: krw.optional(),
   /** 기능 요청 · 비용 알림 받는 사람. 비우면 ALERT_EMAIL_TO 와 같은 이메일의 계정 */
   recipients: z.array(z.string().min(1)).max(20).default([]),
 })

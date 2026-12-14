@@ -1,13 +1,14 @@
 // 옴니스 코어 글마다 처리(C2) — 사람이 글을 쓰면 응답 뒤(after)에서 그 글 하나를 분류한다. OMNIS_COLLECT = off(기본) | dry | on.
 // 설계: 옴니스 코어 수집 설계 2판(2026-12-04) C-1 · C-6 C2 행, 실제 14일 재현 보고서(2026-12-04) §5.
 //
-// 흐름: 원천 확인(OMNIS_CLASSIFY_SOURCES 와 같은 조건) → 글쓴이 하루 상한 → 앞 글 맥락 → 단계 A 거르기 →
+// 흐름: 원천 확인(OMNIS_CLASSIFY_SOURCES 와 같은 조건) → 글분류 시스템 월 상한 → 앞 글 맥락 → 단계 A 거르기 →
 // 잠금(글마다 실행 기록 한 줄을 먼저 만든다) → 사실 뽑기 · 칸 채우기(새벽 분류와 같은 pipeline) → 반영(on 만, 지금처럼 새 제안) → 실행 기록.
 //
 // 새벽 분류는 끄지 않는다. 글마다 처리가 본 글은 같은 실행 기록(classify.run)의 seen 에 남아 새벽 분류가 건너뛴다.
-// 놓친 글 — 상한을 넘은 사람의 글, 40초를 넘긴 글, 잠금 뒤 멈춘 글, 큐로 보낸 옴니스 글 — 은 새벽 분류가 받는다.
+// 놓친 글 — 시스템 상한을 넘은 달의 글, 40초를 넘긴 글, 잠금 뒤 멈춘 글, 큐로 보낸 옴니스 글 — 은 새벽 분류가 받는다.
 import { prisma } from "@/lib/db"
-import { budgetGate, loadBudget } from "@/lib/ai-budget"
+import { classifySpend, loadBudget } from "@/lib/ai-budget"
+import { COLLECT_FEATURE, collectBudgetOpen } from "@/lib/ai-budget-rules"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { fieldsOf } from "@/lib/record-payload"
 import { flag, flagEnv } from "@/lib/flags"
@@ -27,6 +28,15 @@ export { collectMode } from "./config"
 export const collectOn = async () => collectMode(await flag("OMNIS_COLLECT")) !== "off"
 
 const DAY_MS = 86_400_000
+
+/** 글분류 시스템 상한을 넘어 건너뛴 까닭 — 새벽 분류가 받는다 */
+export const SYSTEM_LIMIT = "시스템 상한"
+
+/** 이번 달 글마다 처리 누적이 글분류 시스템 월 상한(ai_budget.collectMonthlyKrw) 미만인가 */
+async function collectBudgetOpenNow(now: Date): Promise<boolean> {
+  const [b, spent] = await Promise.all([loadBudget(), classifySpend(now)])
+  return collectBudgetOpen(spent.collectKrw, b)
+}
 
 import { collectRunId } from "./ids"
 export { collectRunId } from "./ids"
@@ -125,8 +135,8 @@ export async function collectMessage(
   // 원천 — 새벽 분류와 같은 조건(수집이 켜진 방, 켜 두면 옴니스 1:1 방의 본인 글). 수집을 끈 방 · 옴니스 답은 여기서 끝난다
   const msg = await prisma.chatMessage.findFirst({ where: { AND: [{ id: messageId, kind: "NORMAL", deletedAt: null }, sourceWhere(cfg.sources)] }, select: SELECT })
   if (!msg) return { runId: null, skipped: "원천 밖" }
-  // 비용은 글쓴이 몫(사용자 결정 3) — 하루 · 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다
-  if (!deps.skipBudget && (await budgetGate(msg.authorId))) return { runId: null, skipped: "글쓴이 상한" }
+  // 비용은 시스템 몫(2026-12-14 정우창 — 사용자 결정 3 「글쓴이 몫」 을 바꿨다). 글분류 시스템 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다
+  if (!deps.skipBudget && !(await collectBudgetOpenNow(now))) return { runId: null, skipped: SYSTEM_LIMIT }
 
   const target = toMsg(msg)
   const context = pickContext(target, await loadContextCandidates(msg))
@@ -158,7 +168,7 @@ export async function collectMessage(
 
   // 관계 가리기(C3) — 켜져 있으면(기본 gemini) 규칙(isSameEvent) 대신 이미 있는 것과 견준다
   const relatePool = relateSwitch(env.OMNIS_COLLECT_RELATE) === "gemini" ? await loadRelatePool(now) : undefined
-  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, msg.authorId), { mode, now, deadline, relatePool })
+  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode, now, deadline, relatePool })
   const applied = mode === "on" ? await applyActions(res, runId) : null
   await writeRunLog(runId, res, applied, "collect", undefined, { label: "글마다", meta: { messageId: msg.id, context: context.map((m) => m.id) } })
   return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: res.seen }

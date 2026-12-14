@@ -4,7 +4,7 @@
 //
 // 흐름(§5-2): A 거르기(규칙) → B 유형 고르기(lite) → C 칸 채우기(flash, 칸마다 인용) → 서버가 인용을 원문에서 찾는다 →
 // D 같은 것 찾기(isSameEvent) → E 공개 범위(근거 합) → F 저장(on) → G 자동 승인(유형 기준).
-// 비용: AiUsage feature "classify"(사람 없음) — 회사 월 예산에 들어가고, 실행이 큰 실행 기준을 넘으면 큰 실행 기록(#315)에 남는다.
+// 비용: AiUsage feature "classify"(사람 없음, 글마다 처리는 "classify.collect") — 회사 월 예산에 들어가고, 실행이 큰 실행 기준을 넘으면 큰 실행 기록(#315)에 남는다.
 // 실행당 상한은 두지 않는다(2026-12-02 결정 「편리성 먼저」). 회사 월 예산을 넘었으면 돌지 않는다.
 import { callGemini } from "@/lib/ai"
 import { prisma } from "@/lib/db"
@@ -19,12 +19,15 @@ import { applyActions, newRunId, writeRunLog } from "./store"
 export { classifyConfig, classifyMode } from "./config"
 export { recordClassifyDay } from "./store"
 
-/** callGemini 로 부르는 caller — AiUsage feature 는 "classify" */
-export function geminiCaller(cfg: ClassifyConfig, userId?: string): Caller {
+/**
+ * callGemini 로 부르는 caller — AiUsage feature 는 새벽 분류 "classify", 글마다 처리 "classify.collect"(COLLECT_FEATURE).
+ * 사람 몫이 아니다 — userId 를 넘기지 않아 사람의 하루 상한 · 내 사용량에 잡히지 않는다
+ */
+export function geminiCaller(cfg: ClassifyConfig, feature = "classify"): Caller {
   return async (stage, prompt) => {
     let info = { finishReason: "", inputTokens: 0, outputTokens: 0, costKrw: 0 }
     try {
-      const text = await callGemini(prompt, "classify", userId, 0.1, {
+      const text = await callGemini(prompt, feature, undefined, 0.1, {
         model: stage === "pick" ? cfg.pickModel : stage === "relate" ? cfg.relateModel : cfg.fillModel,
         json: true,
         maxOutputTokens: stage === "pick" ? cfg.pickMaxTokens : stage === "relate" ? cfg.relateMaxTokens : cfg.fillMaxTokens,
