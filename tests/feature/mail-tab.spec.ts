@@ -2,6 +2,7 @@
  * 메일 탭(웍스 메일) — 목 메일 서버(MAIL_TRANSPORT=mock, lib/mail/mock.ts)로 연결 · 스레드 · 회신 · 새 메일 · 권한을 본다.
  * 실제 웍스에는 접속 · 발송하지 않는다. SHOT_DIR 을 주면 화면을 PC · 폰으로 찍는다.
  */
+import fs from "node:fs"
 import path from "node:path"
 import { expect, test, type Locator, type Page } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
@@ -18,6 +19,21 @@ async function shot(page: Page, name: string) {
   if (!shots) return
   await page.waitForTimeout(400)
   await page.screenshot({ path: path.join(shots, `${name}.png`) })
+}
+
+/** 폰 동영상 PiP 안에 지금 그려진 장면을 PNG 로 남긴다 */
+async function pipFrame(page: Page, name: string) {
+  if (!shots) return
+  await page.waitForTimeout(700)
+  const data = await page.evaluate(() => {
+    const v = document.querySelector("video[data-mail-video-pip]") as HTMLVideoElement
+    const c = document.createElement("canvas")
+    c.width = v.videoWidth
+    c.height = v.videoHeight
+    c.getContext("2d")!.drawImage(v, 0, 0)
+    return c.toDataURL("image/png")
+  })
+  fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from(data.split(",")[1], "base64"))
 }
 
 /** 마지막 단계 카드에서 주소 · 비밀번호를 넣고 연결 */
@@ -87,12 +103,20 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
         expect(opened[0][2]).toContain("popup=yes")
         expect(Number(/width=(\d+)/.exec(opened[0][2])?.[1])).toBeGreaterThanOrEqual(1000)
         pipOpened = newPage
+        // 데스크톱은 Document PiP — 동영상 PiP 는 준비하지 않는다
+        await expect(page.locator("video[data-mail-video-pip]")).toHaveCount(0)
       } else {
         // 폰은 스크립트(window.open)로 열지 않는다 — 사파리 · 크롬이 막지 않는 링크 이동
         expect(opened).toHaveLength(0)
         const tab = await newPage
         await expect.poll(() => tab.url()).toBe("https://common.worksmobile.com/security-settings/app-password")
         await tab.close()
+        // 같은 클릭에서 동영상 PiP 로 단계 안내를 띄웠다(canvas → captureStream → video)
+        await expect
+          .poll(() => page.evaluate(() => (document.pictureInPictureElement as HTMLElement | null)?.dataset.mailVideoPip ?? null))
+          .toBe("standard")
+        await expect(card.locator("[data-mail-video-pip-on]")).toBeVisible()
+        await pipFrame(page, `${kind}-pip-1-create`)
         await expect(card.locator("[data-mail-guide] [data-mail-open-issuer]")).toHaveAttribute("target", "_blank")
       }
       const pip = pipOpened ? await pipOpened : null
@@ -118,6 +142,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("옴니스")
       await expect(guide.locator("[data-mail-steps-done] li")).toHaveCount(1)
       await shot(view, `${kind}-1c-step-name`)
+      // 「했어요」 로 단계가 바뀌면 작은 창 안 그림도 바뀐다
+      if (kind === "phone") await pipFrame(page, `${kind}-pip-2-name`)
       await guide.locator("[data-mail-step-done]").click()
       await expect(guide).toHaveAttribute("data-step", "generate")
       if (!pip) {

@@ -50,3 +50,19 @@ test("이어하기 저장값 — 범위 밖 · 깨진 값은 버린다", () => {
     assert.equal(parseSaved(bad), null, String(bad))
   }
 })
+
+test("폰 동영상 PiP — iOS 는 webkit, 그 밖은 표준, 데스크톱 · 미지원은 화면 안 카드", async () => {
+  const { videoPipMode } = await import("./connect-steps")
+  const base = { wide: false, hasCaptureStream: true, hasRequestPip: false, pictureInPictureEnabled: false, hasWebkitPresentation: false, webkitSupportsPip: false }
+  // iOS Safari — webkitSetPresentationMode 가 있고 PiP 를 지원
+  assert.equal(videoPipMode({ ...base, hasWebkitPresentation: true, webkitSupportsPip: true, hasRequestPip: true, pictureInPictureEnabled: true }), "webkit")
+  // Android Chrome 등 — 표준 API
+  assert.equal(videoPipMode({ ...base, hasRequestPip: true, pictureInPictureEnabled: true }), "standard")
+  // API 는 있지만 꺼져 있음(pictureInPictureEnabled false) · webkit 은 있지만 PiP 미지원(일부 iPhone)
+  assert.equal(videoPipMode({ ...base, hasRequestPip: true, pictureInPictureEnabled: false }), null)
+  assert.equal(videoPipMode({ ...base, hasWebkitPresentation: true, webkitSupportsPip: false }), null)
+  // canvas 스트림이 없으면 그릴 수 없다
+  assert.equal(videoPipMode({ ...base, hasCaptureStream: false, hasRequestPip: true, pictureInPictureEnabled: true }), null)
+  // 데스크톱은 기존 Document PiP · 화면 안 카드
+  assert.equal(videoPipMode({ ...base, wide: true, hasRequestPip: true, pictureInPictureEnabled: true }), null)
+})

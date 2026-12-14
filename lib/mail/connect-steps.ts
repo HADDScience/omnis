@@ -76,3 +76,25 @@ export function parseSaved(raw: string | null): Saved | null {
     return null
   }
 }
+
+/** 동영상 PiP 로 안내를 띄울 수 있는지 판단하는 재료 — 화면(components/mail/step-video-pip.ts)이 브라우저에서 읽어 넘긴다 */
+export type VideoPipEnv = {
+  /** 768px 이상 — 데스크톱은 Document PiP · 화면 안 카드를 그대로 쓴다 */
+  wide: boolean
+  hasCaptureStream: boolean
+  hasRequestPip: boolean
+  pictureInPictureEnabled: boolean
+  hasWebkitPresentation: boolean
+  webkitSupportsPip: boolean
+}
+
+/**
+ * 폰에서 동영상 PiP 로 단계 안내를 띄우는 방법 — 단계를 canvas 에 그려 captureStream 으로 video 에 넣고 PiP 로 띄운다.
+ * iOS Safari 는 webkitSetPresentationMode 를 먼저, 그 밖은 표준 requestPictureInPicture. 둘 다 없거나 canvas 스트림이 없으면 null(화면 안 카드).
+ */
+export function videoPipMode(e: VideoPipEnv): "webkit" | "standard" | null {
+  if (e.wide || !e.hasCaptureStream) return null
+  if (e.hasWebkitPresentation && e.webkitSupportsPip) return "webkit"
+  if (e.hasRequestPip && e.pictureInPictureEnabled) return "standard"
+  return null
+}

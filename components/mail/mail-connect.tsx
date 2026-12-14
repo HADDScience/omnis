@@ -7,6 +7,7 @@ import { Mail01Icon, LinkSquare02Icon, Copy01Icon, Tick02Icon, Add01Icon, ArrowL
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PasswordInput } from "@/components/ui/password-input"
+import { prepareVideoPip, type VideoPip } from "./step-video-pip"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
@@ -116,6 +117,9 @@ interface GuideProps {
   onPassword: (v: string) => void
   onConnect: (pw?: string) => void
   onPaste: (win: Window) => void
+  /** 폰 동영상 PiP 안내 — off(이 기기에선 못 씀) · closed · open */
+  videoPip?: "off" | "closed" | "open"
+  onVideoPip?: () => void
 }
 
 function BackButton({ onClick }: { onClick: () => void }) {
@@ -153,6 +157,15 @@ function GuideCard(p: GuideProps) {
             </li>
           ))}
         </ul>
+      )}
+
+      {p.videoPip === "closed" && !p.inPip && (
+        <button type="button" data-mail-video-pip-open onClick={p.onVideoPip} className="mt-2 flex h-[44px] w-full items-center justify-center">
+          <span className="glass flex h-9 items-center rounded-full px-4 text-[13px] font-semibold text-primary">웍스 화면 위에 작은 안내 띄우기</span>
+        </button>
+      )}
+      {p.videoPip === "open" && !p.inPip && (
+        <p data-mail-video-pip-on className="mt-2 text-center text-[12px] text-muted-foreground">작은 안내 창에 이 단계가 떠 있습니다</p>
       )}
 
       {p.issuerBlocked && (
@@ -285,6 +298,9 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   const [pip, setPip] = useState<{ win: Window; root: HTMLElement } | null>(null)
   const busyRef = useRef(false)
   const issuer = useRef<Window | null>(null)
+  // 폰 동영상 PiP 안내(Document PiP 가 없는 기기) — 미리 준비해 두고 클릭 안에서 띄운다
+  const videoPip = useRef<VideoPip | null>(null)
+  const [videoPipState, setVideoPipState] = useState<"off" | "closed" | "open">("off")
   const tried = useRef<string | null>(null)
   const stepRef = useRef<number | null>(null)
   useEffect(() => {
@@ -311,6 +327,35 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   // 이 화면을 떠나면 안내 창도 닫는다
   useEffect(() => () => pipApi()?.window?.close(), [])
 
+  useEffect(() => {
+    if (canUsePip(window)) return
+    const vp = prepareVideoPip(stepRef.current ?? 0, (open) => setVideoPipState(open ? "open" : "closed"))
+    if (!vp) return
+    videoPip.current = vp
+    setVideoPipState("closed")
+    return () => {
+      vp.destroy()
+      videoPip.current = null
+    }
+  }, [])
+
+  // 단계가 바뀌면 작은 창 안의 그림도 바꾼다
+  useEffect(() => {
+    if (step !== null) videoPip.current?.draw(step)
+  }, [step])
+
+  function openVideoPipHere() {
+    openVideoPip(stepRef.current ?? 0)
+  }
+
+  /** 클릭 핸들러 안에서 동기로 — await 뒤에는 브라우저가 막는다 */
+  function openVideoPip(at?: number) {
+    const vp = videoPip.current
+    if (!vp || vp.isOpen()) return
+    if (at !== undefined) vp.draw(at)
+    vp.open()
+  }
+
   const connect = useCallback(
     async (pw?: string) => {
       const value = (pw ?? password).trim()
@@ -335,6 +380,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
           sessionStorage.removeItem(STATE_KEY)
         } catch {}
         pipApi()?.window?.close()
+        videoPip.current?.close()
         try {
           issuer.current?.close()
         } catch {}
@@ -381,6 +427,8 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
    * 폰 · 좁은 화면은 막지 않고 링크 그대로 새 탭 · 외부 브라우저로. PC 는 팝업으로 바꿔 열고, 팝업이 막히면 링크 그대로 새 탭.
    */
   function openIssuer(e: MouseEvent<HTMLAnchorElement>, from: Window) {
+    // 폰: 웍스로 넘어가기 전에(같은 클릭 안에서) 작은 안내 창을 먼저 띄운다
+    if (from === window) openVideoPip(stepRef.current ?? 0)
     const target = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen)
     if (target.kind === "tab") {
       setIssuerBlocked(false)
@@ -462,6 +510,8 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
         onPassword={setPassword}
         onConnect={(pw) => void connect(pw)}
         onPaste={(w) => void paste(w)}
+        videoPip={videoPipState}
+        onVideoPip={openVideoPipHere}
       />
     )
 
