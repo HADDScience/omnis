@@ -39,7 +39,13 @@ export async function POST(req: NextRequest) {
   let r
   if (kind === "reply") {
     if (!text.trim()) return apiError(400, "내용을 써 주세요")
-    r = await sendMail(me.id, me.name, { kind: "reply", threadId: String(form.get("threadId") ?? ""), all: form.get("all") === "1", text, files })
+    r = await sendMail(me.id, me.name, { kind: "reply", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, all: form.get("all") === "1", text, files })
+  } else if (kind === "forward") {
+    const to = addrs(String(form.get("to") ?? ""))
+    const cc = addrs(String(form.get("cc") ?? ""))
+    if (!to || !to.length) return apiError(400, "받는 사람 주소를 확인해 주세요")
+    if (!cc) return apiError(400, "참조 주소를 확인해 주세요")
+    r = await sendMail(me.id, me.name, { kind: "forward", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, to, cc, text, files })
   } else {
     const to = addrs(String(form.get("to") ?? ""))
     const cc = addrs(String(form.get("cc") ?? ""))

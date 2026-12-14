@@ -3,7 +3,7 @@ import assert from "node:assert/strict"
 import { buildThreads, normalizeSubject, type ThreadInput } from "./thread"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
 import { sanitizeMailHtml } from "./sanitize"
-import { quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type ReplySource } from "./compose"
+import { forwardSubject, quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type ReplySource } from "./compose"
 import { openSecret, sealSecret } from "./crypto"
 
 const ME = "me@hadd.com"
@@ -117,6 +117,9 @@ const src = (p: Partial<ReplySource>): ReplySource => ({
 test("회신 — 제목 RE: · 받는 사람 · 전체답장 참조 · 스레드 머리", () => {
   assert.equal(replySubject("견적 문의"), "RE: 견적 문의")
   assert.equal(replySubject("Re: 견적 문의"), "Re: 견적 문의")
+  assert.equal(forwardSubject("견적 문의"), "FW: 견적 문의")
+  assert.equal(forwardSubject("Fwd: 견적 문의"), "Fwd: 견적 문의")
+  assert.equal(forwardSubject("RE: 견적 문의"), "FW: RE: 견적 문의")
   assert.deepEqual(replyRecipients(src({}), ME, false), { to: [{ name: "김철수", address: "kim@client.com" }], cc: [] })
   assert.deepEqual(replyRecipients(src({}), ME, true).cc.map((a) => a.address), ["lee@hadd.com", "park@client.com"])
   // 마지막이 내가 보낸 것이면 그때 받은 사람에게

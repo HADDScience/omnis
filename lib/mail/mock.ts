@@ -1,5 +1,6 @@
 // 목 메일 서버 — 메모리 안의 받은함 · 보낸함. MAIL_TRANSPORT=mock 일 때 transport.ts 가 고른다. 실제 웍스에 닿지 않는다.
 //   비밀번호 "mock-ok" → 성공, "mock-imap-off" → IMAP 꺼짐, "mock-down" → 연결 실패, 그 밖 → 비밀번호 틀림
+//   주소가 "long-thread" 로 시작하면 열두 통이 이어진 스레드 하나를 더 넣는다(가운데 접기 시험)
 //   주소가 "sync-down" 으로 시작하면 연결은 되고 가져오기(list)만 연결 실패 — 화면의 실패 이유 · 다시 시도를 본다
 // 주소마다 처음 열 때 견본 메일 몇 통(스레드 둘 · 헤더 없는 회신 · HTML · 첨부)을 넣는다. 보낸 메일은 globalThis 에 남아 시험이 읽는다.
 import nodemailer from "nodemailer"
@@ -54,6 +55,21 @@ async function seed(address: string): Promise<Record<Folder, Box>> {
     }),
     await build({ from: address, to: '"박서연 (한국생명연)" <seoyeon@kribb.example>', subject: "RE: 공동연구 회의 일정", date: day(11, 16), text: "화요일 좋습니다.\n장소는 본관입니다." }),
   ]
+  if (address.toLowerCase().startsWith("long-thread")) {
+    const partner = '"최지훈 (다온랩)" <jihoon@daon.example>'
+    let refs: string[] = []
+    for (let i = 1; i <= 12; i++) {
+      const id = `<long${i}@thread.example>`
+      const mine = i % 2 === 0
+      const msg = await build({
+        from: mine ? address : partner, to: mine ? partner : address, subject: i === 1 ? "시료 분석 일정 조율" : "RE: 시료 분석 일정 조율",
+        date: new Date(Date.UTC(2026, 10, i, 1)), messageId: id, ...(refs.length ? { inReplyTo: refs[refs.length - 1], references: refs } : {}),
+        text: `${i}번째 메일입니다.`,
+      })
+      refs = [...refs, id]
+      ;(mine ? sent : inbox).push(msg)
+    }
+  }
   const box = (list: Buffer[]): Box => ({ uidValidity: "1", next: list.length + 1, items: list.map((source, i) => ({ uid: i + 1, source })) })
   return { INBOX: box(inbox), SENT: box(sent) }
 }

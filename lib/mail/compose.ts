@@ -34,6 +34,12 @@ export function replySubject(subject: string): string {
   return /^re\s*[:：]/i.test(s) ? s : `RE: ${s}`
 }
 
+/** 「FW: 원제목」 — 이미 FW: · Fwd: 로 시작하면 그대로 */
+export function forwardSubject(subject: string): string {
+  const s = (subject ?? "").trim()
+  return /^(fw|fwd)\s*[:：]/i.test(s) ? s : `FW: ${s}`
+}
+
 /**
  * 회신 받는 사람. 마지막 메일이 남이 보낸 것이면 그 사람에게, 내가 보낸 것이면 그때 받은 사람들에게.
  * 전체답장이면 참조를 유지한다(나와 받는 사람은 뺀다).

@@ -7,7 +7,7 @@ import { openSecret, sealSecret } from "./crypto"
 import { sanitizeMailHtml } from "./sanitize"
 import { buildThreads } from "./thread"
 import { mailTransport, type Creds, type Folder, type VerifyResult } from "./transport"
-import { quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
+import { forwardSubject, quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
 import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
 import { mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
@@ -301,7 +301,10 @@ export interface OutgoingFile {
 }
 
 export type SendInput =
-  | { kind: "reply"; threadId: string; all: boolean; text: string; files: OutgoingFile[] }
+  /** messageId 를 주면 스레드의 그 메일에, 안 주면 마지막 메일에 회신 */
+  | { kind: "reply"; threadId: string; messageId?: string; all: boolean; text: string; files: OutgoingFile[] }
+  /** 스레드의 한 통(안 주면 마지막)을 원문 · 첨부째 전달 — 새 줄기로 나간다 */
+  | { kind: "forward"; threadId: string; messageId?: string; to: Addr[]; cc: Addr[]; text: string; files: OutgoingFile[] }
   | { kind: "new"; to: Addr[]; cc: Addr[]; subject: string; text: string; files: OutgoingFile[] }
 
 /** 보낸다 — 사용자가 보내기를 눌렀을 때만 부른다. SMTP 로 보내고 보낸편지함에 사본을 넣은 뒤 새로 가져온다 */
@@ -313,15 +316,28 @@ export async function sendMail(userId: string, senderName: string, input: SendIn
 
   let to: Addr[], cc: Addr[], subject: string, text: string
   let headers: { inReplyTo?: string; references?: string[] } = {}
-  if (input.kind === "reply") {
+  let files = input.files
+  if (input.kind === "reply" || input.kind === "forward") {
     const thread = await getThread(userId, input.threadId)
     if (!thread) return { ok: false, error: "스레드를 찾을 수 없습니다" }
-    const lastId = thread.messages[thread.messages.length - 1].id
-    const last = await prisma.mailMessage.findFirstOrThrow({ where: { id: lastId, userId } })
-    const src = { ...last, to: last.to as unknown as Addr[], cc: last.cc as unknown as Addr[] }
-    ;({ to, cc } = replyRecipients(src, creds.address, input.all))
-    subject = replySubject(last.subject)
-    headers = replyThreadHeaders(src)
+    const pickId = input.messageId ?? thread.messages[thread.messages.length - 1].id
+    if (!thread.messages.some((m) => m.id === pickId)) return { ok: false, error: "스레드에 없는 메일입니다" }
+    const row = await prisma.mailMessage.findFirstOrThrow({ where: { id: pickId, userId } })
+    const src = { ...row, to: row.to as unknown as Addr[], cc: row.cc as unknown as Addr[] }
+    if (input.kind === "reply") {
+      ;({ to, cc } = replyRecipients(src, creds.address, input.all))
+      subject = replySubject(row.subject)
+      headers = replyThreadHeaders(src)
+    } else {
+      to = input.to
+      cc = input.cc
+      subject = forwardSubject(row.subject)
+      // 원 메일의 첨부도 함께 — 원문을 IMAP 에서 받아 꺼낸다
+      const raw = await (await mailTransport()).source(creds, row.folder as Folder, row.uid)
+      const orig = raw ? (await simpleParser(raw)).attachments.map((a, i) => ({ filename: a.filename ?? `첨부 ${i + 1}`, contentType: a.contentType, content: a.content })) : []
+      files = [...orig, ...input.files]
+      if (files.reduce((n, f) => n + f.content.length, 0) > ATTACH_LIMIT) return { ok: false, error: "첨부는 합계 25MB 까지입니다" }
+    }
     text = `${input.text.trim()}\n\n${quotedOriginal(src)}`
   } else {
     to = input.to
@@ -340,7 +356,7 @@ export async function sendMail(userId: string, senderName: string, input: SendIn
     subject,
     text,
     ...(headers.inReplyTo ? { inReplyTo: headers.inReplyTo, references: headers.references } : {}),
-    attachments: input.files.map((f) => ({ filename: f.filename, contentType: f.contentType, content: f.content })),
+    attachments: files.map((f) => ({ filename: f.filename, contentType: f.contentType, content: f.content })),
   })
   const raw = built.message as Buffer
   const t = await mailTransport()

@@ -200,34 +200,79 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       expect(acc.secretEnc).not.toContain("mock-ok")
       await shot(page, `${kind}-2-list`)
 
-      // 견적 스레드 — 받은 것 · 보낸 것 한 줄기(받은함 q1 → 보낸함 s1 → 받은함 q3)
+      // 견적 스레드 — 받은 것 · 보낸 것 한 줄기(받은함 q1 → 보낸함 s1 → 받은함 q3). 앞선 두 통은 한 줄로 접히고 마지막만 펼친다
       await rows.filter({ hasText: "ADDGEL" }).click()
       const thread = page.locator("[data-mail-thread]")
       const msgs = thread.locator("[data-mail-message]")
       await expect(msgs).toHaveCount(3)
+      await expect(thread.locator("[data-mail-thread-subject]")).toHaveText("ADDGEL 샘플 견적 문의")
+      await expect(msgs.nth(0)).toHaveAttribute("data-collapsed", "")
+      await expect(msgs.nth(1)).toHaveAttribute("data-collapsed", "")
       await expect(msgs.nth(1)).toHaveAttribute("data-from-me", "")
-      // 인용 원문은 접혀 있다
+      await expect(msgs.nth(1)).toContainText("나")
+      await expect(msgs.nth(2)).toHaveAttribute("data-expanded", "")
+      // 받는사람 한 줄 → 누르면 받는사람 · 참조 전체
+      await expect(msgs.nth(2).locator("[data-mail-recipients-toggle]")).toContainText("받는사람: 나")
+      await msgs.nth(2).locator("[data-mail-recipients-toggle]").click()
+      await expect(msgs.nth(2).locator("[data-mail-recipients]")).toContainText("jiyoung@ganabio.example")
+      // 인용 원문은 「•••」 뒤에 접혀 있다
       await expect(msgs.nth(2)).toContainText("발주서 첨부드립니다")
       await expect(msgs.nth(2)).not.toContainText("견적서 보내드립니다.")
       await msgs.nth(2).locator("[data-mail-quote-toggle]").click()
       await expect(msgs.nth(2)).toContainText("견적서 보내드립니다.")
-      await expect(msgs.nth(2).getByRole("link", { name: /발주서\.pdf/ })).toBeVisible()
+      // 첨부는 이름 · 형식 칩(누르면 열기/받기)
+      const chip = msgs.nth(2).locator("[data-mail-attachment]")
+      await expect(chip).toContainText("발주서.pdf")
+      await expect(chip).toContainText("PDF")
+      await expect(chip).toHaveAttribute("href", /\/api\/mail\/attachments\//)
+      // 접힌 줄을 누르면 그 메일이 펼쳐진다
+      await msgs.nth(0).locator("[data-mail-message-toggle]").click()
+      await expect(msgs.nth(0)).toHaveAttribute("data-expanded", "")
+      await expect(msgs.nth(0)).toContainText("ADDGEL 10mL 샘플 3개 견적 부탁드립니다")
+      await msgs.nth(0).locator("[data-mail-message-toggle]").first().click()
+      await expect(msgs.nth(0)).toHaveAttribute("data-collapsed", "")
+      // 위 막대에는 지원하지 않는 동작(보관 · 삭제 · 안 읽음)을 두지 않는다
+      await expect(thread.getByRole("button", { name: /보관|삭제|안 읽음/ })).toHaveCount(0)
       await shot(page, `${kind}-3-thread`)
 
-      // 회신 — In-Reply-To · References · RE: 제목, 보낸편지함 사본이 줄기에 붙는다
+      // 전체답장 — 참조까지 받는 사람에 든다(보내지 않고 닫는다)
+      await thread.locator('[data-mail-action="all"]').click()
+      await expect(thread.locator('[data-mail-composer="all"] [data-mail-composer-to]')).toContainText("jiyoung@ganabio.example")
+      await thread.getByRole("button", { name: "쓰기 닫기" }).click()
+      await expect(thread.locator("[data-mail-actions]")).toBeVisible()
+
+      // 답장 — In-Reply-To · References · RE: 제목, 보낸편지함 사본이 줄기에 붙는다
+      await thread.locator('[data-mail-action="reply"]').click()
+      await expect(thread.locator('[data-mail-composer="reply"] [data-mail-composer-to]')).toHaveText("김민수 (가나바이오)")
       await thread.locator("[data-mail-reply]").fill("발주 확인했습니다. 이번 주 금요일 발송 예정입니다.")
+      await shot(page, `${kind}-3b-reply`)
       await thread.locator("[data-mail-send]").click()
       await expect(msgs).toHaveCount(4, { timeout: 20_000 })
       await expect(msgs.nth(3)).toHaveAttribute("data-from-me", "")
+      await expect(msgs.nth(3)).toHaveAttribute("data-expanded", "")
       const reply = await prisma.mailMessage.findFirstOrThrow({ where: { folder: "SENT", fromAddress: LEAD, text: { contains: "금요일 발송" } } })
       expect(reply.inReplyTo).toBe("<q3@ganabio.example>")
       expect(reply.references).toContain("<q1@ganabio.example>")
       expect(reply.subject).toBe("RE: ADDGEL 샘플 견적 문의")
 
+      // 전달 — 앞선 메일(발주서 첨부)을 더보기에서 전달하면 원 첨부가 따라간다
+      await msgs.nth(2).locator("[data-mail-message-toggle]").click()
+      await msgs.nth(2).locator("[data-mail-message-more]").click()
+      await page.getByRole("menuitem", { name: "전달" }).click()
+      const fwd = thread.locator('[data-mail-composer="forward"]')
+      await fwd.getByLabel("받는 사람").fill("buyer@partner.example")
+      await fwd.locator("[data-mail-reply]").fill("발주서 전달드립니다.")
+      await fwd.locator("[data-mail-send]").click()
+      await expect(fwd).toHaveCount(0, { timeout: 20_000 })
+      const forwarded = await prisma.mailMessage.findFirstOrThrow({ where: { folder: "SENT", fromAddress: LEAD, subject: "FW: RE: ADDGEL 샘플 견적 문의" } })
+      expect((forwarded.attachments as { filename: string }[]).map((x) => x.filename)).toEqual(["발주서.pdf"])
+      expect(forwarded.inReplyTo).toBeNull()
+
       // 헤더 없이 제목만 이어진 회의 스레드 — HTML 은 정리돼 스크립트가 없다
       if (kind === "phone") await thread.getByRole("button", { name: "메일 목록" }).click()
       await rows.filter({ hasText: "공동연구" }).click()
       await expect(msgs).toHaveCount(3)
+      await msgs.first().locator("[data-mail-message-toggle]").click()
       await expect(msgs.first().locator("script")).toHaveCount(0)
       await expect(msgs.first().getByRole("link", { name: "회의실 안내" })).toHaveAttribute("target", "_blank")
 
@@ -282,6 +327,36 @@ test("권한 — 남의 스레드 · 첨부는 404, 로그아웃은 404, 인턴�
   await anon.close()
 
   await page.request.delete("/api/mail/connect")
+})
+
+test("긴 스레드 — 열 통이 넘으면 가운데를 「n개 더 보기」 로 접는다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 읽는다")
+  test.setTimeout(120_000)
+  const LONG = "long-thread-mail@haddscience.example"
+  await login(page, "팀장")
+  try {
+    expect((await page.request.post("/api/mail/connect", { data: { address: LONG, password: "mock-ok" } })).ok()).toBe(true)
+    for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", { width: 390, height: 844 }]] as const) {
+      await page.setViewportSize(viewport)
+      await page.goto("/mail")
+      await page.locator("[data-mail-thread-row]").filter({ hasText: "시료 분석 일정 조율" }).click({ timeout: 30_000 })
+      const msgs = page.locator("[data-mail-thread] [data-mail-message]")
+      // 처음 한 통 + 마지막 두 통, 가운데 아홉 통은 접힌다
+      await expect(msgs).toHaveCount(3)
+      await expect(page.locator("[data-mail-show-more]")).toHaveText("9개 더 보기")
+      await expect(msgs.last()).toHaveAttribute("data-expanded", "")
+      await expect(msgs.last()).toContainText("12번째 메일입니다")
+      await shot(page, `${kind}-7-long-thread`)
+      await page.locator("[data-mail-show-more]").click()
+      await expect(msgs).toHaveCount(12)
+      await expect(page.locator("[data-mail-show-more]")).toHaveCount(0)
+    }
+  } finally {
+    await page.request.delete("/api/mail/connect")
+    await prisma.mailMessage.deleteMany({ where: { userId: (await prisma.mailAccount.findFirst({ where: { address: LONG } }))?.userId ?? "-" } }).catch(() => {})
+    await prisma.mailAccount.deleteMany({ where: { address: LONG } }).catch(() => {})
+    await prisma.user.updateMany({ where: { email: LONG }, data: { email: null } }).catch(() => {})
+  }
 })
 
 test("가져오기 실패 — 이유와 「다시 시도」 를 보여 주고 끝없이 돌지 않는다", async ({ page }) => {
