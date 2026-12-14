@@ -11,30 +11,34 @@ import { RunsHint } from "./runs-hint"
 
 interface Person { id: string; name: string }
 
-/** 관리자 — 1인 하루 · 회사 월 상한, 사람별 예외, 알림 받는 사람. 저장하면 다음 요청부터 바로 쓴다 */
+/** 관리자 — 1인 하루 · 회사 월 · 글분류 시스템 월 상한, 사람별 예외, 알림 받는 사람. 저장하면 다음 요청부터 바로 쓴다 */
 export function AiBudgetForm({
-  initial, people, defaults, basis,
+  initial, people, defaults, basis, classify,
 }: {
-  initial: { userDailyKrw: number; monthlyKrw: number; bigRunKrw: number; users: Record<string, number>; recipients: string[] }
+  initial: { userDailyKrw: number; monthlyKrw: number; bigRunKrw: number; collectMonthlyKrw: number; users: Record<string, number>; recipients: string[] }
   people: Person[]
   /** env 기본값 — 안내용 */
-  defaults: { userDailyKrw: number; monthlyKrw: number; bigRunKrw: number }
+  defaults: { userDailyKrw: number; monthlyKrw: number; bigRunKrw: number; collectMonthlyKrw: number }
   /** 원 → 대화 수 환산(최근 30일 실측) */
   basis: RunCostBasis
+  /** 글분류 시스템 몫 이번 달 누적(원) — 글마다 처리 · 새벽 분류 */
+  classify: { collectKrw: number; dawnKrw: number }
 }) {
   const router = useRouter()
   const [daily, setDaily] = useState(String(initial.userDailyKrw))
   const [monthly, setMonthly] = useState(String(initial.monthlyKrw))
   const [bigRun, setBigRun] = useState(String(initial.bigRunKrw))
+  const [collect, setCollect] = useState(String(initial.collectMonthlyKrw))
   const [users, setUsers] = useState<Record<string, string>>(Object.fromEntries(Object.entries(initial.users).map(([k, v]) => [k, String(v)])))
   const [recipients, setRecipients] = useState<string[]>(initial.recipients)
   const [saving, setSaving] = useState(false)
 
+  const won = (krw: number) => `${(Math.round(krw * 10) / 10).toLocaleString("ko-KR")}원`
   const toNum = (v: string) => Number(v.replace(/[,\s원]/g, ""))
   const valid = (v: string) => Number.isInteger(toNum(v)) && toNum(v) > 0
 
   async function save() {
-    if (!valid(daily) || !valid(monthly) || !valid(bigRun)) return toast.error("상한은 0보다 큰 원 단위 숫자로 적어 주세요")
+    if (!valid(daily) || !valid(monthly) || !valid(bigRun) || !valid(collect)) return toast.error("상한은 0보다 큰 원 단위 숫자로 적어 주세요")
     const bad = Object.entries(users).find(([, v]) => v.trim() !== "" && !valid(v))
     if (bad) return toast.error("사람별 상한은 비우거나 0보다 큰 숫자로 적어 주세요")
     setSaving(true)
@@ -46,6 +50,7 @@ export function AiBudgetForm({
           userDailyKrw: toNum(daily),
           monthlyKrw: toNum(monthly),
           bigRunKrw: toNum(bigRun),
+          collectMonthlyKrw: toNum(collect),
           users: Object.fromEntries(Object.entries(users).filter(([, v]) => v.trim() !== "").map(([k, v]) => [k, toNum(v)])),
           recipients,
         }),
@@ -79,6 +84,16 @@ export function AiBudgetForm({
           <span className="font-medium">큰 실행 기록 기준(원)</span>
           <Input inputMode="numeric" value={bigRun} onChange={(e) => setBigRun(e.target.value)} className="h-11 md:h-9" aria-describedby="big-run-hint" />
           <span id="big-run-hint" className="text-xs text-muted-foreground">기본 {defaults.bigRunKrw.toLocaleString("ko-KR")}원</span>
+        </label>
+        <label className="flex flex-col gap-1 text-sm" data-collect-budget>
+          <span className="font-medium">글분류 시스템 월 상한(원)</span>
+          <Input inputMode="numeric" value={collect} onChange={(e) => setCollect(e.target.value)} className="h-11 md:h-9" aria-describedby="collect-hint collect-used" />
+          <span id="collect-used" className="text-xs tabular-nums" data-collect-used>
+            이번 달 글마다 처리 {won(classify.collectKrw)} · 새벽 분류 {won(classify.dawnKrw)}
+          </span>
+          <span id="collect-hint" className="text-xs text-muted-foreground">
+            글을 쓸 때마다 하는 분류의 비용이에요. 사람별 하루 상한에 들어가지 않고, 넘으면 그 글은 새벽 분류가 받아요. 기본 {defaults.collectMonthlyKrw.toLocaleString("ko-KR")}원
+          </span>
         </label>
       </div>
 

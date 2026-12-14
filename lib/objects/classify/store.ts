@@ -148,7 +148,7 @@ export interface DaySummary {
   fieldFilled: number
 }
 
-/** 한국 날짜 하루의 분류 비용 · 건수 — AiUsage(feature classify) + 그날 실행 기록. 이미 남겼으면 건너뛴다 */
+/** 한국 날짜 하루의 분류 비용 · 건수 — AiUsage(feature classify 새벽 · classify.collect 글마다) + 그날 실행 기록. 이미 남겼으면 건너뛴다 */
 export async function recordClassifyDay(day: Date): Promise<DaySummary | null> {
   const start = kstDayStartOf(day)
   const end = new Date(start.getTime() + 86_400_000)
@@ -156,7 +156,7 @@ export async function recordClassifyDay(day: Date): Promise<DaySummary | null> {
   const exists = await prisma.activityLog.findFirst({ where: { entity: CLASSIFY_ENTITY, action: CLASSIFY_DAY_ACTION, entityId: key }, select: { id: true } })
   if (exists) return null
   const [usage, runs] = await Promise.all([
-    prisma.aiUsage.aggregate({ where: { feature: "classify", createdAt: { gte: start, lt: end } }, _sum: { costKrw: true }, _count: true }),
+    prisma.aiUsage.aggregate({ where: { feature: { startsWith: "classify" }, createdAt: { gte: start, lt: end } }, _sum: { costKrw: true }, _count: true }),
     prisma.activityLog.findMany({ where: { entity: CLASSIFY_ENTITY, action: CLASSIFY_RUN_ACTION, createdAt: { gte: start, lt: end } }, select: { metadata: true } }),
   ])
   const s: DaySummary = { day: key, runs: runs.length, calls: usage._count, costKrw: Math.round(Number(usage._sum.costKrw ?? 0) * 10) / 10, messages: 0, candidates: 0, proposals: 0, capped: 0, quoteMismatch: 0, fieldDropped: 0, fieldFilled: 0 }

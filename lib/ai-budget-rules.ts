@@ -18,11 +18,21 @@ export interface BudgetSettings {
    * 실행당 상한이 아니다 — 실행은 사람별 · 회사 예산으로만 멈춘다(작업지시자 결정 2026-12-02)
    */
   bigRunKrw: number
+  /**
+   * 글분류 시스템 월 상한(원) — 옴니스 코어 글마다 처리(OMNIS_COLLECT)가 이번 달 쓸 수 있는 돈. 사람 몫이 아니다(2026-12-14 정우창):
+   * 비용은 AiUsage feature "classify.collect" · userId 없음으로 남아 사람의 하루 상한 · 내 사용량에 잡히지 않는다.
+   * 넘으면 글마다 처리는 건너뛰고 새벽 분류(회사 월 상한 안)가 그 글을 받는다. 새벽 분류는 이 상한에 묶지 않는다 — 넘친 글을 받는 쪽이라서다
+   */
+  collectMonthlyKrw: number
 }
 
 export const DEFAULT_USER_DAILY_KRW = 1_000
 export const DEFAULT_MONTHLY_KRW = 110_000
 export const DEFAULT_BIG_RUN_KRW = 500
+/** 글마다 처리 예상(월 수백 원, 실제 14일 재현 보고서 2026-12-04)의 10배 이상 */
+export const DEFAULT_COLLECT_MONTHLY_KRW = 5_000
+/** 글마다 처리의 AiUsage feature — 새벽 분류는 "classify". 둘 다 "classify" 로 시작한다(하루 요약 recordClassifyDay 가 함께 센다) */
+export const COLLECT_FEATURE = "classify.collect"
 /** 알림 단계(월 상한 대비 %) */
 export const ALERT_LEVELS = [80, 100] as const
 export type AlertLevel = (typeof ALERT_LEVELS)[number]
@@ -32,13 +42,14 @@ const positive = (v: unknown): number | null => {
   return Number.isFinite(n) && n > 0 ? Math.round(n) : null
 }
 
-/** env 기본값 — OMNIS_AI_USER_DAILY_KRW · OMNIS_AI_MONTHLY_KRW. 비었거나 이상하면 코드 기본값 */
+/** env 기본값 — OMNIS_AI_USER_DAILY_KRW · OMNIS_AI_MONTHLY_KRW · OMNIS_AI_COLLECT_MONTHLY_KRW. 비었거나 이상하면 코드 기본값 */
 export function budgetDefaults(env: Record<string, string | undefined> = process.env): BudgetSettings {
   return {
     userDailyKrw: positive(env.OMNIS_AI_USER_DAILY_KRW) ?? DEFAULT_USER_DAILY_KRW,
     monthlyKrw: positive(env.OMNIS_AI_MONTHLY_KRW) ?? DEFAULT_MONTHLY_KRW,
     users: {},
     bigRunKrw: positive(env.OMNIS_AI_BIG_RUN_KRW) ?? DEFAULT_BIG_RUN_KRW,
+    collectMonthlyKrw: positive(env.OMNIS_AI_COLLECT_MONTHLY_KRW) ?? DEFAULT_COLLECT_MONTHLY_KRW,
   }
 }
 
@@ -57,8 +68,12 @@ export function mergeBudget(defaults: BudgetSettings, stored: unknown): BudgetSe
     monthlyKrw: positive(s.monthlyKrw) ?? defaults.monthlyKrw,
     users,
     bigRunKrw: positive(s.bigRunKrw) ?? defaults.bigRunKrw,
+    collectMonthlyKrw: positive(s.collectMonthlyKrw) ?? defaults.collectMonthlyKrw,
   }
 }
+
+/** 글마다 처리를 이번 달 더 돌려도 되나 — 시스템 몫 누적이 상한 미만일 때만 */
+export const collectBudgetOpen = (usedKrw: number, b: Pick<BudgetSettings, "collectMonthlyKrw">): boolean => usedKrw < b.collectMonthlyKrw
 
 /** 이 사람의 하루 상한 */
 export const userDailyLimit = (b: BudgetSettings, userId: string) => b.users[userId] ?? b.userDailyKrw

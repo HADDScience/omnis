@@ -8,6 +8,7 @@
  * 격리된 시험 DB(E2E_ISOLATED)면 사용 기록을 넣어 표를 채운다. AI_BUDGET_SHOTS 에 절대 경로를 주면 화면을 남긴다.
  */
 import path from "node:path"
+import { createHash, randomBytes } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
 import { quickLogin } from "./_setup"
@@ -17,7 +18,7 @@ const box = (page: Page) => page.locator("[data-composer-pill] textarea").first(
 const hydrated = (page: Page) =>
   expect.poll(() => box(page).evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps"))), { timeout: 30_000 }).toBe(true)
 
-type Budget = { userDailyKrw: number; monthlyKrw: number; users: Record<string, number>; recipients: string[] }
+type Budget = { userDailyKrw: number; monthlyKrw: number; collectMonthlyKrw: number; users: Record<string, number>; recipients: string[] }
 let original: Budget | null = null
 
 test.describe.configure({ mode: "serial" })
@@ -70,6 +71,69 @@ test("관리자 — 상한을 저장하면 다시 읽을 때 바로 그 값이�
   await page.reload()
   await expect(page.locator("[data-ai-cost-usage]")).toBeVisible({ timeout: 30_000 })
   if (shots) await page.screenshot({ path: path.join(shots, "ai-budget-admin-pc.png"), fullPage: true })
+})
+
+// 지키는 것: 글분류(글마다 처리) 비용은 사람 몫이 아니라 따로 둔 시스템 월 상한 — 관리자가 화면 · MCP 에서 보고 바꾼다(2026-12-14)
+test("관리자 — 글분류 시스템 월 상한: 이번 달 사용이 보이고, 바꾸면 바로 그 값, 다른 칸만 저장해도 남는다", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await quickLogin(page, "팀장")
+  await page.goto("/settings/ai-budget")
+  const form = page.locator("[data-ai-budget-form]")
+  await expect(form).toBeVisible({ timeout: 30_000 })
+  const field = form.getByLabel("글분류 시스템 월 상한(원)")
+  await expect(field).toHaveValue(String(original!.collectMonthlyKrw))
+  await expect(form.locator("[data-collect-used]")).toContainText(/이번 달 글마다 처리 [\d,.]+원 · 새벽 분류 [\d,.]+원/)
+  // 거부 — 0 은 저장하지 않는다
+  await field.fill("0")
+  await form.getByRole("button", { name: "저장", exact: true }).click()
+  await expect(page.getByText("상한은 0보다 큰 원 단위 숫자로 적어 주세요")).toBeVisible()
+  expect(((await (await page.request.get("/api/ai-budget")).json()) as Budget).collectMonthlyKrw).toBe(original!.collectMonthlyKrw)
+
+  await field.fill("7,000")
+  await form.getByRole("button", { name: "저장", exact: true }).click()
+  await expect(page.getByText("저장했어요")).toBeVisible()
+  expect(((await (await page.request.get("/api/ai-budget")).json()) as Budget).collectMonthlyKrw).toBe(7000)
+  // 시스템 칸 없이 저장(예전 화면 · 다른 도구)해도 지금 값이 남는다
+  const kept = (await (await page.request.put("/api/ai-budget", { data: { userDailyKrw: 1500, monthlyKrw: original!.monthlyKrw, users: {}, recipients: original!.recipients } })).json()) as Budget
+  expect(kept.collectMonthlyKrw).toBe(7000)
+  // 폰 폭에서 칸이 넘치지 않는다
+  const box = await page.locator("[data-collect-budget]").boundingBox()
+  expect(box!.x + box!.width).toBeLessThanOrEqual(390)
+  if (shots) await page.screenshot({ path: path.join(shots, "ai-budget-collect-mobile.png"), fullPage: true })
+})
+
+test("MCP — ai_budget 에 글분류 시스템 상한 · 이번 달 사용이 보이고, set_ai_budget 으로 바꾼다 · 구성원은 못 본다", async ({ request }) => {
+  const prisma = new PrismaClient()
+  const stamp = randomBytes(4).toString("hex")
+  const ids = new Map((await prisma.user.findMany({ where: { name: { in: ["팀장", "사원1"] } }, select: { id: true, name: true } })).map((u) => [u.name, u.id]))
+  const tokens = new Map<string, string>()
+  for (const who of ["팀장", "사원1"]) {
+    const token = `hadd_${randomBytes(24).toString("hex")}`
+    const hash = createHash("sha256").update(token).digest("hex")
+    await prisma.$executeRaw`INSERT INTO ip.mcp_tokens (user_id, name, token_hash, prefix) VALUES (${ids.get(who)!}, ${`시험 ${stamp}`}, ${hash}, ${token.slice(0, 12)})`
+    tokens.set(who, token)
+  }
+  const call = async (who: string, name: string, args: Record<string, unknown> = {}) => {
+    const res = await request.post("/api/ip-mcp", {
+      headers: { authorization: `Bearer ${tokens.get(who)}` },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+    })
+    const body = (await res.json()) as { result?: { content?: { text: string }[] } }
+    return body.result?.content?.map((c) => c.text).join("\n") ?? ""
+  }
+  try {
+    expect(await call("팀장", "ai_budget")).toMatch(/글분류 시스템 월 상한\(글마다 처리, 사람 몫 아님\) [\d,]+원 — 이번 달 글마다 [\d,]+원 · 새벽 분류 [\d,]+원/)
+    // 확인 전에는 바뀔 내용만 — 값은 그대로
+    expect(await call("팀장", "set_ai_budget", { collect_monthly_krw: 9000 })).toContain("글분류 시스템 월")
+    expect(await call("팀장", "set_ai_budget", { collect_monthly_krw: 9000, confirm: true })).toContain("저장했습니다")
+    expect(await call("팀장", "ai_budget")).toContain("글분류 시스템 월 상한(글마다 처리, 사람 몫 아님) 9,000원")
+    // 거부 — 구성원은 보지도 바꾸지도 못한다
+    expect(await call("사원1", "ai_budget")).not.toContain("글분류 시스템")
+    expect(await call("사원1", "set_ai_budget", { collect_monthly_krw: 1, confirm: true })).not.toContain("저장했습니다")
+  } finally {
+    await prisma.$executeRaw`DELETE FROM ip.mcp_tokens WHERE name = ${`시험 ${stamp}`}`
+    await prisma.$disconnect()
+  }
 })
 
 test("구성원 — 관리 화면 · 저장 API 는 막히고, 사용량 탭에는 자기 사용만 보인다", async ({ page }) => {

@@ -6,7 +6,7 @@ import { writeActivity } from "@/lib/api"
 import { createCompanyYear, deleteCompanyYear, saveCompanyProfile, setCalendarAudience, updateCompanyYear, YEAR_FIELD_LABEL } from "@/lib/company-ops"
 import { PROFILE_FIELD_LABEL, YEAR_MONEY_FIELDS } from "@/lib/schemas/company"
 import { BASIS_LABEL } from "@/lib/company-context"
-import { loadBudget, saveBudget } from "@/lib/ai-budget"
+import { classifySpend, loadBudget, saveBudget } from "@/lib/ai-budget"
 import { configuredRecipientIds, saveRecipientIds } from "@/lib/notify-recipients"
 import { SaveBudgetSchema } from "@/lib/schemas/ai-budget"
 import { flagsWritable, loadFlags, setFlag, setPeople } from "@/lib/flags"
@@ -56,12 +56,13 @@ export async function runAdminRead(name: AdminReadName, args: Record<string, unk
   switch (name) {
     case "ai_budget": {
       if (!isAdmin(caller)) return { error: ADMIN_ONLY }
-      const [b, recipients] = await Promise.all([loadBudget(), configuredRecipientIds()])
+      const [b, recipients, cls] = await Promise.all([loadBudget(), configuredRecipientIds(), classifySpend()])
       const ids = [...Object.keys(b.users), ...recipients]
       const names = new Map((await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
       return {
         text: [
           `사람마다 하루 ${won(b.userDailyKrw)} · 회사 월 ${won(b.monthlyKrw)}`,
+          `글분류 시스템 월 상한(글마다 처리, 사람 몫 아님) ${won(b.collectMonthlyKrw)} — 이번 달 글마다 ${won(Math.round(cls.collectKrw))} · 새벽 분류 ${won(Math.round(cls.dawnKrw))}(새벽은 회사 월 상한 안). 넘으면 글마다 처리는 건너뛰고 새벽 분류가 받는다`,
           Object.keys(b.users).length ? `사람별 예외: ${Object.entries(b.users).map(([id, k]) => `${names.get(id) ?? id} ${won(k)}`).join(", ")}` : "사람별 예외 없음",
           `알림 받는 사람: ${recipients.length ? recipients.map((id) => names.get(id) ?? id).join(", ") : "(지정 없음 — 알림 이메일과 같은 계정)"}`,
         ].join("\n"),
@@ -274,6 +275,10 @@ const planBudget: Planner = async (args, caller) => {
     next.bigRunKrw = Number(args.big_run_krw)
     changes.push({ label: "큰 실행 기록 기준", before: won(b.bigRunKrw), after: won(next.bigRunKrw) })
   }
+  if (has(args, "collect_monthly_krw") && Number(args.collect_monthly_krw) !== b.collectMonthlyKrw) {
+    next.collectMonthlyKrw = Number(args.collect_monthly_krw)
+    changes.push({ label: "글분류 시스템 월", before: won(b.collectMonthlyKrw), after: won(next.collectMonthlyKrw) })
+  }
   if (has(args, "monthly_krw") && Number(args.monthly_krw) !== b.monthlyKrw) {
     next.monthlyKrw = Number(args.monthly_krw)
     changes.push({ label: "회사 월", before: won(b.monthlyKrw), after: won(next.monthlyKrw) })
@@ -305,8 +310,8 @@ const planBudget: Planner = async (args, caller) => {
     ...(changes.length === 0 ? { problem: "바뀌는 것이 없습니다" } : !parsed.success ? { problem: parsed.error.issues[0]?.message ?? "잘못된 값입니다" } : {}),
     run: async () => {
       if (!parsed.success) return { ok: false, error: "잘못된 값입니다" }
-      const { recipients: rs, bigRunKrw, ...rest } = parsed.data
-      await saveBudget({ ...rest, bigRunKrw: bigRunKrw ?? b.bigRunKrw }, caller.userId)
+      const { recipients: rs, bigRunKrw, collectMonthlyKrw, ...rest } = parsed.data
+      await saveBudget({ ...rest, bigRunKrw: bigRunKrw ?? b.bigRunKrw, collectMonthlyKrw: collectMonthlyKrw ?? b.collectMonthlyKrw }, caller.userId)
       await saveRecipientIds(rs, caller.userId)
       await writeActivity({ userId: caller.userId, action: "ai_budget.saved", entity: "AppSetting", entityId: "ai_budget", title: "AI 비용 상한 저장" }).catch(() => {})
       return { ok: true, text: "저장했습니다 — 바로 적용됩니다." }

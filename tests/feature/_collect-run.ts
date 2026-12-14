@@ -2,7 +2,11 @@
 // 분류 코드는 next/server 를 부르는 모듈을 거쳐 Playwright 안에서 바로 불러올 수 없어, 시험이 tsx 로 따로 띄운다.
 //   npx tsx tests/feature/_collect-run.ts collect --id <글> --times 5 --tag <표시>
 //   npx tsx tests/feature/_collect-run.ts nightly --since <ISO>
+//   npx tsx tests/feature/_collect-run.ts limits --author <사람 id>      — 글분류 시스템 월 상한 · 이번 달 글마다 누적 · 그 사람의 하루 상한
+//   npx tsx tests/feature/_collect-run.ts real --id <글>                 — 모델 대신 Gemini 응답만 흉내 내고(fetch), callGemini → AiUsage 기록은 실제로
 import { prisma } from "../../lib/db"
+import { classifySpend, loadBudget } from "../../lib/ai-budget"
+import { userDailyLimit } from "../../lib/ai-budget-rules"
 import { collectMessage } from "../../lib/objects/collect"
 import type { Caller } from "../../lib/objects/classify/pipeline"
 import { loadClassifyInput } from "../../lib/objects/classify/source"
@@ -38,6 +42,23 @@ async function main() {
     const times = Number(arg("--times") ?? 1)
     const outs = await Promise.all(Array.from({ length: times }, () => collectMessage(id, { caller: fake(arg("--tag")!), env })))
     console.log(JSON.stringify({ outs: outs.map((o) => ({ runId: o.runId, skipped: o.skipped, outcomes: o.outcomes ?? null, context: o.context ?? null, seen: o.seen ?? null })) }))
+  } else if (process.argv[2] === "limits") {
+    const [b, spent] = await Promise.all([loadBudget(), classifySpend()])
+    console.log(JSON.stringify({ collect: b.collectMonthlyKrw, collectUsed: spent.collectKrw, authorDaily: userDailyLimit(b, arg("--author")!) }))
+  } else if (process.argv[2] === "real") {
+    // Gemini 만 흉내 낸다 — 후보 없음 응답 + 사용량. 그 밖의 요청은 그대로 보낸다
+    process.env.GEMINI_API_KEY ||= "e2e-fake"
+    const real = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!String(input).includes("generativelanguage.googleapis.com")) return real(input, init)
+      const body = { candidates: [{ content: { parts: [{ text: JSON.stringify({ candidates: [] }) }] }, finishReason: "STOP" }], usageMetadata: { promptTokenCount: 1200, candidatesTokenCount: 30, totalTokenCount: 1230 } }
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } })
+    }) as typeof fetch
+    const id = arg("--id")!
+    const start = new Date()
+    const out = await collectMessage(id, { env })
+    const rows = await prisma.aiUsage.findMany({ where: { createdAt: { gte: start }, feature: { startsWith: "classify" } }, select: { id: true, feature: true, userId: true, costKrw: true } })
+    console.log(JSON.stringify({ out: { runId: out.runId, skipped: out.skipped }, usage: rows.map((r) => ({ ...r, costKrw: Number(r.costKrw) })) }))
   } else {
     const now = new Date()
     const input = await loadClassifyInput(prisma, { since: new Date(arg("--since")!), until: new Date(now.getTime() + 1000), now, lookbackDays: 14, sources: ["company"] })

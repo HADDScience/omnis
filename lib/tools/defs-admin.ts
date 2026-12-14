@@ -10,7 +10,7 @@ export const ADMIN_TOOLS = [
   // ─── 읽기 ───
   {
     name: "ai_budget",
-    description: "AI 비용 상한(사람별 하루 · 회사 월)과 사람별 예외, 기능 요청 · 비용 알림 받는 사람 — 관리자만. 화면 마이 › AI 비용 상한과 같다.",
+    description: "AI 비용 상한(사람별 하루 · 회사 월 · 글분류 시스템 월)과 사람별 예외, 글분류 시스템 몫 이번 달 사용, 기능 요청 · 비용 알림 받는 사람 — 관리자만. 화면 마이 › AI 비용 상한과 같다.",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -116,12 +116,12 @@ export const ADMIN_TOOLS = [
     name: "set_ai_budget",
     description: [
       "AI 비용 상한을 바꾼다 — 관리자만, 화면 마이 › AI 비용 상한과 같다(바로 적용).",
-      "user_daily_krw(사람마다 하루) · monthly_krw(회사 월) · big_run_krw(큰 실행 기록 기준 — 실행 하나가 이 이상이면 기록) · users(사람별 하루 예외 — { 정식 이름: 원 }, 0 이면 예외를 지운다) · recipients(알림 받는 사람 정식 이름들). 준 것만 바뀐다.",
+      "user_daily_krw(사람마다 하루) · monthly_krw(회사 월) · collect_monthly_krw(글분류 시스템 월 — 글마다 처리가 쓸 돈, 사람 몫 아님. 넘으면 새벽 분류가 받는다) · big_run_krw(큰 실행 기록 기준 — 실행 하나가 이 이상이면 기록) · users(사람별 하루 예외 — { 정식 이름: 원 }, 0 이면 예외를 지운다) · recipients(알림 받는 사람 정식 이름들). 준 것만 바뀐다.",
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
-        user_daily_krw: { type: "integer" }, monthly_krw: { type: "integer" }, big_run_krw: { type: "integer" },
+        user_daily_krw: { type: "integer" }, monthly_krw: { type: "integer" }, collect_monthly_krw: { type: "integer" }, big_run_krw: { type: "integer" },
         users: { type: "object", additionalProperties: { type: "integer" } },
         recipients: { type: "array", items: { type: "string" } },
         confirm: CONFIRM_PROP,

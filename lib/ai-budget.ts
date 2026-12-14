@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db"
 import { readSetting, writeSetting } from "@/lib/app-settings"
 import { kstDayStart } from "@/lib/agent/quota"
 import {
-  budgetDefaults, budgetLeft, budgetRefusal, kstDayKey, kstMonthStart, mergeBudget, runCostBasis, userDailyLimit,
+  budgetDefaults, budgetLeft, budgetRefusal, COLLECT_FEATURE, kstDayKey, kstMonthStart, mergeBudget, runCostBasis, userDailyLimit,
   type BudgetBlock, type BudgetSettings, type RunCostBasis,
 } from "@/lib/ai-budget-rules"
 import { companyUsageWhere, isTestAccount, testAccountDailyKrw, testAccountIds } from "@/lib/test-accounts"
@@ -26,6 +26,19 @@ export async function spentNow(userId: string, now = new Date()): Promise<{ user
     prisma.aiUsage.aggregate({ where: { userId, createdAt: { gte: kstDayStart(now) } }, _sum: { costKrw: true } }),
   ])
   return { monthKrw: Number(month._sum.costKrw ?? 0), userTodayKrw: Number(today._sum.costKrw ?? 0) }
+}
+
+/**
+ * 글분류 시스템 몫 이번 달 누적(원) — 글마다 처리(feature classify.collect)와 새벽 분류(feature classify)를 따로.
+ * 글마다 처리 상한(collectMonthlyKrw)은 collectKrw 로만 본다. 둘 다 사람 없음(userId null)이라 회사 월 누적에는 들어간다
+ */
+export async function classifySpend(now = new Date()): Promise<{ collectKrw: number; dawnKrw: number }> {
+  const since = kstMonthStart(now)
+  const [collect, dawn] = await Promise.all([
+    prisma.aiUsage.aggregate({ where: { feature: COLLECT_FEATURE, createdAt: { gte: since } }, _sum: { costKrw: true } }),
+    prisma.aiUsage.aggregate({ where: { feature: "classify", createdAt: { gte: since } }, _sum: { costKrw: true } }),
+  ])
+  return { collectKrw: Number(collect._sum.costKrw ?? 0), dawnKrw: Number(dawn._sum.costKrw ?? 0) }
 }
 
 /**

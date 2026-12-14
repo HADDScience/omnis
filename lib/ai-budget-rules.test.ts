@@ -2,12 +2,12 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   DEFAULT_RUN_COST, quantile, runCostBasis, runsFor, runsLabel,
-  budgetDefaults, budgetLeft, budgetRefusal, dueAlertLevels, kstDayKey, kstMonthKey, kstMonthStart, mergeBudget, percentOf, suggestRaise, userDailyLimit,
+  budgetDefaults, budgetLeft, budgetRefusal, collectBudgetOpen, COLLECT_FEATURE, DEFAULT_COLLECT_MONTHLY_KRW, dueAlertLevels, kstDayKey, kstMonthKey, kstMonthStart, mergeBudget, percentOf, suggestRaise, userDailyLimit,
 } from "./ai-budget-rules"
 
 test("기본값 — env 없으면 1인 하루 1,000원 · 월 110,000원, env 로 바꾼다", () => {
-  assert.deepEqual(budgetDefaults({}), { userDailyKrw: 1000, monthlyKrw: 110000, users: {}, bigRunKrw: 500 })
-  assert.deepEqual(budgetDefaults({ OMNIS_AI_USER_DAILY_KRW: "1500", OMNIS_AI_MONTHLY_KRW: " 200000 " }), { userDailyKrw: 1500, monthlyKrw: 200000, users: {}, bigRunKrw: 500 })
+  assert.deepEqual(budgetDefaults({}), { userDailyKrw: 1000, monthlyKrw: 110000, users: {}, bigRunKrw: 500, collectMonthlyKrw: 5000 })
+  assert.deepEqual(budgetDefaults({ OMNIS_AI_USER_DAILY_KRW: "1500", OMNIS_AI_MONTHLY_KRW: " 200000 " }), { userDailyKrw: 1500, monthlyKrw: 200000, users: {}, bigRunKrw: 500, collectMonthlyKrw: 5000 })
   assert.equal(budgetDefaults({ OMNIS_AI_USER_DAILY_KRW: "-1" }).userDailyKrw, 1000)
   assert.equal(budgetDefaults({ OMNIS_AI_MONTHLY_KRW: "abc" }).monthlyKrw, 110000)
 })
@@ -16,10 +16,30 @@ test("관리자 화면 값이 기본값을 덮고, 틀린 칸은 버린다", () 
   const d = budgetDefaults({})
   assert.deepEqual(mergeBudget(d, null), d)
   const m = mergeBudget(d, { userDailyKrw: 2000, monthlyKrw: "x", users: { a: 3000, b: 0, c: "500" } })
-  assert.deepEqual(m, { userDailyKrw: 2000, monthlyKrw: 110000, users: { a: 3000, c: 500 }, bigRunKrw: 500 })
+  assert.deepEqual(m, { userDailyKrw: 2000, monthlyKrw: 110000, users: { a: 3000, c: 500 }, bigRunKrw: 500, collectMonthlyKrw: 5000 })
   assert.equal(mergeBudget(d, { bigRunKrw: 800 }).bigRunKrw, 800)
   assert.equal(userDailyLimit(m, "a"), 3000)
   assert.equal(userDailyLimit(m, "z"), 2000)
+})
+
+// 지키는 것: 글마다 처리 비용은 사람 몫이 아니라 따로 둔 글분류 시스템 월 상한으로 막는다(2026-12-14)
+test("글분류 시스템 월 상한 — 기본 5,000원(예상 월 수백 원의 10배 이상), env · 관리자 값, 상한에 닿으면 닫힌다", () => {
+  assert.equal(DEFAULT_COLLECT_MONTHLY_KRW, 5000)
+  assert.equal(COLLECT_FEATURE, "classify.collect")
+  assert.ok(COLLECT_FEATURE.startsWith("classify"), "하루 요약(recordClassifyDay)이 startsWith classify 로 함께 센다")
+  assert.equal(budgetDefaults({ OMNIS_AI_COLLECT_MONTHLY_KRW: "8000" }).collectMonthlyKrw, 8000)
+  assert.equal(budgetDefaults({ OMNIS_AI_COLLECT_MONTHLY_KRW: "0" }).collectMonthlyKrw, 5000)
+  const d = budgetDefaults({})
+  assert.equal(mergeBudget(d, { collectMonthlyKrw: 12000 }).collectMonthlyKrw, 12000)
+  assert.equal(mergeBudget(d, { collectMonthlyKrw: -3 }).collectMonthlyKrw, 5000)
+  const b = mergeBudget(d, { collectMonthlyKrw: 300 })
+  assert.equal(collectBudgetOpen(0, b), true)
+  assert.equal(collectBudgetOpen(299.9, b), true)
+  // 거부 — 닿거나 넘으면 닫힌다
+  assert.equal(collectBudgetOpen(300, b), false)
+  assert.equal(collectBudgetOpen(1200, b), false)
+  // 사람 상한과 따로다 — 사람 하루 상한을 0원 가깝게 줄여도 시스템 상한은 그대로
+  assert.equal(mergeBudget(d, { userDailyKrw: 1, collectMonthlyKrw: 300 }).collectMonthlyKrw, 300)
 })
 
 test("월 상한이 먼저 — 닿으면 사람별 상한과 무관하게 막는다", () => {

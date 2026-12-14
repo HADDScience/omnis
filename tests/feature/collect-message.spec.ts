@@ -79,3 +79,86 @@ test.describe("글마다 처리 — 잠금 · seen 공유 · 앞 글 맥락", ()
     expect((log.metadata as { context: string[] }).context).toContain(notice)
   })
 })
+
+/**
+ * 글분류 시스템 한도(2026-12-14 정우창) — 글마다 처리의 비용은 사람 몫이 아니다.
+ * 지키는 것:
+ * - 모델 비용이 AiUsage feature classify.collect · userId 없음으로 남는다(글쓴이 하루 상한 · 내 사용량에 안 잡힌다). 실행 기록의 원은 그대로
+ * - 글쓴이가 하루 상한을 다 써도 글마다 처리는 돈다
+ * - 이번 달 글마다 처리 누적이 글분류 시스템 월 상한에 닿으면 건너뛰고(실행 기록 없음), 그 글은 새벽 분류가 받는다
+ * 넣은 사용 기록은 시험 끝에 지운다 — 회사 월 누적에 들어가 뒤 시험의 AI 를 막지 않게
+ */
+test.describe("글마다 처리 — 비용은 시스템 몫 · 시스템 월 상한", () => {
+  const tag = randomUUID().slice(0, 8)
+  const ids: string[] = []
+  const usageIds: string[] = []
+  let author = ""
+  let since = ""
+
+  const helper = (...args: string[]) => {
+    const out = execFileSync("npx", ["tsx", "tests/feature/_collect-run.ts", ...args], { encoding: "utf8", env: process.env })
+    return JSON.parse(out.trim().split("\n").at(-1)!)
+  }
+  const post = async (content: string) => {
+    const room = await prisma.chatRoom.findFirstOrThrow({ where: { kind: "COMPANY" }, select: { id: true } })
+    const id = (await prisma.chatMessage.create({ data: { roomId: room.id, authorId: author, content } })).id
+    ids.push(id)
+    return id
+  }
+  const spend = async (data: { feature: string; userId: string | null; costKrw: number }) => {
+    const row = await prisma.aiUsage.create({ data: { vendor: "google", model: "e2e", inputTokens: 0, outputTokens: 0, ...data } })
+    usageIds.push(row.id)
+  }
+
+  test.beforeAll(async () => {
+    author = (await prisma.user.findFirstOrThrow({ where: { name: "사원1" }, select: { id: true } })).id
+    since = new Date(Date.now() - 60_000).toISOString()
+  })
+
+  test.afterAll(async () => {
+    await prisma.aiUsage.deleteMany({ where: { OR: [{ id: { in: usageIds } }, { feature: "classify.collect", createdAt: { gte: new Date(since) } }] } })
+    await prisma.activityLog.deleteMany({ where: { id: { in: ids.map((id) => `collect-${id}`) } } })
+    await prisma.chatMessage.deleteMany({ where: { id: { in: ids } } })
+    await prisma.$disconnect()
+  })
+
+  test("글쓴이가 하루 상한을 다 써도 처리하고, 비용은 classify.collect · 사람 없음으로 남는다", async () => {
+    const limits = helper("limits", "--author", author) as { collect: number; authorDaily: number }
+    expect(limits.collect).toBeGreaterThan(0)
+    await spend({ feature: "agent", userId: author, costKrw: limits.authorDaily })
+
+    const id = await post(`어제 시험 박람회에 부스를 냈습니다 방문객이 많았습니다 ${tag}`)
+    const r = helper("real", "--id", id) as { out: { runId: string | null; skipped: string | null }; usage: { feature: string; userId: string | null; costKrw: number }[] }
+    expect(r.out.skipped).toBeNull()
+    expect(r.usage.length).toBeGreaterThan(0)
+    for (const u of r.usage) {
+      expect(u.feature).toBe("classify.collect")
+      expect(u.userId).toBeNull()
+    }
+    // 글쓴이 몫에는 아무것도 더해지지 않았다 — 넣어 둔 한 줄뿐
+    const mine = await prisma.aiUsage.findMany({ where: { userId: author, createdAt: { gte: new Date(since) } }, select: { id: true } })
+    expect(mine.map((m) => m.id)).toEqual(usageIds)
+    // 실행 기록(12/21 dry 보고 원천)에는 비용이 그대로 남는다
+    const log = await prisma.activityLog.findUniqueOrThrow({ where: { id: `collect-${id}` } })
+    const cost = (log.metadata as { costKrw: { total: number } }).costKrw.total
+    expect(cost).toBeCloseTo(r.usage.reduce((a, u) => a + u.costKrw, 0), 3)
+  })
+
+  test("이번 달 글마다 처리 누적이 시스템 월 상한에 닿으면 건너뛰고, 그 글은 새벽 분류가 받는다", async () => {
+    const limits = helper("limits", "--author", author) as { collect: number; collectUsed: number }
+    // 상한 바로 아래 — 아직 돈다
+    await spend({ feature: "classify.collect", userId: null, costKrw: Math.max(limits.collect - limits.collectUsed - 1, 0) })
+    const before = await post(`시험 협약식을 마쳤습니다 사진 공유합니다 ${tag}a`)
+    expect((helper("collect", "--id", before, "--tag", `${tag}a`) as { outs: { skipped: string | null }[] }).outs[0].skipped).toBeNull()
+
+    // 닿았다 — 건너뛴다(거부)
+    await spend({ feature: "classify.collect", userId: null, costKrw: 1 })
+    const after = await post(`시험 설명회에 다녀왔습니다 자료 받았습니다 ${tag}b`)
+    const r = helper("collect", "--id", after, "--tag", `${tag}b`) as { outs: { runId: string | null; skipped: string | null }[] }
+    expect(r.outs[0]).toEqual(expect.objectContaining({ runId: null, skipped: "시스템 상한" }))
+    expect(await prisma.activityLog.findUnique({ where: { id: `collect-${after}` } })).toBeNull()
+    const nightly = helper("nightly", "--since", since) as { msgIds: string[]; seen: string[] }
+    expect(nightly.msgIds).toContain(after)
+    expect(nightly.seen).not.toContain(after)
+  })
+})
