@@ -1,11 +1,12 @@
 /**
  * iOS 홈 화면 앱(standalone)에서는 동영상 PiP 가 뜨지 않는다 — API 는 다 있다고 답하지만 창이 안 열린다
  * (WebKit 280627 · 303885, 2026-12-14 정우창 실기기). 그래서 「작은 안내 띄우기」 를 숨기고,
- * 「웍스 메일 연결」 을 누르면 바로 웍스로 보내지 않고 할 일 네 줄을 먼저 보여 준 뒤 「웍스로 가기」 로 보낸다.
+ * 「웍스 메일 연결」 을 누르면 바로 웍스로 보내지 않고 할 일을 먼저 보여 준 뒤 「웍스로 가기」 로 보낸다.
  * CI 는 Chromium 이라 iOS 홈 화면 앱을 흉내 낸다(navigator.standalone · webkit PiP API).
  */
 import { expect, test } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
+import { WORKS_STEPS } from "../../lib/mail/connect-steps"
 import { login } from "./_setup"
 
 const prisma = new PrismaClient()
@@ -33,9 +34,9 @@ test("iOS 홈 화면 앱 — 작은 안내 창 대신 할 일을 먼저 보여 �
   const card = page.locator("[data-mail-connect]")
   await card.locator("[data-mail-start]").click({ timeout: 30_000 })
 
-  // 웍스로 바로 가지 않는다 — 할 일 네 줄과 「웍스로 가기」
+  // 웍스로 바로 가지 않는다 — 할 일 목록과 「웍스로 가기」
   const guide = card.locator("[data-mail-guide]")
-  await expect(guide.locator("[data-mail-works-steps] > li")).toHaveCount(4)
+  await expect(guide.locator("[data-mail-works-steps] > li")).toHaveCount(WORKS_STEPS.length)
   await expect(guide.locator("[data-mail-go-works]")).toBeVisible()
   expect(page.context().pages()).toHaveLength(1)
   // 동영상 PiP 는 준비하지도, 권하지도 않는다

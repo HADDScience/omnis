@@ -457,7 +457,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     try {
       sessionStorage.setItem(STATE_KEY, JSON.stringify({ address, left: false }))
     } catch {}
-    // 폰인데 작은 안내 창을 못 띄우면(iOS 홈 화면 앱 등) 바로 웍스로 보내지 않는다 — 할 일 네 줄을 먼저 보여 주고 「웍스로 가기」
+    // 폰인데 작은 안내 창을 못 띄우면(iOS 홈 화면 앱 등) 바로 웍스로 보내지 않는다 — 할 일을 먼저 보여 주고 「웍스로 가기」
     const phone = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen).kind === "tab"
     if (phone && !videoPip.current) {
       e.preventDefault()
