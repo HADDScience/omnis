@@ -33,12 +33,22 @@ export interface MailTransport {
    * 읽음 표시는 바꾸지 않는다
    */
   fetchUids(c: Creds, folder: Folder, uids: number[], deadline?: number): Promise<{ messages: FetchedMessage[]; tried: number[] }>
+  /**
+   * 한 번 로그인해 fn 안의 목록 · 원문 받기를 같은 연결로 한다 — 가져오기 한 요청이 폴더마다 · 열 통마다 새로 로그인하지 않게.
+   * 원문은 고른 UID 를 한 FETCH 명령으로 받는다
+   */
+  session<T>(c: Creds, fn: (s: MailSession) => Promise<T>): Promise<T>
   /** 한 통의 원문(첨부를 열 때) */
   source(c: Creds, folder: Folder, uid: number): Promise<Buffer | null>
   /** SMTP 로 보낸다 */
   send(c: Creds, raw: Buffer, envelope: { from: string; to: string[] }): Promise<void>
   /** 보낸편지함에 사본을 넣는다 */
   appendSent(c: Creds, raw: Buffer): Promise<void>
+}
+
+export interface MailSession {
+  list(folder: Folder, q: { since?: Date; afterUid?: number }): Promise<{ uidValidity: string; uids: number[] }>
+  fetchUids(folder: Folder, uids: number[]): Promise<{ messages: FetchedMessage[]; tried: number[] }>
 }
 
 /** IMAP · SMTP 오류를 사람이 고칠 수 있는 이유로 */
@@ -107,6 +117,40 @@ export const worksTransport: MailTransport = {
         if (m && m.source) messages.push({ uid, source: m.source })
       }
       return { messages, tried }
+    } finally {
+      await client.logout().catch(() => {})
+    }
+  },
+
+  async session(c, fn) {
+    const client = imap(c)
+    await client.connect()
+    // 지금 열린 폴더와 그 uidValidity — 같은 폴더를 다시 열지 않는다
+    let open: { folder: Folder; uidValidity: string } | null = null
+    const select = async (folder: Folder) => {
+      if (open?.folder !== folder) open = { folder, uidValidity: String((await client.mailboxOpen(WORKS.folders[folder], { readOnly: true })).uidValidity) }
+      return open
+    }
+    try {
+      return await fn({
+        async list(folder, q) {
+          const box = await select(folder)
+          const uids =
+            q.afterUid !== undefined
+              ? ((await client.search({ uid: `${q.afterUid + 1}:*` }, { uid: true })) || []).filter((u) => u > q.afterUid!)
+              : (await client.search(q.since ? { since: q.since } : { all: true }, { uid: true })) || []
+          return { uidValidity: box.uidValidity, uids }
+        },
+        async fetchUids(folder, uids) {
+          if (!uids.length) return { messages: [], tried: [] }
+          await select(folder)
+          const messages: FetchedMessage[] = []
+          for await (const m of client.fetch(uids.join(","), { uid: true, source: true }, { uid: true })) {
+            if (m.source) messages.push({ uid: m.uid, source: m.source })
+          }
+          return { messages, tried: uids }
+        },
+      })
     } finally {
       await client.logout().catch(() => {})
     }

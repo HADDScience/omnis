@@ -15,9 +15,12 @@ import { mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } fr
 /** 처음 가져오는 범위(최근 며칠 · 폴더마다 최대 몇 통) */
 export const FIRST_SYNC_DAYS = 90
 export const SYNC_BATCH = 200
-/** 한 요청에서 쓰는 시간과 한 번에 받는 통 수 — 서버리스 한 요청(60초)이 넘지 않게, 남은 것은 다음 요청이 잇는다 */
-export const SYNC_BUDGET_MS = 20_000
-export const SYNC_CHUNK = 10
+/**
+ * 한 요청에서 쓰는 시간과 한 번에 받는 통 수 — 남은 것은 다음 요청이 잇는다.
+ * 요청마다 화면이 목록을 다시 그리므로 짧게 둔다(2026-12-15 실측: 20초로 두었을 때 첫 가져오기에서 목록이 21초마다 한 번 바뀌었다)
+ */
+export const SYNC_BUDGET_MS = 8_000
+export const SYNC_CHUNK = 20
 export const ATTACH_LIMIT = 25 * 1024 * 1024
 
 type SyncState = Partial<Record<Folder, FolderState>>
@@ -135,59 +138,110 @@ export function syncMail(userId: string, opts: { budgetMs?: number; chunk?: numb
 const syncChains = new Map<string, Promise<unknown>>()
 
 async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: number }): Promise<{ added: number; remaining: number }> {
+  const s0 = Date.now()
   const acc = await prisma.mailAccount.findUnique({ where: { userId } })
   if (!acc?.secretEnc) return { added: 0, remaining: 0 }
-  const deadline = Date.now() + (opts.budgetMs ?? SYNC_BUDGET_MS)
+  const deadline = s0 + (opts.budgetMs ?? SYNC_BUDGET_MS)
   const chunk = opts.chunk ?? SYNC_CHUNK
   const creds = { address: acc.address, password: openSecret(acc.secretEnc) }
   const t = await mailTransport()
   const state = { ...((acc.syncState ?? {}) as SyncState) }
+  // 같은 연결일 때만 상태를 쓴다 — 받는 사이 끊거나 다시 연결했으면 그쪽이 비운 상태를 덮지 않는다
   const save = (done = false) =>
-    prisma.mailAccount.update({ where: { userId }, data: { syncState: state as Prisma.InputJsonValue, ...(done ? { lastSyncAt: new Date() } : {}) } })
+    prisma.mailAccount.updateMany({ where: { userId, secretEnc: acc.secretEnc }, data: { syncState: state as Prisma.InputJsonValue, ...(done ? { lastSyncAt: new Date() } : {}) } })
   const folders = ["INBOX", "SENT"] as Folder[]
   const since = new Date(Date.now() - FIRST_SYNC_DAYS * 86_400_000)
-  for (const folder of folders) {
-    const prev = state[folder]
-    let listed = await t.list(creds, folder, prev ? { afterUid: prev.lastUid } : { since })
-    if (prev && listed.uidValidity !== prev.uidValidity) listed = await t.list(creds, folder, { since })
-    const { state: next, reset } = mergeListed(prev, listed, SYNC_BATCH)
-    if (reset) await prisma.mailMessage.deleteMany({ where: { userId, folder } })
-    state[folder] = next
-  }
-  await save()
+  // 단계별 걸린 시간 · 통 수 · 바이트 — 내용 · 주소 없이(어디서 느린지 운영 로그로 보려고)
+  const m = { login: 0, list: 0, fetch: 0, parse: 0, db: Date.now() - s0, n: 0, bytes: 0 }
   let added = 0
-  for (const folder of folders) {
-    while (Date.now() < deadline) {
-      const s = state[folder]!
-      const picked = nextChunk(s, chunk)
-      if (!picked.length) break
-      // 이미 받아 둔 것은 다시 받지 않는다(끊긴 뒤 잇거나 예전 방식으로 받아 둔 것)
-      const have = new Set((await prisma.mailMessage.findMany({ where: { userId, folder, uidValidity: s.uidValidity, uid: { in: picked } }, select: { uid: true } })).map((r) => r.uid))
-      const uids = picked.filter((u) => !have.has(u))
-      if (!uids.length) {
-        state[folder] = withoutDone(s, picked)
-        continue
-      }
-      const { messages, tried } = await t.fetchUids(creds, folder, uids, deadline)
-      const rows: Prisma.MailMessageCreateManyInput[] = []
-      for (const m of messages) rows.push(toRow(userId, folder, s.uidValidity, m.uid, await simpleParser(m.source)))
-      if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
-      // 물어본 UID 는 지워져 없었어도 끝낸 것으로 — 같은 것을 계속 묻지 않게
-      state[folder] = withoutDone(s, [...have, ...tried])
-      await save()
+  const c0 = Date.now()
+  // 한 요청은 로그인 한 번 — 목록(두 폴더)과 원문 받기를 같은 연결로
+  await t.session(creds, async (imap) => {
+    m.login = Date.now() - c0
+    let a = Date.now()
+    const listed = new Map<Folder, { uidValidity: string; uids: number[] }>()
+    for (const folder of folders) {
+      const prev = state[folder]
+      let l = await imap.list(folder, prev ? { afterUid: prev.lastUid } : { since })
+      if (prev && l.uidValidity !== prev.uidValidity) l = await imap.list(folder, { since })
+      listed.set(folder, l)
     }
-  }
+    m.list = Date.now() - a
+    a = Date.now()
+    let changed = false
+    for (const folder of folders) {
+      const prev = state[folder]
+      const { state: next, reset } = mergeListed(prev, listed.get(folder)!, SYNC_BATCH)
+      if (reset) await prisma.mailMessage.deleteMany({ where: { userId, folder } })
+      if (reset || JSON.stringify(prev) !== JSON.stringify(next)) changed = true
+      state[folder] = next
+    }
+    // 새 메일이 없으면 상태를 다시 쓰지 않는다(DB 왕복 하나 덜)
+    if (changed) await save()
+    m.db += Date.now() - a
+    for (const folder of folders) {
+      while (Date.now() < deadline) {
+        const s = state[folder]!
+        const picked = nextChunk(s, chunk)
+        if (!picked.length) break
+        a = Date.now()
+        // 이미 받아 둔 것은 다시 받지 않는다(끊긴 뒤 잇거나 예전 방식으로 받아 둔 것)
+        const have = new Set((await prisma.mailMessage.findMany({ where: { userId, folder, uidValidity: s.uidValidity, uid: { in: picked } }, select: { uid: true } })).map((r) => r.uid))
+        m.db += Date.now() - a
+        const uids = picked.filter((u) => !have.has(u))
+        if (!uids.length) {
+          state[folder] = withoutDone(s, picked)
+          continue
+        }
+        a = Date.now()
+        const { messages, tried } = await imap.fetchUids(folder, uids)
+        m.fetch += Date.now() - a
+        a = Date.now()
+        const rows: Prisma.MailMessageCreateManyInput[] = []
+        for (const msg of messages) {
+          m.n++
+          m.bytes += msg.source.length
+          rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await simpleParser(msg.source)))
+        }
+        m.parse += Date.now() - a
+        a = Date.now()
+        // 받는 사이 연결을 끊었으면 넣지 않는다(끊기에서 지운 캐시가 다시 생기지 않게)
+        const still = await prisma.mailAccount.findFirst({ where: { userId, secretEnc: acc.secretEnc }, select: { userId: true } })
+        if (!still) return
+        if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
+        // 물어본 UID 는 지워져 없었어도 끝낸 것으로 — 같은 것을 계속 묻지 않게
+        state[folder] = withoutDone(s, [...have, ...tried])
+        await save()
+        m.db += Date.now() - a
+      }
+    }
+  })
   const remaining = remainingOf(folders.map((f) => state[f]))
-  if (!remaining) await save(true)
+  const a = Date.now()
+  if (!remaining && (added || !acc.lastSyncAt || Date.now() - acc.lastSyncAt.getTime() > 60_000)) await save(true)
+  m.db += Date.now() - a
+  console.info(
+    `[mail:sync] total ${Date.now() - s0}ms · login ${m.login}ms · list ${m.list}ms · fetch ${m.fetch}ms · parse ${m.parse}ms · db ${m.db}ms · ${m.n}통 ${Math.round(m.bytes / 1024)}KB · 남은 ${remaining}`,
+  )
   return { added, remaining }
 }
+
+/** 목록 미리보기(140자)를 만들 본문 앞부분 — 인용 줄을 걷어 내고도 140자가 남을 만큼 */
+const PREVIEW_SOURCE_CHARS = 4000
 
 const HEAD = { id: true, folder: true, messageId: true, inReplyTo: true, references: true, subject: true, fromAddress: true, fromName: true, to: true, cc: true, date: true } as const
 
 async function threadIndex(userId: string) {
-  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true } })
+  // 계정과 메일 머리를 한 번에(DB 는 싱가포르, 함수는 서울 — 왕복 하나가 80ms 안팎이라 차례로 묻지 않는다)
+  const [acc, rows] = await Promise.all([
+    prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true } }),
+    prisma.mailMessage.findMany({ where: { userId }, select: HEAD, orderBy: { date: "asc" } }),
+  ])
   if (!acc?.secretEnc) return null
-  const rows = await prisma.mailMessage.findMany({ where: { userId }, select: HEAD, orderBy: { date: "asc" } })
+  return indexOf(acc.address, rows)
+}
+
+function indexOf(address: string, rows: Prisma.MailMessageGetPayload<{ select: typeof HEAD }>[]) {
   const msgs = rows.map((r) => ({ ...r, to: r.to as unknown as Addr[], cc: r.cc as unknown as Addr[] }))
   // 보낸함 사본과 받은함 사본(나에게도 보낸 메일)은 한 통으로 — 같은 Message-ID 면 보낸함 것을 남긴다
   const seen = new Map<string, (typeof msgs)[number]>()
@@ -201,7 +255,7 @@ async function threadIndex(userId: string) {
     }
     return false
   })
-  return { me: acc.address, msgs: unique, map: buildThreads(unique, acc.address) }
+  return { me: address, msgs: unique, map: buildThreads(unique, address) }
 }
 
 export interface ThreadSummary {
@@ -218,18 +272,28 @@ export interface ThreadSummary {
 
 /** 스레드 목록 — 마지막 메일이 최근인 순 */
 export async function listThreads(userId: string, q?: string): Promise<ThreadSummary[]> {
-  const idx = await threadIndex(userId)
+  const t0 = Date.now()
+  // 머리 · 첨부 있는 메일 id 를 함께 묻는다(차례로 물으면 왕복마다 80ms)
+  const [idx, attach] = await Promise.all([
+    threadIndex(userId),
+    prisma.mailMessage.findMany({ where: { userId, NOT: { attachments: { equals: [] } } }, select: { id: true } }),
+  ])
   if (!idx) return []
   const me = idx.me.toLowerCase()
   const groups = new Map<string, typeof idx.msgs>()
   for (const m of idx.msgs) {
     const t = idx.map.get(m.id)!
-    groups.set(t, [...(groups.get(t) ?? []), m])
+    const g = groups.get(t)
+    if (g) g.push(m)
+    else groups.set(t, [m])
   }
   const lastIds = [...groups.values()].map((g) => g[g.length - 1].id)
-  const lasts = await prisma.mailMessage.findMany({ where: { id: { in: lastIds }, userId }, select: { id: true, text: true } })
+  const t1 = Date.now()
+  // 미리보기는 마지막 메일 본문 앞부분만 — 본문 전체(한 통 최대 200KB)를 받지 않는다
+  const lasts = lastIds.length
+    ? await prisma.$queryRaw<{ id: string; text: string }[]>`SELECT id, left(text, ${PREVIEW_SOURCE_CHARS}::int) AS text FROM "MailMessage" WHERE "userId" = ${userId} AND id = ANY(${lastIds}::text[])`
+    : []
   const textOf = new Map(lasts.map((l) => [l.id, l.text]))
-  const attach = await prisma.mailMessage.findMany({ where: { userId, NOT: { attachments: { equals: [] } } }, select: { id: true } })
   const withAttach = new Set(attach.map((a) => a.id))
   const needle = q?.trim().toLowerCase()
   const out: ThreadSummary[] = []
@@ -255,6 +319,7 @@ export async function listThreads(userId: string, q?: string): Promise<ThreadSum
     if (needle && ![s.subject, s.preview, ...s.people].some((x) => x.toLowerCase().includes(needle))) continue
     out.push(s)
   }
+  console.info(`[mail:threads] db ${t1 - t0}ms + ${Date.now() - t1}ms · 메일 ${idx.msgs.length}통 · 스레드 ${groups.size}`)
   return out.sort((a, b) => b.lastAt.localeCompare(a.lastAt))
 }
 

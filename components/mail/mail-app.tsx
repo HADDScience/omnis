@@ -48,12 +48,14 @@ const when = (iso: string) => {
  * 메일 탭 — 메신저와 같은 틀: 왼쪽 스레드 목록, 오른쪽 스레드(대화처럼 시간순) · 새 메일.
  * 폰은 목록 또는 스레드 하나만 보인다(?t= · ?compose=1).
  */
-export function MailApp({ initial }: { initial: MailStatus }) {
+export function MailApp({ initial, initialThreads = null }: { initial: MailStatus; initialThreads?: ThreadSummary[] | null }) {
   const sp = useSearchParams()
   const threadId = sp.get("t")
   const composing = sp.get("compose") === "1"
   const [status, setStatus] = useState(initial)
-  const [threads, setThreads] = useState<ThreadSummary[] | null>(null)
+  // 서버가 첫 응답에 실어 보낸 목록(가져와 둔 것)을 바로 그린다 — 목록을 따로 묻는 왕복 없이
+  const [threads, setThreads] = useState<ThreadSummary[] | null>(initialThreads)
+  const firstList = useRef(initialThreads)
   const [syncing, setSyncing] = useState(false)
   // 가져오기 진행 — 받은 통 수 · 남은 통 수. 실패하면 이유(다시 시도 단추와 함께)
   const [progress, setProgress] = useState<{ got: number; remaining: number | null } | null>(null)
@@ -84,7 +86,8 @@ export function MailApp({ initial }: { initial: MailStatus }) {
     syncingRef.current = true
     setSyncing(true)
     setSyncError(null)
-    setProgress({ got: 0, remaining: null })
+    // 진행 줄은 받을 것이 남았다고 들은 뒤에만 — 새 메일이 없는 평소 가져오기는 새로고침 단추만 돈다
+    setProgress(null)
     const until = Date.now() + SYNC_TOTAL_MS
     let got = 0
     try {
@@ -103,8 +106,9 @@ export function MailApp({ initial }: { initial: MailStatus }) {
         if (!res.ok) throw new Error(data.error ?? "메일을 가져오지 못했습니다")
         got += data.added ?? 0
         const remaining = data.remaining ?? 0
-        setProgress({ got, remaining })
-        await loadThreads()
+        if (remaining || got) setProgress({ got, remaining })
+        // 새로 받은 것이 없으면 목록을 다시 묻지 않는다
+        if (data.added) await loadThreads()
         if (!remaining) break
         if (Date.now() > until) throw new Error("메일이 많아 시간이 오래 걸립니다")
       }
@@ -119,11 +123,18 @@ export function MailApp({ initial }: { initial: MailStatus }) {
     }
   }, [loadThreads])
 
-  // 연결돼 있으면 캐시를 먼저 그리고, 새 메일을 가져와 다시 그린다
+  // 연결돼 있으면 캐시를 먼저 그리고, 새 메일을 가져와 다시 그린다. 첫 응답에 목록이 실려 왔으면 그것이 캐시다
   useEffect(() => {
     if (!status.connected) return
+    const first = firstList.current
+    firstList.current = null
+    if (first) {
+      markMailSeen(userId, first.reduce<string | null>((m, t) => (!m || t.lastAt > m ? t.lastAt : m), null))
+      void sync()
+      return
+    }
     void loadThreads().then(() => sync())
-  }, [status.connected, loadThreads, sync])
+  }, [status.connected, loadThreads, sync, userId])
 
   async function disconnect() {
     await fetch(apiUrl("/api/mail/connect"), { method: "DELETE" })

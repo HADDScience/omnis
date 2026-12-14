@@ -111,6 +111,10 @@ export const mockTransport: MailTransport = {
     const want = new Set(uids)
     return { messages: (await boxesOf(c.address))[folder].items.filter((m) => want.has(m.uid)), tried: uids }
   },
+  async session(c, fn) {
+    check(c)
+    return fn({ list: (folder, q) => mockTransport.list(c, folder, q), fetchUids: (folder, uids) => mockTransport.fetchUids(c, folder, uids) })
+  },
   async source(c, folder, uid) {
     check(c)
     return (await boxesOf(c.address))[folder].items.find((m) => m.uid === uid)?.source ?? null

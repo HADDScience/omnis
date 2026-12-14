@@ -47,3 +47,17 @@ test("목 서버 — 처음엔 견본 전부, 다음엔 lastUid 뒤만. 보낸 �
   assert.deepEqual((await mockTransport.list(ok, "SENT", { afterUid: 2 })).uids, [3])
   await assert.rejects(() => mockTransport.send({ ...ok, password: "x" }, Buffer.from(""), { from: "", to: [] }))
 })
+
+test("session — 한 로그인 안에서 두 폴더 목록과 원문을 받는다", async () => {
+  const c = { address: "session-test@haddscience.example", password: "mock-ok" }
+  const got = await mockTransport.session(c, async (s) => {
+    const inbox = await s.list("INBOX", { since: new Date(0) })
+    const sent = await s.list("SENT", { since: new Date(0) })
+    const f = await s.fetchUids("INBOX", inbox.uids)
+    return { inbox: inbox.uids.length, sent: sent.uids.length, fetched: f.messages.length, tried: f.tried.length }
+  })
+  assert.equal(got.fetched, got.inbox)
+  assert.equal(got.tried, got.inbox)
+  assert.ok(got.sent > 0)
+  await assert.rejects(mockTransport.session({ ...c, password: "wrong" }, async () => 1))
+})
