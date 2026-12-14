@@ -3168,3 +3168,45 @@ model MeetingNote {
   @@index([authorId, startsAt])
   @@index([taskId])
 }
+
+/// 웍스 메일 연결 — 사람마다 하나. 외부 앱 비밀번호는 AES-256-GCM 으로 암호화해 둔다(lib/mail/crypto.ts, 키 MAIL_CREDENTIAL_KEY).
+/// 본인만 읽고 쓴다 — 관리자도 남의 연결 · 메일을 보지 않는다
+model MailAccount {
+  userId      String    @id
+  address     String
+  /// base64(iv · tag · 암호문)
+  secretEnc   String
+  connectedAt DateTime  @default(now())
+  lastSyncAt  DateTime?
+  /// 폴더별 { uidValidity, lastUid } — 다음 가져오기는 그 뒤부터
+  syncState   Json?
+}
+
+/// 가져온 메일의 캐시 — 헤더 · 본문 텍스트 · 정리한 HTML. 첨부는 목록만 두고 열 때 IMAP 에서 받는다
+model MailMessage {
+  id          String   @id @default(uuid())
+  userId      String
+  /// INBOX | SENT
+  folder      String
+  uidValidity String
+  uid         Int
+  messageId   String?
+  inReplyTo   String?
+  references  String[]
+  subject     String
+  fromAddress String
+  fromName    String?
+  /// [{ name, address }]
+  to          Json
+  cc          Json
+  date        DateTime
+  text        String
+  /// sanitize-html 을 거친 HTML(없으면 null)
+  html        String?
+  /// [{ index, filename, size, contentType }]
+  attachments Json
+  createdAt   DateTime @default(now())
+
+  @@unique([userId, folder, uidValidity, uid])
+  @@index([userId, date])
+}

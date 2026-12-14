@@ -57,7 +57,7 @@ type Tab = {
 const TABS: readonly Tab[] = [
   // `/` 는 /chat 으로 보내기만 한다(app/page.tsx 는 셸 밖 랜딩) — 누를 때마다 한 번 더 돌지 않게 /chat 으로 바로 간다.
   // 방 주소(/chat/[roomId] · /chat/task/[taskId] · /chat/new)는 접두사 /chat 이 켠다
-  { key: "chat", href: "/chat", label: "채팅", match: ["/chat"], onboarding: "ai" },
+  { key: "chat", href: "/chat", label: "채팅", match: ["/chat", "/mail"], onboarding: "ai" },
   { key: "tasks", href: "/tasks", label: "업무", match: ["/tasks"], onboarding: "tasks" },
   { key: "calendar", href: "/calendar", label: "캘린더", match: ["/calendar"], onboarding: "calendar" },
   // 아카이브 = 회사가 가진 것: 지식 카드 · 국가과제 · 인증 · 시놀로지 NAS · 지식재산권 · 고객·견적 · 회의록(lib/archive-tabs.ts)

@@ -19,6 +19,7 @@ const AGENT = "앱 AI 자체(실행 · 스트림 · 확인 카드 승인 · 세�
 const UI = "화면 상태(폴더 · 읽음 위치 · 레이아웃 · 폴링 · 각주 보조) — 업무 데이터가 아니다"
 const TELEMETRY = "사용 기록 · 계량 · 오류 보고 — 서버가 자동으로 남긴다"
 const PUSH = "기기 푸시 구독 · 접속 표시"
+const MAIL = "개인 메일함(웍스 메일 탭) — 본인 메일만 다루고, 보내기는 사람이 화면에서 누를 때만"
 const CRON = "예약 작업 · 상태 확인 · 동기화 배관"
 const PUBLIC = "바깥(홈페이지 서버 · MCP 클라이언트 · 방문자)이 부르는 입구"
 const LEGACY = "폐기된 기능(#12) — 화면 · AI 모두 쓰지 않는다"
@@ -207,6 +208,15 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "ip/progress DELETE": ["ip_progress_edit"],
   "ip/snapshot GET": ["list_ip", "get_ip", "ip_records", "list_stages", "list_todo"],
   // 회의록 M1(2026-12-09) — 겉 글(같은 방 · 같은 권한)은 post_message 로 올릴 수 있다. 회의록 구조(MeetingNote)까지 남기는 도구는 M2 에서 정한다
+  // 메일 탭(웍스 메일) — 본인 개인 메일함. 회사 업무 데이터가 아니라 AI 도구로 열지 않는다(발송은 사람이 보내기를 누를 때만)
+  "mail GET": system(AUTH),
+  "mail/connect POST": system(AUTH),
+  "mail/connect DELETE": system(AUTH),
+  "mail/sync POST": system(CRON),
+  "mail/threads GET": system(MAIL),
+  "mail/threads/[threadId] GET": system(MAIL),
+  "mail/send POST": system(MAIL),
+  "mail/attachments/[messageId]/[index] GET": system(UPLOAD),
   "meeting-notes POST": ["create_meeting_note"],
   // 회의록 한 건 PDF — 같은 내용을 AI 는 get_object(type meeting, 같은 코어 읽기 층 · 같은 권한)로 읽는다
   "meeting-notes/[noteId]/pdf GET": ["get_object"],

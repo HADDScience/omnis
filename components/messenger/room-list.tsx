@@ -1,5 +1,6 @@
 "use client"
 
+import { ChatMailSwitch } from "./chat-mail-switch"
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -144,7 +145,8 @@ const taskGroupsStorageKey = (userId: string) => `omnis.chat.task-groups-open.${
  * 지금 연 방은 열 때 · 떠날 때 · 새 글이 보일 때 읽음으로 올린다 — 대화 칸을 건드리지 않고 주소로 안다.
  * `version` 이 오르면 다시 읽는다 — 방 화면이 새 대화를 만들거나 답을 받았을 때 올린다.
  */
-export function RoomList({ version, userId }: { version: number; userId: string }) {
+/** mailSwitch — 메신저 셸(직원)에서만 맨 위에 「채팅 / 메일」 전환을 단다. 오른쪽 패널 · 인턴은 없다 */
+export function RoomList({ version, userId, mailSwitch = false }: { version: number; userId: string; mailSwitch?: boolean }) {
   const pathname = usePathname()
   // 오른쪽 패널 안이면 지금 연 방은 주소가 아니라 패널이 안다
   const panel = usePanelNav()
@@ -470,7 +472,14 @@ export function RoomList({ version, userId }: { version: number; userId: string 
     <div className="flex min-h-0 flex-1 flex-col">
       {/* 폰 제목 줄 — 오른쪽 아이콘은 옴니스에 있는 기능만. PC 는 nav 와 FAB 가 맡는다 */}
       <div data-chat-list-title className="flex shrink-0 items-center pt-[var(--safe-top)] pr-1.5 pl-4 md:hidden">
-        <h1 className="min-w-0 flex-1 truncate text-[24px] leading-[48px] font-bold">채팅</h1>
+        {mailSwitch ? (
+          <div className="flex min-w-0 flex-1 items-center py-1.5">
+            <h1 className="sr-only">채팅</h1>
+            <ChatMailSwitch active="chat" />
+          </div>
+        ) : (
+          <h1 className="min-w-0 flex-1 truncate text-[24px] leading-[48px] font-bold">채팅</h1>
+        )}
         <button type="button" onClick={openSearch} aria-label="채팅방 검색 열기" title="채팅방 검색" className={TITLE_ICON}>
           <HugeiconsIcon icon={Search01Icon} size={22} aria-hidden />
         </button>
@@ -481,6 +490,11 @@ export function RoomList({ version, userId }: { version: number; userId: string 
           </div>
         )}
       </div>
+      {mailSwitch && (
+        <div className="hidden shrink-0 px-4 pt-3 md:flex">
+          <ChatMailSwitch active="chat" />
+        </div>
+      )}
       <div className="flex shrink-0 items-center border-b pt-3 pb-2.5 max-md:pt-0 max-md:pb-1">
         <div className="min-w-0 flex-1">
           <ChipBar

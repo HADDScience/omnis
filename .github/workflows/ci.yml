@@ -168,6 +168,9 @@ jobs:
       # 크론 비밀은 시험 전용 자리값이다. 운영 값은 Vercel 환경변수에만
       OMNIS_PROACTIVE: "on"
       CRON_SECRET: ci-only-cron-secret
+      # 메일 탭 — 목 메일 서버(lib/mail/mock.ts). 실제 웍스에 접속하지 않는다
+      MAIL_TRANSPORT: mock
+      MAIL_CREDENTIAL_KEY: Y2ktb25seS1tYWlsLWNyZWRlbnRpYWwta2V5LTMyYnk=
       # 기능 스위치 · 점검 스위치의 Global Config 를 가짜 서버로(scripts/e2e-fake-global-config.mjs). 시험 전용 자리값이다
       GLOBAL_CONFIG: http://127.0.0.1:5807/ecfg_e2e?token=e2e
       FLAGS_VERCEL_API: http://127.0.0.1:5807

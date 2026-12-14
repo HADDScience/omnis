@@ -21,7 +21,8 @@ import { useRightPanel } from "./right-panel-context"
 export function PanelDock() {
   const { open, openWith, task } = useRightPanel()
   const pathname = usePathname()
-  const inChat = pathname === "/chat" || pathname.startsWith("/chat/")
+  // 메일 탭도 채팅과 같은 틀(아래 입력창)이라 띄우지 않는다
+  const inChat = pathname === "/chat" || pathname.startsWith("/chat/") || pathname === "/mail"
   if (open) return null
   const label = task ? `대화 패널 열기 — ${task.name} 스레드` : "대화 패널 열기"
   return (

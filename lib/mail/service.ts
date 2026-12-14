@@ -1,0 +1,305 @@
+// 메일 탭 서버 쪽 — 연결 · 가져오기(캐시) · 스레드 · 발송 · 첨부. 모든 함수가 userId 를 받고 그 사람 것만 다룬다. 서버 전용.
+import { simpleParser, type AddressObject, type ParsedMail } from "mailparser"
+import nodemailer from "nodemailer"
+import { prisma } from "@/lib/db"
+import type { Prisma } from "@/generated/prisma/client"
+import { openSecret, sealSecret } from "./crypto"
+import { sanitizeMailHtml } from "./sanitize"
+import { buildThreads } from "./thread"
+import { mailTransport, type Creds, type Folder, type VerifyResult } from "./transport"
+import { quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
+import { splitQuotedHtml, splitQuotedText } from "./quote"
+
+/** 처음 가져오는 범위와 한 번에 가져오는 수 — 서버리스 한 요청이 너무 길지 않게 */
+export const FIRST_SYNC_DAYS = 90
+export const SYNC_BATCH = 200
+export const ATTACH_LIMIT = 25 * 1024 * 1024
+
+type SyncState = Partial<Record<Folder, { uidValidity: string; lastUid: number }>>
+
+export async function mailStatus(userId: string, fallbackAddress: string | null) {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, lastSyncAt: true } })
+  return acc ? { connected: true as const, address: acc.address, lastSyncAt: acc.lastSyncAt } : { connected: false as const, address: fallbackAddress ?? "" }
+}
+
+async function credsOf(userId: string): Promise<Creds | null> {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true } })
+  return acc ? { address: acc.address, password: openSecret(acc.secretEnc) } : null
+}
+
+/** 붙여 넣은 외부 앱 비밀번호로 IMAP · SMTP 를 시험하고, 되면 암호화해 저장한다 */
+export async function connectMail(userId: string, address: string, password: string): Promise<VerifyResult> {
+  const t = await mailTransport()
+  const r = await t.verify({ address, password })
+  if (!r.ok) return r
+  const secretEnc = sealSecret(password)
+  const prev = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true } })
+  // 주소를 바꿔 다시 연결하면 앞 주소의 캐시는 버린다
+  if (prev && prev.address.toLowerCase() !== address.toLowerCase()) await prisma.mailMessage.deleteMany({ where: { userId } })
+  await prisma.mailAccount.upsert({
+    where: { userId },
+    create: { userId, address, secretEnc },
+    update: { address, secretEnc, connectedAt: new Date(), ...(prev && prev.address.toLowerCase() !== address.toLowerCase() ? { syncState: {}, lastSyncAt: null } : {}) },
+  })
+  return r
+}
+
+/** 연결 해제 — 비밀번호와 가져온 메일 캐시를 모두 지운다 */
+export async function disconnectMail(userId: string) {
+  await prisma.$transaction([prisma.mailMessage.deleteMany({ where: { userId } }), prisma.mailAccount.deleteMany({ where: { userId } })])
+}
+
+const list = (a: AddressObject | AddressObject[] | undefined): Addr[] =>
+  (Array.isArray(a) ? a : a ? [a] : []).flatMap((o) => o.value).filter((v) => v.address).map((v) => ({ name: v.name || null, address: v.address! }))
+
+function refsOf(p: ParsedMail): string[] {
+  const r = p.references
+  return Array.isArray(r) ? r : r ? r.split(/\s+/).filter(Boolean) : []
+}
+
+function toRow(userId: string, folder: Folder, uidValidity: string, uid: number, p: ParsedMail): Prisma.MailMessageCreateManyInput {
+  const from = list(p.from)[0]
+  return {
+    userId,
+    folder,
+    uidValidity,
+    uid,
+    messageId: p.messageId ?? null,
+    inReplyTo: typeof p.inReplyTo === "string" ? p.inReplyTo : null,
+    references: refsOf(p),
+    subject: p.subject ?? "",
+    fromAddress: from?.address ?? "",
+    fromName: from?.name ?? null,
+    to: list(p.to) as unknown as Prisma.InputJsonValue,
+    cc: list(p.cc) as unknown as Prisma.InputJsonValue,
+    date: p.date ?? new Date(),
+    text: (p.text ?? "").slice(0, 200_000),
+    html: p.html ? sanitizeMailHtml(p.html).slice(0, 400_000) : null,
+    attachments: p.attachments.map((a, index) => ({ index, filename: a.filename ?? `첨부 ${index + 1}`, size: a.size, contentType: a.contentType })) as unknown as Prisma.InputJsonValue,
+  }
+}
+
+/** 받은함 · 보낸함에서 새 메일을 가져와 캐시에 넣는다. 읽음 표시는 바꾸지 않는다(IMAP readonly) */
+export async function syncMail(userId: string): Promise<{ added: number }> {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId } })
+  if (!acc) return { added: 0 }
+  const creds = { address: acc.address, password: openSecret(acc.secretEnc) }
+  const t = await mailTransport()
+  const state = (acc.syncState ?? {}) as SyncState
+  const since = new Date(Date.now() - FIRST_SYNC_DAYS * 86_400_000)
+  let added = 0
+  for (const folder of ["INBOX", "SENT"] as Folder[]) {
+    const s = state[folder]
+    const r = await t.fetch(creds, folder, { uidValidity: s?.uidValidity, lastUid: s?.lastUid, since, limit: SYNC_BATCH })
+    // 폴더가 새로 만들어졌으면(uidValidity 가 바뀌면) 그 폴더 캐시를 버린다
+    if (s && s.uidValidity !== r.uidValidity) await prisma.mailMessage.deleteMany({ where: { userId, folder } })
+    const rows: Prisma.MailMessageCreateManyInput[] = []
+    for (const m of r.messages) rows.push(toRow(userId, folder, r.uidValidity, m.uid, await simpleParser(m.source)))
+    if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
+    const lastUid = Math.max(s?.uidValidity === r.uidValidity ? s.lastUid : 0, ...r.messages.map((m) => m.uid))
+    state[folder] = { uidValidity: r.uidValidity, lastUid }
+  }
+  await prisma.mailAccount.update({ where: { userId }, data: { syncState: state as Prisma.InputJsonValue, lastSyncAt: new Date() } })
+  return { added }
+}
+
+const HEAD = { id: true, folder: true, messageId: true, inReplyTo: true, references: true, subject: true, fromAddress: true, fromName: true, to: true, cc: true, date: true } as const
+
+async function threadIndex(userId: string) {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true } })
+  if (!acc) return null
+  const rows = await prisma.mailMessage.findMany({ where: { userId }, select: HEAD, orderBy: { date: "asc" } })
+  const msgs = rows.map((r) => ({ ...r, to: r.to as unknown as Addr[], cc: r.cc as unknown as Addr[] }))
+  // 보낸함 사본과 받은함 사본(나에게도 보낸 메일)은 한 통으로 — 같은 Message-ID 면 보낸함 것을 남긴다
+  const seen = new Map<string, (typeof msgs)[number]>()
+  const unique = msgs.filter((m) => {
+    const k = m.messageId?.toLowerCase()
+    if (!k) return true
+    const prev = seen.get(k)
+    if (!prev) {
+      seen.set(k, m)
+      return true
+    }
+    return false
+  })
+  return { me: acc.address, msgs: unique, map: buildThreads(unique, acc.address) }
+}
+
+export interface ThreadSummary {
+  id: string
+  subject: string
+  /** 나를 뺀 상대 이름(없으면 주소) */
+  people: string[]
+  count: number
+  lastAt: string
+  lastFromMe: boolean
+  preview: string
+  hasAttachment: boolean
+}
+
+/** 스레드 목록 — 마지막 메일이 최근인 순 */
+export async function listThreads(userId: string, q?: string): Promise<ThreadSummary[]> {
+  const idx = await threadIndex(userId)
+  if (!idx) return []
+  const me = idx.me.toLowerCase()
+  const groups = new Map<string, typeof idx.msgs>()
+  for (const m of idx.msgs) {
+    const t = idx.map.get(m.id)!
+    groups.set(t, [...(groups.get(t) ?? []), m])
+  }
+  const lastIds = [...groups.values()].map((g) => g[g.length - 1].id)
+  const lasts = await prisma.mailMessage.findMany({ where: { id: { in: lastIds }, userId }, select: { id: true, text: true } })
+  const textOf = new Map(lasts.map((l) => [l.id, l.text]))
+  const attach = await prisma.mailMessage.findMany({ where: { userId, NOT: { attachments: { equals: [] } } }, select: { id: true } })
+  const withAttach = new Set(attach.map((a) => a.id))
+  const needle = q?.trim().toLowerCase()
+  const out: ThreadSummary[] = []
+  for (const [id, g] of groups) {
+    const last = g[g.length - 1]
+    const people = new Map<string, string>()
+    for (const m of g) {
+      for (const a of [{ name: m.fromName, address: m.fromAddress }, ...m.to, ...m.cc]) {
+        const k = a.address.toLowerCase()
+        if (k && k !== me && !people.has(k)) people.set(k, a.name || a.address)
+      }
+    }
+    const s: ThreadSummary = {
+      id,
+      subject: g[0].subject || "(제목 없음)",
+      people: [...people.values()],
+      count: g.length,
+      lastAt: last.date.toISOString(),
+      lastFromMe: last.fromAddress.toLowerCase() === me,
+      preview: splitQuotedText(textOf.get(last.id) ?? "").body.replace(/\s+/g, " ").slice(0, 140),
+      hasAttachment: g.some((m) => withAttach.has(m.id)),
+    }
+    if (needle && ![s.subject, s.preview, ...s.people].some((x) => x.toLowerCase().includes(needle))) continue
+    out.push(s)
+  }
+  return out.sort((a, b) => b.lastAt.localeCompare(a.lastAt))
+}
+
+export interface ThreadMessage {
+  id: string
+  fromMe: boolean
+  fromName: string | null
+  fromAddress: string
+  to: Addr[]
+  cc: Addr[]
+  date: string
+  subject: string
+  body: string
+  quoted: string
+  html: string | null
+  htmlQuoted: string | null
+  attachments: { index: number; filename: string; size: number; contentType: string }[]
+}
+
+/** 한 스레드의 메일 — 시간순. 남의 스레드 id 를 주면 null */
+export async function getThread(userId: string, threadId: string): Promise<{ subject: string; me: string; messages: ThreadMessage[] } | null> {
+  const idx = await threadIndex(userId)
+  if (!idx) return null
+  const ids = idx.msgs.filter((m) => idx.map.get(m.id) === threadId).map((m) => m.id)
+  if (!ids.length) return null
+  const rows = await prisma.mailMessage.findMany({ where: { userId, id: { in: ids } }, orderBy: { date: "asc" } })
+  const me = idx.me.toLowerCase()
+  return {
+    subject: rows[0].subject || "(제목 없음)",
+    me: idx.me,
+    messages: rows.map((r) => {
+      const t = splitQuotedText(r.text)
+      const h = r.html ? splitQuotedHtml(r.html) : null
+      return {
+        id: r.id,
+        fromMe: r.fromAddress.toLowerCase() === me,
+        fromName: r.fromName,
+        fromAddress: r.fromAddress,
+        to: r.to as unknown as Addr[],
+        cc: r.cc as unknown as Addr[],
+        date: r.date.toISOString(),
+        subject: r.subject,
+        body: t.body,
+        quoted: t.quoted,
+        html: h ? sanitizeMailHtml(h.body) : null,
+        htmlQuoted: h?.quoted ? sanitizeMailHtml(h.quoted) : null,
+        attachments: r.attachments as unknown as ThreadMessage["attachments"],
+      }
+    }),
+  }
+}
+
+export interface OutgoingFile {
+  filename: string
+  contentType: string
+  content: Buffer
+}
+
+export type SendInput =
+  | { kind: "reply"; threadId: string; all: boolean; text: string; files: OutgoingFile[] }
+  | { kind: "new"; to: Addr[]; cc: Addr[]; subject: string; text: string; files: OutgoingFile[] }
+
+/** 보낸다 — 사용자가 보내기를 눌렀을 때만 부른다. SMTP 로 보내고 보낸편지함에 사본을 넣은 뒤 새로 가져온다 */
+export async function sendMail(userId: string, senderName: string, input: SendInput): Promise<{ ok: true; threadId: string | null } | { ok: false; error: string }> {
+  const creds = await credsOf(userId)
+  if (!creds) return { ok: false, error: "메일이 연결되어 있지 않습니다" }
+  const total = input.files.reduce((s, f) => s + f.content.length, 0)
+  if (total > ATTACH_LIMIT) return { ok: false, error: "첨부는 합계 25MB 까지입니다" }
+
+  let to: Addr[], cc: Addr[], subject: string, text: string
+  let headers: { inReplyTo?: string; references?: string[] } = {}
+  if (input.kind === "reply") {
+    const thread = await getThread(userId, input.threadId)
+    if (!thread) return { ok: false, error: "스레드를 찾을 수 없습니다" }
+    const lastId = thread.messages[thread.messages.length - 1].id
+    const last = await prisma.mailMessage.findFirstOrThrow({ where: { id: lastId, userId } })
+    const src = { ...last, to: last.to as unknown as Addr[], cc: last.cc as unknown as Addr[] }
+    ;({ to, cc } = replyRecipients(src, creds.address, input.all))
+    subject = replySubject(last.subject)
+    headers = replyThreadHeaders(src)
+    text = `${input.text.trim()}\n\n${quotedOriginal(src)}`
+  } else {
+    to = input.to
+    cc = input.cc
+    subject = input.subject
+    text = input.text
+  }
+  if (!to.length) return { ok: false, error: "받는 사람이 없습니다" }
+
+  const fmt = (a: Addr) => (a.name ? { name: a.name, address: a.address } : a.address)
+  const builder = nodemailer.createTransport({ streamTransport: true, buffer: true })
+  const built = await builder.sendMail({
+    from: { name: senderName, address: creds.address },
+    to: to.map(fmt),
+    cc: cc.map(fmt),
+    subject,
+    text,
+    ...(headers.inReplyTo ? { inReplyTo: headers.inReplyTo, references: headers.references } : {}),
+    attachments: input.files.map((f) => ({ filename: f.filename, contentType: f.contentType, content: f.content })),
+  })
+  const raw = built.message as Buffer
+  const t = await mailTransport()
+  try {
+    await t.send(creds, raw, { from: creds.address, to: [...to, ...cc].map((a) => a.address) })
+  } catch (e) {
+    return { ok: false, error: `보내지 못했습니다 — ${e instanceof Error ? e.message : String(e)}` }
+  }
+  // 보낸편지함 사본은 실패해도 발송은 된 것 — 다음 가져오기에서 빠질 뿐이다
+  await t.appendSent(creds, raw).catch(() => {})
+  await syncMail(userId).catch(() => {})
+  const parsed = await simpleParser(raw)
+  const mine = parsed.messageId ? await prisma.mailMessage.findFirst({ where: { userId, messageId: parsed.messageId }, select: { id: true } }) : null
+  const idx = mine ? await threadIndex(userId) : null
+  return { ok: true, threadId: (mine && idx?.map.get(mine.id)) ?? (input.kind === "reply" ? input.threadId : null) }
+}
+
+/** 첨부 하나 — 열 때 IMAP 에서 원문을 받아 그 첨부만 꺼낸다 */
+export async function getAttachment(userId: string, messageId: string, index: number): Promise<OutgoingFile | null> {
+  const row = await prisma.mailMessage.findFirst({ where: { id: messageId, userId }, select: { folder: true, uid: true } })
+  if (!row) return null
+  const creds = await credsOf(userId)
+  if (!creds) return null
+  const src = await (await mailTransport()).source(creds, row.folder as Folder, row.uid)
+  if (!src) return null
+  const a = (await simpleParser(src)).attachments[index]
+  return a ? { filename: a.filename ?? `첨부 ${index + 1}`, contentType: a.contentType, content: a.content } : null
+}
