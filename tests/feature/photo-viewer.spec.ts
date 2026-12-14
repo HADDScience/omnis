@@ -15,7 +15,12 @@ let me: string
 let other: string
 let png: Buffer
 
-async function photoMessage(authorId: string, names: string[], at: Date) {
+// 시험마다 만든 사진 글은 2분씩 떨어뜨린다 — 같은 사람이 1분 안에 연달아 보낸 사진 글은 한 묶음으로 합쳐 그린다(lib/photo-album.ts albumRuns).
+// 묶음은 tests/feature/chat-photo-album.spec.ts 가 본다. 순서(앞 시험 글이 위)는 그대로다
+let seq = 0
+const BASE = Date.now() - 40 * 60_000
+async function photoMessage(authorId: string, names: string[]) {
+  const at = new Date(BASE + ++seq * 2 * 60_000)
   const m = await prisma.chatMessage.create({ data: { roomId: COMPANY, authorId, content: "", createdAt: at } })
   created.messages.push(m.id)
   const ids: string[] = []
@@ -69,7 +74,7 @@ for (const [name, use] of [
     test.use(use)
 
     test("사진을 누르면 뷰어 — 이름 · 시각, 썸네일 줄, 넘기기, 주소, 원본으로 바뀜, 닫기", async ({ page }) => {
-      const { messageId, fileIds } = await photoMessage(other, ["첫.png", "둘.png"], new Date(Date.now() - 1000))
+      const { messageId, fileIds } = await photoMessage(other, ["첫.png", "둘.png"])
       await open(page)
       await photoIn(page, messageId).click()
       const v = viewer(page)
@@ -107,7 +112,7 @@ for (const [name, use] of [
     })
 
     test("한 번 탭은 위아래 단추를 숨기고, 두 번 탭은 확대 · 되돌림", async ({ page }) => {
-      const { messageId } = await photoMessage(other, ["탭.png"], new Date(Date.now() - 900))
+      const { messageId } = await photoMessage(other, ["탭.png"])
       await open(page)
       await photoIn(page, messageId).click()
       const v = viewer(page)
@@ -126,7 +131,7 @@ for (const [name, use] of [
     })
 
     test("새로고침 · 공유 링크(?photo=)로 다시 열리고, 이름을 누르면 그 글로 가서 튕긴다", async ({ page }) => {
-      const { messageId, fileIds } = await photoMessage(other, ["주소.png"], new Date(Date.now() - 800))
+      const { messageId, fileIds } = await photoMessage(other, ["주소.png"])
       await page.addInitScript(() => {
         const plays: (string | null)[] = []
         ;(window as unknown as { __plays: (string | null)[] }).__plays = plays
@@ -148,8 +153,8 @@ for (const [name, use] of [
 
     // 2026-11-12 모아보기는 방 서랍의 사진 탭으로 옮겼다 — 뷰어를 닫고 서랍을 연다. 사진을 고르면 뷰어가 서랍 위에 뜬다
     test("모아보기 — 방 서랍의 사진 탭(최신순 격자)을 열고, 누르면 그 사진을 연다", async ({ page }) => {
-      const older = await photoMessage(other, ["옛.png"], new Date(Date.now() - 700))
-      const newer = await photoMessage(other, ["새.png"], new Date(Date.now() - 600))
+      const older = await photoMessage(other, ["옛.png"])
+      const newer = await photoMessage(other, ["새.png"])
       await open(page)
       await photoIn(page, older.messageId).click()
       await viewer(page).getByRole("button", { name: "이 방 사진 모아보기" }).click()
@@ -165,7 +170,7 @@ for (const [name, use] of [
     })
 
     test("내 글의 사진은 확인 뒤 글째 지운다 · 공유는 앱 안 링크", async ({ page }) => {
-      const mine = await photoMessage(me, ["내.png"], new Date(Date.now() - 500))
+      const mine = await photoMessage(me, ["내.png"])
       await page.addInitScript(() => {
         const shared: string[] = []
         ;(window as unknown as { __shared: string[] }).__shared = shared
@@ -197,7 +202,7 @@ for (const [name, use] of [
     })
 
     test("공유 — Web Share 가 없으면 링크를 복사한다 · 화면 밖으로 넘치지 않고 단추는 44px", async ({ page }) => {
-      const { messageId, fileIds } = await photoMessage(other, ["복사.png", "둘.png"], new Date(Date.now() - 400))
+      const { messageId, fileIds } = await photoMessage(other, ["복사.png", "둘.png"])
       await page.addInitScript(() => {
         const copied: string[] = []
         ;(window as unknown as { __copied: string[] }).__copied = copied

@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { albumPhotos, albumRows, citedNumbers } from "./photo-album"
+import { ALBUM_GAP_MS, albumPhotos, albumRows, albumRunOf, albumRuns, citedNumbers, isChatAlbumImage, isPhotoOnly, mergeAlbumRuns } from "./photo-album"
 
 test("줄 나누기 — 3장 줄을 기본으로, 1장만 남는 줄은 만들지 않는다", () => {
   assert.deepEqual(albumRows(0), [])
@@ -37,4 +37,60 @@ test("묶음 사진 — 답이 가리킨 사진만, 출처 순서대로", () => 
   const got = albumPhotos("행사 부스 사진입니다 [4, 1, 2]", sources)
   assert.deepEqual(got.map((g) => [g.photo.id, g.num]), [["a", 1], ["d", 4]])
   assert.deepEqual(albumPhotos("관련 내용을 찾지 못했습니다.", sources), [])
+})
+
+// ─── 채팅 사진 묶음 ───
+
+const T0 = Date.parse("2026-12-14T03:00:00Z")
+const jpg = (id: string) => ({ id, name: `${id}.jpg`, path: `/f/${id}`, mimeType: "image/jpeg", size: 200_000 })
+const msg = (id: string, author: string, sec: number, extra: Record<string, unknown> = {}) => ({
+  id,
+  content: "",
+  createdAt: new Date(T0 + sec * 1000).toISOString(),
+  author: { id: author },
+  files: [jpg(`f-${id}`)],
+  task: null as { id: string } | null,
+  ...extra,
+})
+const ids = (runs: { id: string }[][]) => runs.map((r) => r.map((m) => m.id))
+
+test("사진만 글 — 글 · 답장 · 회의록 · 보내지 못한 글 · 사진 아닌 파일은 아니다", () => {
+  assert.equal(isPhotoOnly(msg("a", "u1", 0), isChatAlbumImage), true)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { content: "보세요" }), isChatAlbumImage), false)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { replyTo: { id: "x" } }), isChatAlbumImage), false)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { _failed: "실패" }), isChatAlbumImage), false)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { deletedAt: "2026-12-14" }), isChatAlbumImage), false)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { files: [{ ...jpg("p"), mimeType: "application/pdf" }] }), isChatAlbumImage), false)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { files: [{ ...jpg("p"), mimeType: "image/svg+xml" }] }), isChatAlbumImage), false)
+  assert.equal(isPhotoOnly(msg("a", "u1", 0, { files: [] }), isChatAlbumImage), false)
+})
+
+test("묶음 — 같은 사람이 짧은 간격으로 연달아 보낸 사진 글만, 사이에 글 · 다른 사람 · 간격이 끼면 끊는다", () => {
+  const list = [
+    msg("a", "u1", 0), msg("b", "u1", 2), msg("c", "u1", 5), // 한 번에 고른 세 장
+    msg("d", "u2", 6), // 다른 사람
+    msg("e", "u1", 7), msg("f", "u1", 7 + ALBUM_GAP_MS / 1000 + 1), // 간격이 길다
+    msg("g", "u1", 200), msg("h", "u1", 201, { content: "이거요" }), msg("i", "u1", 202), // 글이 끼었다
+  ]
+  assert.deepEqual(ids(albumRuns(list, isChatAlbumImage)), [["a", "b", "c"], ["d"], ["e"], ["f"], ["g"], ["h"], ["i"]])
+})
+
+test("묶음 — 보내는 중인 글(쓴 사람 me)도 앞서 보낸 내 사진과 이어 붙는다, 업무가 다르면 끊는다", () => {
+  const list = [msg("a", "u1", 0), msg("temp-1", "me", 1, { files: [{ ...jpg("up"), _uploading: true }] }), msg("x", "u1", 2, { task: { id: "t1" } })]
+  const merged = mergeAlbumRuns(list, "u1")
+  assert.equal(merged.length, 2)
+  assert.deepEqual(merged[0]._album, ["a", "temp-1"])
+  assert.equal(merged[0].id, "a")
+  assert.equal(merged[0].createdAt, list[0].createdAt)
+  type Tagged = { id: string; _messageId?: string }
+  assert.deepEqual((merged[0].files as Tagged[]).map((f) => [f.id, f._messageId]), [["f-a", "a"], ["up", "temp-1"]])
+  assert.equal(merged[1]._album, undefined)
+  assert.equal((merged[1].files as Tagged[])[0]._messageId, undefined, "혼자인 글은 그대로")
+})
+
+test("묶음 찾기 — 뷰어는 누른 사진이 든 묶음 전체를 넘겨 본다", () => {
+  const list = [msg("a", "u1", 0), msg("b", "u1", 1), msg("c", "u2", 2)]
+  assert.deepEqual(albumRunOf(list, "b", isChatAlbumImage)?.map((m) => m.id), ["a", "b"])
+  assert.deepEqual(albumRunOf(list, "c", isChatAlbumImage)?.map((m) => m.id), ["c"])
+  assert.equal(albumRunOf(list, "z", isChatAlbumImage), null)
 })
