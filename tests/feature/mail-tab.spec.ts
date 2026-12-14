@@ -233,6 +233,13 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(msgs.nth(0)).toHaveAttribute("data-collapsed", "")
       // 위 막대에는 지원하지 않는 동작(보관 · 삭제 · 안 읽음)을 두지 않는다
       await expect(thread.getByRole("button", { name: /보관|삭제|안 읽음/ })).toHaveCount(0)
+      if (kind === "phone") {
+        // 뒤로 단추 — 채팅 대화 머리와 같은 44px 원 · 26px 화살표
+        const back = await thread.locator("[data-mail-back]").boundingBox()
+        expect(back!.width).toBeGreaterThanOrEqual(44)
+        expect(back!.height).toBeGreaterThanOrEqual(44)
+        expect((await thread.locator("[data-mail-back] svg").boundingBox())!.width).toBeGreaterThanOrEqual(26)
+      }
       await shot(page, `${kind}-3-thread`)
 
       // 전체답장 — 참조까지 받는 사람에 든다(보내지 않고 닫는다)

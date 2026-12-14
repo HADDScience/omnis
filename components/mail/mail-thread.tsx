@@ -21,6 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
+import { buttonVariants } from "@/components/ui/button"
 import { replyRecipients, type Addr } from "@/lib/mail/compose"
 import { newSendId, postMail, reloadsAfterSend } from "@/lib/mail/send-client"
 import { SendError } from "./send-error"
@@ -401,8 +402,15 @@ export function MailThread({ threadId, onBack, onSent }: { threadId: string; onB
     <div data-mail-thread className="relative flex min-h-0 flex-1 flex-col">
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="sticky top-0 z-10 flex items-center px-2 pt-[calc(var(--safe-top)+8px)] pb-1 md:hidden">
-          <button type="button" onClick={onBack} aria-label="메일 목록" className="glass flex size-11 items-center justify-center rounded-full">
-            <HugeiconsIcon icon={ArrowLeft01Icon} size={22} aria-hidden />
+          {/* 채팅 · 업무 대화 머리의 뒤로 단추(RoomBackLink)와 같은 모양 — 유리 원, 26px 화살표. 폰에서 그쪽은 touch-target 으로 44px 이 되는데, rem 이 작아 h-11 은 35.75px 이라 여기는 px 로 44 를 박는다 */}
+          <button
+            type="button"
+            data-mail-back
+            onClick={onBack}
+            aria-label="메일 목록"
+            className={cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "touch-target glass h-[44px] w-auto min-w-[44px] shrink-0 rounded-full")}
+          >
+            <HugeiconsIcon icon={ArrowLeft01Icon} size={26} aria-hidden className="size-[26px]" />
           </button>
         </div>
         <div className="mx-auto max-w-[860px] px-3 pt-2 pb-36 md:px-6 md:pt-6">
