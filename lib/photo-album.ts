@@ -49,3 +49,100 @@ export function albumPhotos<T extends { source: string }>(answer: string, source
     .map((s, i) => ({ photo: s, num: i + 1 }))
     .filter(({ photo, num }) => photo.source === "PHOTO" && cited.has(num))
 }
+
+// ─── 채팅 사진 묶음 ───
+import { safeInlineType } from "./file-serving"
+import { isLargeUpload } from "./large-upload/rules"
+
+/** 말풍선에서 사진으로 그리는 첨부 — 그 자리에서 열리는 이미지 형식이고 큰 첨부가 아닌 것(큰 사진은 파일 카드). components/chat/message-list.tsx 와 뷰어가 같이 쓴다 */
+export const isChatAlbumImage = (f: AlbumFile) => !!safeInlineType(f.mimeType)?.startsWith("image/") && !isLargeUpload(f.size)
+
+// 채팅방은 고른 사진을 한 장씩 따로 보낸다(올리기 · 다시 보내기가 사진마다 따로 돈다, components/chat/chat-panel.tsx sendFilesNow).
+// 화면에서는 같은 사람이 짧은 간격으로 연달아 보낸 「사진만 있는 글」 을 카톡 「묶어 보내기」 처럼 한 덩어리 격자로 보인다.
+
+/** 앞 사진 글과 이만큼 안에 온 사진 글만 묶는다 — 여러 장을 한 번에 고르면 몇 초 안에 다 올라간다 */
+export const ALBUM_GAP_MS = 60_000
+
+export interface AlbumFile {
+  mimeType: string
+  size: number
+}
+
+export interface AlbumMessage<F extends AlbumFile = AlbumFile> {
+  id: string
+  content: string
+  createdAt: string
+  author: { id: string }
+  files?: F[] | null
+  deletedAt?: string | null
+  _isSystem?: boolean
+  _failed?: unknown
+  replyTo?: unknown
+  meeting?: unknown
+  task?: { id: string } | null
+}
+
+/** 글 없이 사진만 붙은 글 — 답장 · 회의록 · 지운 글 · 시스템 글 · 보내지 못한 글은 아니다(따로 고르고 다시 보내야 한다) */
+export function isPhotoOnly<F extends AlbumFile>(m: AlbumMessage<F>, isImage: (f: F) => boolean): boolean {
+  if (m.content.trim() || m.deletedAt || m._isSystem || m._failed || m.replyTo || m.meeting) return false
+  return !!m.files?.length && m.files.every(isImage)
+}
+
+/**
+ * 연달아 묶일 글끼리 — 입력 순서 그대로 나눈다. 같은 사람(authorKey) · 같은 업무 · 앞 사진 글과 ALBUM_GAP_MS 안 · 같은 날.
+ * 묶이지 않는 글은 길이 1 인 묶음이다.
+ */
+export function albumRuns<F extends AlbumFile, M extends AlbumMessage<F>>(
+  messages: M[],
+  isImage: (f: F) => boolean,
+  authorKey: (m: M) => string = (m) => m.author.id,
+): M[][] {
+  const runs: M[][] = []
+  for (const m of messages) {
+    const run = runs.at(-1)
+    const prev = run?.at(-1)
+    const joins =
+      !!prev &&
+      isPhotoOnly(prev, isImage) &&
+      isPhotoOnly(m, isImage) &&
+      authorKey(prev) === authorKey(m) &&
+      (prev.task?.id ?? null) === (m.task?.id ?? null) &&
+      sameLocalDay(prev.createdAt, m.createdAt) &&
+      Math.abs(Date.parse(m.createdAt) - Date.parse(prev.createdAt)) <= ALBUM_GAP_MS
+    if (joins) run!.push(m)
+    else runs.push([m])
+  }
+  return runs
+}
+
+// 날 구분선(lib/chat-layout.ts dayKey)과 같은 기준 — 브라우저 시각의 날. 묶음이 날 구분선을 넘지 않는다
+const localDay = (iso: string) => { const d = new Date(iso); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` }
+const sameLocalDay = (a: string, b: string) => localDay(a) === localDay(b)
+
+/** 그 글이 든 묶음 — 뷰어가 묶음 전체를 넘겨 보게 한다. 없으면 null */
+export function albumRunOf<F extends AlbumFile, M extends AlbumMessage<F>>(
+  messages: M[],
+  messageId: string,
+  isImage: (f: F) => boolean,
+  authorKey?: (m: M) => string,
+): M[] | null {
+  return albumRuns(messages, isImage, authorKey).find((r) => r.some((m) => m.id === messageId)) ?? null
+}
+
+/**
+ * 연달아 보낸 사진 글을 한 글로 합친다 — 채팅 목록(components/chat/message-list.tsx)과 업무 상세 스레드가 같이 쓴다.
+ * 합친 글은 첫 글 그대로(id · 시각 — 사진이 더 붙어도 그리는 자리가 흔들리지 않는다)에 사진마다 실린 글(_messageId),
+ * 묶인 글 id 전부(_album)를 단다. 보내는 중인 글의 쓴 사람은 "me" 라 지금 사람 id 로 맞춰 본다.
+ */
+export function mergeAlbumRuns<M extends AlbumMessage>(
+  messages: M[],
+  currentUserId?: string,
+): (M & { _album?: string[] })[] {
+  // 사진마다 _messageId 를 단다 — 파일 모양(F)은 부르는 쪽 것 그대로다(FileInfo 에 _messageId 칸이 있다)
+  const runs = albumRuns<AlbumFile, M>(messages, isChatAlbumImage, (m) => (m.author.id === "me" && currentUserId ? currentUserId : m.author.id))
+  return runs.map((run) =>
+    run.length === 1
+      ? run[0]
+      : { ...run[0], files: run.flatMap((m) => (m.files ?? []).map((f) => ({ ...f, _messageId: m.id }))), _album: run.map((m) => m.id) },
+  )
+}

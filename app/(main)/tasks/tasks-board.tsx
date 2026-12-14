@@ -382,7 +382,8 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
       body: JSON.stringify({ status: newStatus }),
     })
     if (!res.ok) {
-      toast.error("상태 변경 실패")
+      // 401 은 로그인이 끝난 것 — 알림 · 로그인 화면 이동은 셸(SessionExpiryWatch)이 한 번만 한다
+      if (res.status !== 401) toast.error("상태 변경 실패")
       setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)))
     } else {
       router.refresh()

@@ -84,6 +84,7 @@ AI 와 함께 일할 때 가장 비싼 실수는 **없는 사실을 지어내는
 | [troubleshootings/migration-traps.md](troubleshootings/migration-traps.md) | reference | 이 작업에서 실제로 밟은 함정들 (마이그레이션 이름 · 운영이 main 보다 앞섬 · 대화형 트랜잭션 5초) |
 | [troubleshootings/client-error-visibility.md](troubleshootings/client-error-visibility.md) | canonical | 화면이 흰 채로 죽는데 아무도 모르던 문제와 그 배관 |
 | [troubleshootings/large-file-upload.md](troubleshootings/large-file-upload.md) | investigation | 4MB 넘는 첨부가 메시지째 막힌다 — 이유 표시 · NAS 파일 연결 · 실패를 메일/이슈로. NAS 탐색기 함정(크기 · `&amp;` · NFD). 운영 확인 전 |
+| [troubleshootings/session-expired-401.md](troubleshootings/session-expired-401.md) | investigation | 세션이 빈 채 보드를 쓰다 「상태 변경 실패」(2026-12-14 401) — 원인 미확정 · 401 이면 로그인으로 · 인증 로그 |
 | [tech/stack-and-conventions.md](tech/stack-and-conventions.md) | canonical | 스택·base-vega 관례·Gemini 함정 |
 | [tech/gemini-data-handling.md](tech/gemini-data-handling.md) | canonical | Gemini 로 무엇이 나가는가 · 유료 티어와 처리위탁의 근거 · 위험 순위 · 마스킹 스냅샷 · 키 |
 | [manual/ai-pairing.md](manual/ai-pairing.md) | guide | AI 와 함께 이 저장소에서 일하는 법 |

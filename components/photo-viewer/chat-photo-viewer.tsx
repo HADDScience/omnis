@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import { apiUrl } from "@/lib/base-path"
 import { isViewerImage, PHOTO_PARAM, withPhotoParam, type ViewerPhoto } from "@/lib/photo-viewer"
+import { albumRunOf, isChatAlbumImage } from "@/lib/photo-album"
 import { PhotoViewer } from "@/components/photo-viewer/photo-viewer"
 import { PhotoViewerContext } from "@/components/photo-viewer/context"
 import { RoomPhotoGrid, type RoomPhoto } from "@/components/photo-viewer/room-photo-grid"
@@ -89,15 +90,16 @@ export function ChatPhotoViewer({
 
   const showMessagePhoto = useCallback(
     (messageId: string, fileId: string, mode: "push" | "replace") => {
-      const m = messages.find((x) => x.id === messageId)
-      const photos = m ? photosOf(m) : []
+      // 사진 묶음(같은 사람이 연달아 보낸 사진 글, lib/photo-album.ts)이면 묶음 전체를 넘겨 본다 — 말풍선이 한 덩어리로 보이는 그대로
+      const run = albumRunOf(messages, messageId, isChatAlbumImage, (x) => (x.author.id === "me" ? currentUserId : x.author.id))
+      const photos = (run ?? []).flatMap(photosOf)
       const index = photos.findIndex((p) => p.fileId === fileId)
       if (index < 0) return false
       setView({ photos, index })
       setUrl(fileId, mode)
       return true
     },
-    [messages, photosOf, setUrl],
+    [messages, photosOf, setUrl, currentUserId],
   )
 
   useEffect(() => {

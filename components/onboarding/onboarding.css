@@ -122,9 +122,14 @@
 }
 @media (max-height: 750px) and (min-width: 768px) { .intro-header { padding-top: 8px; padding-bottom: 8px; }.intro-chapter { gap: 18px; padding-top: 8px; padding-bottom: 12px; }.intro-copy h1 { font-size: 40px; }.has-demo .intro-copy h1 { font-size: 30px; }.intro-chat-body { min-height: 225px; padding: 16px; }.intro-copy p { margin-top: 10px; }.intro-footer { padding-bottom: 8px; }.intro-mark { width: 75px; height: 75px; } }
 @media (prefers-reduced-motion: reduce) { .omnis-tour-surface *, .omnis-tour-surface *::before { animation: none !important; transition: none !important; } }
-.spotlight-surface { overflow: hidden; }
+.spotlight-surface { overflow: hidden; --tour-safe-top: env(safe-area-inset-top, 0px); --tour-safe-bottom: env(safe-area-inset-bottom, 0px); }
+/* 안전 영역 탐침 — spotlight-tour.tsx visibleBand 가 이 padding 을 px 로 읽는다 */
+.spotlight-safe-probe { position: absolute; top: 0; left: 0; width: 0; height: 0; visibility: hidden; pointer-events: none; padding-top: var(--tour-safe-top); padding-bottom: var(--tour-safe-bottom); }
 .spotlight-shade { position: absolute; inset: 0; }
-.spotlight-card { position: absolute; left: 16px; top: 16px; width: min(330px, calc(100% - 32px)); padding: 24px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 60px #00000030; animation: intro-arrive .4s both; max-height: calc(100% - 32px); overflow: auto; }
+.spotlight-card { position: absolute; left: 16px; top: 16px; width: min(330px, calc(100% - 32px)); padding: 24px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); border-radius: 16px; box-shadow: 0 18px 60px #00000030; animation: intro-arrive .4s both; max-height: calc(100% - 32px - var(--tour-safe-top) - var(--tour-safe-bottom)); overflow: hidden; display: flex; flex-direction: column; }
+/* 보이는 높이가 모자라면 읽을 거리만 스크롤하고, 진행 막대 · 단추 줄은 설명창 바닥에 늘 남는다(2026-12-14 인앱 브라우저) */
+.spotlight-card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.spotlight-card-foot { flex: none; }
 .spotlight-card h2 { font-size: 20px; font-weight: 600; letter-spacing: -.04em; line-height: 1.4; }
 .spotlight-card p { font-size: 13px; line-height: 1.85; margin: 13px 0 20px; color: var(--muted-foreground); word-break: keep-all; }
 .spotlight-card .spotlight-fallback { font-size: 11px; margin-top: -10px; }

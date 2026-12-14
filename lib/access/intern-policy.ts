@@ -4,6 +4,8 @@
 // 기본 거부: 화면 · API · AI 도구 모두 목록에 넣기 전까지 인턴에게 닫힌다. 새 라우트 · 새 도구가 생겨도 저절로 막힌다.
 // 목록에 든 문을 지난 뒤의 행 거르기(업무 · 방 · 글 · 파일 · 카드 · NAS)는 principal.ts 의 범위로 한다.
 
+import { needsLogin } from "../login-return"
+
 export const GRANT_KINDS = ["knowledge_card", "category", "nas_folder", "task", "room"] as const
 export type GrantKind = (typeof GRANT_KINDS)[number]
 export const isGrantKind = (k: string): k is GrantKind => (GRANT_KINDS as readonly string[]).includes(k)
@@ -84,7 +86,8 @@ export const INTERN_API: readonly Rule[] = [
 export const INTERN_PAGES: readonly Rule[] = [
   { path: "chat/**" },
   { path: "tasks" },
-  { path: "tasks/*" },
+  // 업무 상세만 — tasks/* 는 tasks/projects(회사 프로젝트 정리) · tasks/overview 까지 열었다(2026-12-14 점검)
+  { path: "tasks/:uuid" },
   // 캘린더 — 본인 업무 마감만 보인다(2026-12-10)
   { path: "calendar" },
   { path: "settings" },
@@ -170,6 +173,17 @@ export function internApiAllowed(apiPath: string, method: string): boolean {
 /** 화면 경로 — 인턴에게 열렸나 */
 export function internPageAllowed(pagePath: string): boolean {
   return allowedBy(INTERN_PAGES, segments(pagePath).join("/"))
+}
+
+/**
+ * 인턴이 열면 화면을 그리기 전에 돌려보낼 주소인가 — 로그인 화면 묶음 app/(main) 아래(login-return PROTECTED_PREFIXES,
+ * 새 폴더는 시험이 목록에 넣게 한다)인데 INTERN_PAGES 에 없는 것. /account(비밀번호 바꾸기)는 app/(auth) 라 뺀다.
+ * proxy.ts 가 page 가 DB 를 읽기 전에 부른다 — layout 의 redirect 는 page 와 함께 그려져 자료가 응답에 실렸다(2026-12-14 점검).
+ */
+export function internPageGated(pagePath: string): boolean {
+  const p = `/${segments(pagePath).join("/")}`
+  if (p === "/account" || p.startsWith("/account/")) return false
+  return needsLogin(p) && !internPageAllowed(p)
 }
 
 /** NAS 경로가 연 폴더 아래인가 — 경로는 / 로 나눈 마디 단위로 비교한다(「연구」 가 「연구소」 를 열지 않게) */

@@ -2,7 +2,7 @@
 kind: canonical
 status: active
 canonical: mydocs/tech/auth-architecture.md
-last_verified: 2026-11-06
+last_verified: 2026-12-14
 ---
 
 # 사내 도구 인증 구조
@@ -123,6 +123,16 @@ audience 격리, 만료, 1회용 강제. `verify-sso-live.ts` 는 배포본이 �
   `(main)` 화면에서만 막힌다(레이아웃이 `isActive` 를 본다). 비밀번호를 바꿔도 이미 받은 세션은 화면·API·MCP 모두 그대로다.
   임시 비밀번호 안내는 권하기만 하고 막지 않는다(2026-11-06 핫픽스).
 - 인증 기록(`auth.*`)은 `/api/activity` 에 내보내지 않는다.
+
+## 인턴 화면 막기 (2026-12-14)
+
+인턴에게 닫힌 화면은 **`proxy.ts` 에서 page 를 그리기 전에** `/chat` 으로 307 보낸다(HTML · RSC 요청 모두).
+
+- 판정: `lib/access/intern-policy.ts` `internPageGated` — `app/(main)` 아래(`lib/login-return.ts` `PROTECTED_PREFIXES`, `/account` 제외)인데 `INTERN_PAGES` 에 없는 주소. 새 `app/(main)` 폴더는 `login-return.test.ts` 가 목록에 넣게 해서 저절로 막힌다.
+- 역할: 프록시가 `authProxy`(NextAuth 감싸개)로 세션을 읽는다. jwt 콜백이 계정을 다시 읽으므로 역할 전환이 바로 먹는다. 판정에 걸리는 주소(인턴에게 닫힌 화면)를 직원이 열 때만 DB 를 한 번 더 읽는다.
+- 까닭: `app/(main)/layout.tsx` 의 `redirect` 는 layout 과 page 가 함께 그려져, 넘어가기 전에 page 가 읽은 회사 자료(거래처 · 견적 · 회사 기록 · 과제 · 시장기업)가 응답에 실렸다. layout 의 판정은 두 번째 겹으로 남긴다.
+- 허용은 정확히: 업무는 `tasks` · `tasks/:uuid` 만(`tasks/*` 는 `tasks/projects` 까지 열었다).
+- 시험: `lib/access/intern-policy.test.ts`(판정), `tests/feature/intern-role.spec.ts` 「닫힌 화면은 그리기 전에 돌려보낸다」(`app/(main)` 의 화면 전부를 인턴으로 열어 응답에 시드 회사 자료 이름이 없는지, 직원에게는 보이는지).
 
 ## 하지 말 것
 
