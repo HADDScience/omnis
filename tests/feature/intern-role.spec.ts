@@ -285,7 +285,7 @@ test("초대 링크로 비밀번호를 정하면 바로 채팅으로 들어가�
   await page.goto(`/invite/${token}`)
   await expect(page.getByText(`${name} 님, 반갑습니다`)).toBeVisible({ timeout: 20_000 })
   await page.getByLabel("비밀번호", { exact: true }).fill("intern-pass-2026")
-  await page.getByLabel("비밀번호 확인").fill("intern-pass-2026")
+  await page.getByLabel("비밀번호 확인", { exact: true }).fill("intern-pass-2026")
   await page.getByRole("button", { name: "시작하기" }).click()
   await page.waitForURL("**/chat", { timeout: 20_000 })
   expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).isActive).toBe(true)
@@ -310,7 +310,7 @@ test("초대 가입 뒤 사용 안내를 끝까지 넘겨도 로그인 화면으
   await page.goto(`/invite/${token}`)
   await expect(page.getByText(`${name} 님, 반갑습니다`)).toBeVisible({ timeout: 20_000 })
   await page.getByLabel("비밀번호", { exact: true }).fill("intern-pass-2026")
-  await page.getByLabel("비밀번호 확인").fill("intern-pass-2026")
+  await page.getByLabel("비밀번호 확인", { exact: true }).fill("intern-pass-2026")
   await page.getByRole("button", { name: "시작하기" }).click()
   await page.waitForURL("**/chat", { timeout: 20_000 })
 
