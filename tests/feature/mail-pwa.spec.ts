@@ -43,17 +43,22 @@ test("iOS 홈 화면 앱 — 작은 안내 창 대신 할 일을 먼저 보여 �
   await expect(page.locator("video[data-mail-video-pip]")).toHaveCount(0)
   await expect(guide.locator("[data-mail-video-pip-open]")).toHaveCount(0)
 
-  // 「웍스로 가기」 — 링크 그대로 웍스
-  const tab = page.context().waitForEvent("page")
+  // 「웍스로 가기」 — 먼저 Safari 앱 스킴(x-safari-https://)으로. 새 창을 열지 않는다
   await guide.locator("[data-mail-go-works]").click()
+  // Chromium 에는 Safari 가 없다 — 화면이 숨겨지지 않으면 원래 링크(iOS 에선 앱 안 시트)를 내놓는다
+  const fallback = guide.locator("[data-mail-issuer-blocked]")
+  await expect(fallback).toBeVisible({ timeout: 10_000 })
+  expect(page.context().pages()).toHaveLength(1)
+  await expect(fallback).toHaveAttribute("href", WORKS)
+  await expect(guide.locator("[data-mail-go-works]")).toHaveCount(0)
+
+  // 원래 링크 — 시트(여기선 새 탭)로 웍스. 시트는 화면을 숨기지 않으니 닫고 오면 바로 붙여넣기
+  const tab = page.context().waitForEvent("page")
+  await fallback.click()
   const works = await tab
   await expect.poll(() => works.url()).toBe(WORKS)
   await works.close()
-
-  // 돌아오면 붙여넣기부터
   await page.bringToFront()
-  await page.evaluate(() => window.dispatchEvent(new Event("focus")))
   await expect(guide).toHaveAttribute("data-returned", "")
   await expect(guide.locator("[data-mail-paste-form]")).toBeVisible()
-  await expect(guide.locator("[data-mail-go-works]")).toHaveCount(0)
 })
