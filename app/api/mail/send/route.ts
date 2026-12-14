@@ -36,16 +36,18 @@ export async function POST(req: NextRequest) {
     files.push({ filename: f.name, contentType: f.type || "application/octet-stream", content: Buffer.from(await f.arrayBuffer()) })
   }
   const kind = form.get("kind")
+  // 화면이 만든 보내기 번호 — 다시 시도해도 한 번만 나간다
+  const sendId = /^[A-Za-z0-9-]{8,64}$/.test(String(form.get("sendId") ?? "")) ? String(form.get("sendId")) : undefined
   let r
   if (kind === "reply") {
     if (!text.trim()) return apiError(400, "내용을 써 주세요")
-    r = await sendMail(me.id, me.name, { kind: "reply", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, all: form.get("all") === "1", text, files })
+    r = await sendMail(me.id, me.name, { kind: "reply", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, all: form.get("all") === "1", text, files }, sendId)
   } else if (kind === "forward") {
     const to = addrs(String(form.get("to") ?? ""))
     const cc = addrs(String(form.get("cc") ?? ""))
     if (!to || !to.length) return apiError(400, "받는 사람 주소를 확인해 주세요")
     if (!cc) return apiError(400, "참조 주소를 확인해 주세요")
-    r = await sendMail(me.id, me.name, { kind: "forward", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, to, cc, text, files })
+    r = await sendMail(me.id, me.name, { kind: "forward", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, to, cc, text, files }, sendId)
   } else {
     const to = addrs(String(form.get("to") ?? ""))
     const cc = addrs(String(form.get("cc") ?? ""))
@@ -53,7 +55,7 @@ export async function POST(req: NextRequest) {
     if (!cc) return apiError(400, "참조 주소를 확인해 주세요")
     const subject = String(form.get("subject") ?? "").trim()
     if (!subject) return apiError(400, "제목을 써 주세요")
-    r = await sendMail(me.id, me.name, { kind: "new", to, cc, subject, text, files })
+    r = await sendMail(me.id, me.name, { kind: "new", to, cc, subject, text, files }, sendId)
   }
   if (!r.ok) return apiError(400, r.error)
   return NextResponse.json(r)

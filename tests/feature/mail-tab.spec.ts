@@ -359,6 +359,59 @@ test("긴 스레드 — 열 통이 넘으면 가운데를 「n개 더 보기」 
   }
 })
 
+test("보내기 실패 — 끝없이 돌지 않고 이유 · 다시 시도. 응답을 못 받아 다시 시도해도 한 번만 나간다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 읽는다")
+  test.setTimeout(120_000)
+  const ADDR = "send-retry-mail@haddscience.example"
+  await page.setViewportSize({ width: 390, height: 844 })
+  await login(page, "팀장")
+  try {
+    expect((await page.request.post("/api/mail/connect", { data: { address: ADDR, password: "mock-ok" } })).ok()).toBe(true)
+    await page.goto("/mail")
+    await page.locator("[data-mail-thread-row]").filter({ hasText: "ADDGEL" }).click({ timeout: 30_000 })
+    const thread = page.locator("[data-mail-thread]")
+    const msgs = thread.locator("[data-mail-message]")
+    await expect(msgs).toHaveCount(3)
+
+    // 서버는 보냈는데 응답이 화면에 오지 못했다 — 실패 줄과 다시 시도
+    await page.route("**/api/mail/send", async (route) => {
+      await route.fetch()
+      await route.abort("connectionreset")
+    })
+    await thread.locator('[data-mail-action="reply"]').click()
+    await thread.locator("[data-mail-reply]").fill("재시도 시험 회신입니다.")
+    await thread.locator("[data-mail-send]").click()
+    const err = thread.locator("[data-mail-send-error]")
+    await expect(err).toBeVisible({ timeout: 20_000 })
+    await expect(thread.locator("[data-mail-send]")).toBeEnabled()
+    await shot(page, "phone-11-send-error")
+    // 다시 시도 — 같은 보내기 번호라 두 번 나가지 않는다
+    await page.unroute("**/api/mail/send")
+    await err.locator("[data-mail-send-retry]").click()
+    await expect(thread.locator("[data-mail-composer]")).toHaveCount(0, { timeout: 20_000 })
+    await expect(msgs).toHaveCount(4, { timeout: 20_000 })
+    const userId = (await prisma.mailAccount.findFirstOrThrow({ where: { address: ADDR } })).userId
+    expect(await prisma.mailMessage.count({ where: { userId, folder: "SENT", text: { contains: "재시도 시험 회신" } } })).toBe(1)
+
+    // 메일 서버 연결 실패 — 새 메일에 이유가 남고 보내기 단추가 다시 살아난다
+    await thread.getByRole("button", { name: "메일 목록" }).click()
+    await page.locator("[data-mail-new]").click()
+    const compose = page.locator("[data-mail-compose]")
+    await compose.getByLabel("받는 사람").fill("smtp-down@partner.example")
+    await compose.getByLabel("제목").fill("연결 실패 시험")
+    await compose.locator("[data-mail-compose-send]").click()
+    await expect(compose.locator("[data-mail-send-error]")).toContainText("보내지 못했습니다", { timeout: 20_000 })
+    await expect(compose.locator("[data-mail-compose-send]")).toBeEnabled()
+  } finally {
+    await page.unroute("**/api/mail/send").catch(() => {})
+    await page.request.delete("/api/mail/connect")
+    const acc = await prisma.mailAccount.findFirst({ where: { address: ADDR } })
+    if (acc) await prisma.mailMessage.deleteMany({ where: { userId: acc.userId } }).catch(() => {})
+    await prisma.mailAccount.deleteMany({ where: { address: ADDR } }).catch(() => {})
+    await prisma.user.updateMany({ where: { email: ADDR }, data: { email: null } }).catch(() => {})
+  }
+})
+
 test("가져오기 실패 — 이유와 「다시 시도」 를 보여 주고 끝없이 돌지 않는다", async ({ page }) => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 읽는다")
   await login(page, "팀장")

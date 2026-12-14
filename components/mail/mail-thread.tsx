@@ -22,6 +22,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import { replyRecipients, type Addr } from "@/lib/mail/compose"
+import { newSendId, postMail } from "@/lib/mail/send-client"
+import { SendError } from "./send-error"
 import type { ThreadMessage } from "@/lib/mail/service"
 
 export interface ThreadData {
@@ -233,6 +235,9 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
   const totalSize = files.reduce((s, f) => s + f.size, 0)
   const ready = !sending && (forward ? !!to.trim() : !!text.trim())
 
+  const [sendId, setSendId] = useState(newSendId)
+  const [sendError, setSendError] = useState<string | null>(null)
+
   async function send() {
     if (!ready) return
     if (totalSize > 25 * 1024 * 1024) {
@@ -240,6 +245,7 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
       return
     }
     setSending(true)
+    setSendError(null)
     try {
       const form = new FormData()
       form.set("kind", forward ? "forward" : "reply")
@@ -249,14 +255,14 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
       form.set("text", text)
       if (forward) form.set("to", to)
       for (const f of files) form.append("files", f)
-      const res = await fetch(apiUrl("/api/mail/send"), { method: "POST", body: form })
-      const body = (await res.json().catch(() => ({}))) as { error?: string; threadId?: string | null }
-      if (!res.ok) {
-        toast.error(body.error ?? "보내지 못했습니다")
+      const r = await postMail(form, sendId)
+      if (!r.ok) {
+        setSendError(r.error)
         return
       }
+      setSendId(newSendId())
       toast.success("보냈습니다")
-      onSent(body.threadId ?? null)
+      onSent(r.threadId)
     } finally {
       setSending(false)
     }
@@ -264,6 +270,7 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
 
   return (
     <div data-mail-composer={mode.kind} className="glass mx-auto flex w-full max-w-[860px] flex-col gap-1.5 rounded-3xl p-2">
+      {sendError && <SendError error={sendError} onRetry={() => void send()} disabled={sending} />}
       <div className="flex items-center gap-2 px-2 pt-1">
         <span className="shrink-0 text-[13px] font-semibold">{label}</span>
         {rcpt && (

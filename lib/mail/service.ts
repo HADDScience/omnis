@@ -330,7 +330,47 @@ export type SendInput =
   | { kind: "new"; to: Addr[]; cc: Addr[]; subject: string; text: string; files: OutgoingFile[] }
 
 /** 보낸다 — 사용자가 보내기를 눌렀을 때만 부른다. SMTP 로 보내고 보낸편지함에 사본을 넣은 뒤 새로 가져온다 */
-export async function sendMail(userId: string, senderName: string, input: SendInput): Promise<{ ok: true; threadId: string | null } | { ok: false; error: string }> {
+export type SendResult = { ok: true; threadId: string | null } | { ok: false; error: string }
+
+/** 보내기 단계별 상한 — 넘으면 그 단계를 멈추고 다음으로(SMTP 는 실패로) 간다. 합쳐 60초(라우트 maxDuration) 안 */
+const SMTP_LIMIT_MS = 30_000
+const APPEND_LIMIT_MS = 12_000
+const AFTER_SEND_SYNC_MS = 8_000
+
+/** p 가 ms 안에 끝나지 않으면 「label 시간 초과」 로 거절한다(p 자체는 뒤에서 마저 돈다) */
+function within<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>
+  return Promise.race([
+    p.finally(() => clearTimeout(timer)),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(Object.assign(new Error(`${label} 시간 초과`), { code: "TIMEOUT" })), ms)
+    }),
+  ])
+}
+
+/**
+ * 같은 보내기(sendId)를 두 번 보내지 않는다 — 화면이 시간 초과로 「다시 시도」 를 눌러도 이 서버에서 돌고 있거나 끝난 보내기에 붙는다.
+ * 실패한 보내기는 지워 다시 시도가 새로 보낸다. 다른 서버 인스턴스는 Message-ID(<omnis-sendId@…>)로 DB 를 본다
+ */
+const SEND_KEEP_MS = 10 * 60_000
+const sends = new Map<string, { at: number; p: Promise<SendResult> }>()
+
+export async function sendMail(userId: string, senderName: string, input: SendInput, sendId?: string): Promise<SendResult> {
+  if (!sendId) return sendOnce(userId, senderName, input)
+  const now = Date.now()
+  for (const [k, v] of sends) if (now - v.at > SEND_KEEP_MS) sends.delete(k)
+  const key = `${userId}:${sendId}`
+  const prev = sends.get(key)
+  if (prev) return prev.p
+  const p = sendOnce(userId, senderName, input, sendId).then((r) => {
+    if (!r.ok) sends.delete(key)
+    return r
+  })
+  sends.set(key, { at: now, p })
+  return p
+}
+
+async function sendOnce(userId: string, senderName: string, input: SendInput, sendId?: string): Promise<SendResult> {
   const creds = await credsOf(userId)
   if (!creds) return { ok: false, error: "메일이 연결되어 있지 않습니다" }
   const total = input.files.reduce((s, f) => s + f.content.length, 0)
@@ -355,7 +395,12 @@ export async function sendMail(userId: string, senderName: string, input: SendIn
       cc = input.cc
       subject = forwardSubject(row.subject)
       // 원 메일의 첨부도 함께 — 원문을 IMAP 에서 받아 꺼낸다
-      const raw = await (await mailTransport()).source(creds, row.folder as Folder, row.uid)
+      let raw: Buffer | null
+      try {
+        raw = await within((await mailTransport()).source(creds, row.folder as Folder, row.uid), 20_000, "원 메일 받기")
+      } catch {
+        return { ok: false, error: "원 메일의 첨부를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요" }
+      }
       const orig = raw ? (await simpleParser(raw)).attachments.map((a, i) => ({ filename: a.filename ?? `첨부 ${i + 1}`, contentType: a.contentType, content: a.content })) : []
       files = [...orig, ...input.files]
       if (files.reduce((n, f) => n + f.content.length, 0) > ATTACH_LIMIT) return { ok: false, error: "첨부는 합계 25MB 까지입니다" }
@@ -369,6 +414,11 @@ export async function sendMail(userId: string, senderName: string, input: SendIn
   }
   if (!to.length) return { ok: false, error: "받는 사람이 없습니다" }
 
+  const msgId = sendId ? `<omnis-${sendId}@${creds.address.split("@")[1] ?? "omnis.local"}>` : undefined
+  if (msgId) {
+    const done = await prisma.mailMessage.findFirst({ where: { userId, messageId: msgId }, select: { id: true } })
+    if (done) return { ok: true, threadId: (await threadIndex(userId))?.map.get(done.id) ?? null }
+  }
   const fmt = (a: Addr) => (a.name ? { name: a.name, address: a.address } : a.address)
   const builder = nodemailer.createTransport({ streamTransport: true, buffer: true })
   const built = await builder.sendMail({
@@ -377,19 +427,38 @@ export async function sendMail(userId: string, senderName: string, input: SendIn
     cc: cc.map(fmt),
     subject,
     text,
+    ...(msgId ? { messageId: msgId } : {}),
     ...(headers.inReplyTo ? { inReplyTo: headers.inReplyTo, references: headers.references } : {}),
     attachments: files.map((f) => ({ filename: f.filename, contentType: f.contentType, content: f.content })),
   })
   const raw = built.message as Buffer
   const t = await mailTransport()
+  // 단계별 걸린 시간 — 내용 · 주소 없이 ms 만 남긴다(멈춘 단계를 찾으려고)
+  const t0 = Date.now()
+  const lap: string[] = []
+  const mark = (label: string, from: number) => lap.push(`${label} ${Date.now() - from}ms`)
   try {
-    await t.send(creds, raw, { from: creds.address, to: [...to, ...cc].map((a) => a.address) })
+    await within(t.send(creds, raw, { from: creds.address, to: [...to, ...cc].map((a) => a.address) }), SMTP_LIMIT_MS, "발송")
+    mark("smtp", t0)
   } catch (e) {
-    return { ok: false, error: `보내지 못했습니다 — ${e instanceof Error ? e.message : String(e)}` }
+    mark("smtp-fail", t0)
+    console.info(`[mail:send] ${lap.join(" · ")}`)
+    const timeout = (e as { code?: string }).code === "TIMEOUT"
+    return {
+      ok: false,
+      error: timeout
+        ? "메일 서버가 응답하지 않아 멈췄습니다. 보낸편지함을 확인한 뒤 다시 시도해 주세요"
+        : `보내지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`,
+    }
   }
-  // 보낸편지함 사본은 실패해도 발송은 된 것 — 다음 가져오기에서 빠질 뿐이다
-  await t.appendSent(creds, raw).catch(() => {})
-  await syncMail(userId).catch(() => {})
+  // 여기부터는 이미 나간 메일 — 보낸편지함 사본 · 새로 가져오기가 늦거나 실패해도 성공으로 돌려준다(다음 가져오기에서 채운다)
+  const t1 = Date.now()
+  await within(t.appendSent(creds, raw), APPEND_LIMIT_MS, "보낸편지함 사본").catch(() => {})
+  mark("append", t1)
+  const t2 = Date.now()
+  await within(syncMail(userId, { budgetMs: AFTER_SEND_SYNC_MS - 3_000 }), AFTER_SEND_SYNC_MS, "가져오기").catch(() => {})
+  mark("sync", t2)
+  console.info(`[mail:send] ${lap.join(" · ")}`)
   const parsed = await simpleParser(raw)
   const mine = parsed.messageId ? await prisma.mailMessage.findFirst({ where: { userId, messageId: parsed.messageId }, select: { id: true } }) : null
   const idx = mine ? await threadIndex(userId) : null

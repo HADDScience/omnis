@@ -1,12 +1,14 @@
 "use client"
 
+import { newSendId, postMail } from "@/lib/mail/send-client"
+import { SendError } from "./send-error"
+
 import { useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowLeft01Icon, Attachment01Icon, Cancel01Icon } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
-import { apiUrl } from "@/lib/base-path"
 
 const FIELD = "h-10 w-full min-w-0 bg-transparent text-[14.5px] outline-none placeholder:text-muted-foreground"
 
@@ -21,6 +23,9 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
   const fileInput = useRef<HTMLInputElement>(null)
   const ready = to.trim() && subject.trim() && !sending
 
+  const [sendId, setSendId] = useState(newSendId)
+  const [sendError, setSendError] = useState<string | null>(null)
+
   async function send() {
     if (!ready) return
     if (files.reduce((s, f) => s + f.size, 0) > 25 * 1024 * 1024) {
@@ -28,6 +33,7 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
       return
     }
     setSending(true)
+    setSendError(null)
     try {
       const form = new FormData()
       form.set("kind", "new")
@@ -36,14 +42,14 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
       form.set("subject", subject)
       form.set("text", text)
       for (const f of files) form.append("files", f)
-      const res = await fetch(apiUrl("/api/mail/send"), { method: "POST", body: form })
-      const body = (await res.json().catch(() => ({}))) as { error?: string; threadId?: string | null }
-      if (!res.ok) {
-        toast.error(body.error ?? "보내지 못했습니다")
+      const r = await postMail(form, sendId)
+      if (!r.ok) {
+        setSendError(r.error)
         return
       }
+      setSendId(newSendId())
       toast.success("보냈습니다")
-      onSent(body.threadId ?? null)
+      onSent(r.threadId)
     } finally {
       setSending(false)
     }
@@ -63,6 +69,11 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2 md:px-6">
+        {sendError && (
+          <div className="mx-auto mb-2 max-w-[860px]">
+            <SendError error={sendError} onRetry={() => void send()} disabled={sending} />
+          </div>
+        )}
         <div className="glass mx-auto flex max-w-[860px] flex-col rounded-3xl px-4 py-2">
           <label className={row}>
             <span className="w-14 shrink-0 text-[13px] text-muted-foreground">받는 사람</span>

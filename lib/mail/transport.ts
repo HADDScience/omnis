@@ -56,7 +56,7 @@ function imap(c: Creds) {
 }
 
 function smtp(c: Creds) {
-  return nodemailer.createTransport({ ...WORKS.smtp, requireTLS: true, auth: { user: c.address, pass: c.password }, connectionTimeout: 20_000 })
+  return nodemailer.createTransport({ ...WORKS.smtp, requireTLS: true, auth: { user: c.address, pass: c.password }, connectionTimeout: 20_000, greetingTimeout: 15_000, socketTimeout: 30_000 })
 }
 
 export const worksTransport: MailTransport = {
