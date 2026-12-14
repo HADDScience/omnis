@@ -25,6 +25,8 @@ import { buttonVariants } from "@/components/ui/button"
 import { replyRecipients, type Addr } from "@/lib/mail/compose"
 import { newSendId, postMail, reloadsAfterSend } from "@/lib/mail/send-client"
 import { SendError } from "./send-error"
+import { MailAttachChips } from "./mail-attach-chips"
+import { useMailAttachments } from "./use-mail-attachments"
 import type { ThreadMessage } from "@/lib/mail/service"
 
 export interface ThreadData {
@@ -224,7 +226,7 @@ function MessageItem({ m, me, open, onToggle, onAction }: ItemProps) {
 function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string; mode: Mode; data: ThreadData; onClose: () => void; onSent: (threadId: string | null) => void }) {
   const [text, setText] = useState("")
   const [to, setTo] = useState("")
-  const [files, setFiles] = useState<File[]>([])
+  const att = useMailAttachments()
   const [sending, setSending] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
   const target = data.messages.find((m) => m.id === mode.messageId) ?? data.messages[data.messages.length - 1]
@@ -233,18 +235,13 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
     ? null
     : replyRecipients({ messageId: null, references: [], subject: target.subject, fromAddress: target.fromAddress, fromName: target.fromName, to: target.to, cc: target.cc, date: new Date(target.date), text: "" }, data.me, mode.kind === "all")
   const label = mode.kind === "reply" ? "답장" : mode.kind === "all" ? "전체답장" : "전달"
-  const totalSize = files.reduce((s, f) => s + f.size, 0)
-  const ready = !sending && (forward ? !!to.trim() : !!text.trim())
+  const ready = !sending && !att.uploading && !att.failed && (forward ? !!to.trim() : !!text.trim())
 
   const [sendId, setSendId] = useState(newSendId)
   const [sendError, setSendError] = useState<string | null>(null)
 
   async function send() {
     if (!ready) return
-    if (totalSize > 25 * 1024 * 1024) {
-      toast.error("첨부는 합계 25MB 까지입니다")
-      return
-    }
     setSending(true)
     setSendError(null)
     try {
@@ -255,7 +252,7 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
       form.set("all", mode.kind === "all" ? "1" : "0")
       form.set("text", text)
       if (forward) form.set("to", to)
-      for (const f of files) form.append("files", f)
+      for (const id of att.fileIds) form.append("fileIds", id)
       const r = await postMail(form, sendId)
       if (!r.ok) {
         setSendError(r.error)
@@ -290,16 +287,9 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
           <input value={to} onChange={(e) => setTo(e.target.value)} aria-label="받는 사람" inputMode="email" autoComplete="off" autoFocus className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" />
         </label>
       )}
-      {files.length > 0 && (
+      {att.items.length > 0 && (
         <div className="flex flex-wrap gap-1.5 px-1 pt-1">
-          {files.map((f, i) => (
-            <span key={i} className="inline-flex max-w-full items-center gap-1 rounded-full border bg-background/70 py-1 pr-1 pl-2.5 text-[12px]">
-              <span className="truncate">{f.name}</span>
-              <button type="button" aria-label={`${f.name} 빼기`} onClick={() => setFiles((l) => l.filter((_, j) => j !== i))} className="flex size-5 items-center justify-center rounded-full hover:bg-muted">
-                <HugeiconsIcon icon={Cancel01Icon} size={12} aria-hidden />
-              </button>
-            </span>
-          ))}
+          <MailAttachChips att={att} />
         </div>
       )}
       <textarea
@@ -312,7 +302,16 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
         className="max-h-48 min-h-[64px] w-full resize-none bg-transparent px-2 pt-1 text-[14.5px] outline-none"
       />
       <div className="flex items-center gap-1">
-        <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])])} />
+        <input
+          ref={fileInput}
+          type="file"
+          multiple
+          hidden
+          onChange={(e) => {
+            att.add(Array.from(e.target.files ?? []))
+            e.target.value = ""
+          }}
+        />
         <button type="button" onClick={() => fileInput.current?.click()} aria-label="첨부" className="touch-target flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
           <HugeiconsIcon icon={Attachment01Icon} size={18} aria-hidden />
         </button>
