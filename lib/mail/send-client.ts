@@ -28,3 +28,12 @@ export async function postMail(form: FormData, sendId: string, ms = SEND_TIMEOUT
     clearTimeout(timer)
   }
 }
+
+/** 보낸 사본은 응답 뒤에 들어온다(보낸편지함 저장 · 가져오기) — 이 간격으로 몇 번 다시 읽는다 */
+export const AFTER_SEND_RELOADS_MS = [1_500, 4_000, 8_000, 15_000] as const
+
+/** fn 을 AFTER_SEND_RELOADS_MS 에 맞춰 부른다. 돌려준 함수로 남은 것을 취소한다 */
+export function reloadsAfterSend(fn: () => void): () => void {
+  const timers = AFTER_SEND_RELOADS_MS.map((ms) => setTimeout(fn, ms))
+  return () => timers.forEach(clearTimeout)
+}

@@ -15,6 +15,7 @@ import { MailThread } from "./mail-thread"
 import { MailCompose } from "./mail-compose"
 import { useCurrentUser } from "@/components/layout/current-user"
 import { markMailSeen } from "@/lib/chat-mail-side"
+import { reloadsAfterSend } from "@/lib/mail/send-client"
 
 export interface MailStatus {
   connected: boolean
@@ -62,6 +63,9 @@ export function MailApp({ initial }: { initial: MailStatus }) {
   const atList = !threadId && !composing
 
   const { userId } = useCurrentUser()
+  // 새 메일을 보낸 뒤 목록 다시 읽기 예약 — 보낸 사본은 응답 뒤에 들어온다
+  const cancelReloads = useRef<(() => void) | null>(null)
+  useEffect(() => () => cancelReloads.current?.(), [])
   const loadThreads = useCallback(async () => {
     const res = await fetch(apiUrl("/api/mail/threads"), { cache: "no-store" })
     if (!res.ok) return
@@ -244,6 +248,8 @@ export function MailApp({ initial }: { initial: MailStatus }) {
               onBack={() => go({})}
               onSent={(id) => {
                 void loadThreads()
+                cancelReloads.current?.()
+                cancelReloads.current = reloadsAfterSend(() => void loadThreads())
                 go(id ? { t: id } : {})
               }}
             />

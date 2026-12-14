@@ -121,7 +121,20 @@ function toRow(userId: string, folder: Folder, uidValidity: string, uid: number,
  * 새 메일을 가져온다 — 폴더마다 받을 UID 를 먼저 보고(가볍다), 원문은 SYNC_CHUNK 통씩 받아 그때마다 상태를 남긴다.
  * budgetMs 를 넘기면 멈추고 remaining(아직 받을 통 수)을 돌려준다 — 화면이 0 이 될 때까지 다시 부른다.
  */
-export async function syncMail(userId: string, opts: { budgetMs?: number; chunk?: number } = {}): Promise<{ added: number; remaining: number }> {
+export function syncMail(userId: string, opts: { budgetMs?: number; chunk?: number } = {}): Promise<{ added: number; remaining: number }> {
+  // 한 사람의 가져오기는 한 번에 하나 — 화면의 가져오기 · 보낸 뒤 가져오기 · nav 점 확인이 겹치면 같은 원문을 여러 번 받는다
+  const prev = syncChains.get(userId) ?? Promise.resolve()
+  const run = prev.catch(() => {}).then(() => syncMailOnce(userId, opts))
+  const tail = run.catch(() => {})
+  syncChains.set(userId, tail)
+  void tail.then(() => {
+    if (syncChains.get(userId) === tail) syncChains.delete(userId)
+  })
+  return run
+}
+const syncChains = new Map<string, Promise<unknown>>()
+
+async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: number }): Promise<{ added: number; remaining: number }> {
   const acc = await prisma.mailAccount.findUnique({ where: { userId } })
   if (!acc?.secretEnc) return { added: 0, remaining: 0 }
   const deadline = Date.now() + (opts.budgetMs ?? SYNC_BUDGET_MS)
@@ -332,10 +345,9 @@ export type SendInput =
 /** 보낸다 — 사용자가 보내기를 눌렀을 때만 부른다. SMTP 로 보내고 보낸편지함에 사본을 넣은 뒤 새로 가져온다 */
 export type SendResult = { ok: true; threadId: string | null } | { ok: false; error: string }
 
-/** 보내기 단계별 상한 — 넘으면 그 단계를 멈추고 다음으로(SMTP 는 실패로) 간다. 합쳐 60초(라우트 maxDuration) 안 */
+/** 보내기 단계별 상한 — SMTP 는 넘으면 실패, 보낸편지함 사본(응답 뒤)은 넘으면 건너뛴다 */
 const SMTP_LIMIT_MS = 30_000
-const APPEND_LIMIT_MS = 12_000
-const AFTER_SEND_SYNC_MS = 8_000
+const APPEND_LIMIT_MS = 30_000
 
 /** p 가 ms 안에 끝나지 않으면 「label 시간 초과」 로 거절한다(p 자체는 뒤에서 마저 돈다) */
 function within<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
@@ -355,14 +367,17 @@ function within<T>(p: Promise<T>, ms: number, label: string): Promise<T> {
 const SEND_KEEP_MS = 10 * 60_000
 const sends = new Map<string, { at: number; p: Promise<SendResult> }>()
 
-export async function sendMail(userId: string, senderName: string, input: SendInput, sendId?: string): Promise<SendResult> {
-  if (!sendId) return sendOnce(userId, senderName, input)
+/** 응답 뒤에 할 일을 맡기는 곳 — 라우트는 next/server 의 after, 스크립트 · 시험은 그냥 돌린다 */
+export type Defer = (fn: () => Promise<void>) => void
+
+export async function sendMail(userId: string, senderName: string, input: SendInput, sendId?: string, defer?: Defer): Promise<SendResult> {
+  if (!sendId) return sendOnce(userId, senderName, input, undefined, defer)
   const now = Date.now()
   for (const [k, v] of sends) if (now - v.at > SEND_KEEP_MS) sends.delete(k)
   const key = `${userId}:${sendId}`
   const prev = sends.get(key)
   if (prev) return prev.p
-  const p = sendOnce(userId, senderName, input, sendId).then((r) => {
+  const p = sendOnce(userId, senderName, input, sendId, defer).then((r) => {
     if (!r.ok) sends.delete(key)
     return r
   })
@@ -370,7 +385,8 @@ export async function sendMail(userId: string, senderName: string, input: SendIn
   return p
 }
 
-async function sendOnce(userId: string, senderName: string, input: SendInput, sendId?: string): Promise<SendResult> {
+async function sendOnce(userId: string, senderName: string, input: SendInput, sendId?: string, defer?: Defer): Promise<SendResult> {
+  const p0 = Date.now()
   const creds = await credsOf(userId)
   if (!creds) return { ok: false, error: "메일이 연결되어 있지 않습니다" }
   const total = input.files.reduce((s, f) => s + f.content.length, 0)
@@ -435,7 +451,7 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
   const t = await mailTransport()
   // 단계별 걸린 시간 — 내용 · 주소 없이 ms 만 남긴다(멈춘 단계를 찾으려고)
   const t0 = Date.now()
-  const lap: string[] = []
+  const lap: string[] = [`prepare ${t0 - p0}ms`]
   const mark = (label: string, from: number) => lap.push(`${label} ${Date.now() - from}ms`)
   try {
     await within(t.send(creds, raw, { from: creds.address, to: [...to, ...cc].map((a) => a.address) }), SMTP_LIMIT_MS, "발송")
@@ -451,18 +467,21 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
         : `보내지 못했습니다 — ${e instanceof Error ? e.message : String(e)}`,
     }
   }
-  // 여기부터는 이미 나간 메일 — 보낸편지함 사본 · 새로 가져오기가 늦거나 실패해도 성공으로 돌려준다(다음 가져오기에서 채운다)
-  const t1 = Date.now()
-  await within(t.appendSent(creds, raw), APPEND_LIMIT_MS, "보낸편지함 사본").catch(() => {})
-  mark("append", t1)
-  const t2 = Date.now()
-  await within(syncMail(userId, { budgetMs: AFTER_SEND_SYNC_MS - 3_000 }), AFTER_SEND_SYNC_MS, "가져오기").catch(() => {})
-  mark("sync", t2)
+  // 여기부터는 이미 나간 메일 — 화면은 바로 「보냈습니다」. 보낸편지함 사본 · 새로 가져오기는 응답 뒤에(defer) 한다.
+  // 2026-12-14 17:03 실측: 보낸 뒤 다시 가져오기가 응답을 110초 붙잡아 화면이 2.2분 돌았다
+  const background = async () => {
+    const b0 = Date.now()
+    const bl: string[] = []
+    await within(t.appendSent(creds, raw), APPEND_LIMIT_MS, "보낸편지함 사본").catch((e) => bl.push(`append-fail(${(e as Error).message})`))
+    bl.push(`append ${Date.now() - b0}ms`)
+    const b1 = Date.now()
+    await syncMail(userId).catch((e) => bl.push(`sync-fail(${(e as Error).message})`))
+    bl.push(`sync ${Date.now() - b1}ms`)
+    console.info(`[mail:send:after] ${bl.join(" · ")}`)
+  }
+  ;(defer ?? ((fn) => void fn()))(background)
   console.info(`[mail:send] ${lap.join(" · ")}`)
-  const parsed = await simpleParser(raw)
-  const mine = parsed.messageId ? await prisma.mailMessage.findFirst({ where: { userId, messageId: parsed.messageId }, select: { id: true } }) : null
-  const idx = mine ? await threadIndex(userId) : null
-  return { ok: true, threadId: (mine && idx?.map.get(mine.id)) ?? (input.kind === "reply" ? input.threadId : null) }
+  return { ok: true, threadId: input.kind === "reply" ? input.threadId : null }
 }
 
 /** 첨부 하나 — 열 때 IMAP 에서 원문을 받아 그 첨부만 꺼낸다 */

@@ -264,6 +264,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await fwd.locator("[data-mail-reply]").fill("발주서 전달드립니다.")
       await fwd.locator("[data-mail-send]").click()
       await expect(fwd).toHaveCount(0, { timeout: 20_000 })
+      // 보낸 사본은 응답 뒤에 들어온다
+      await expect.poll(() => prisma.mailMessage.count({ where: { folder: "SENT", fromAddress: LEAD, subject: "FW: RE: ADDGEL 샘플 견적 문의" } }), { timeout: 20_000 }).toBe(1)
       const forwarded = await prisma.mailMessage.findFirstOrThrow({ where: { folder: "SENT", fromAddress: LEAD, subject: "FW: RE: ADDGEL 샘플 견적 문의" } })
       expect((forwarded.attachments as { filename: string }[]).map((x) => x.filename)).toEqual(["발주서.pdf"])
       expect(forwarded.inReplyTo).toBeNull()
@@ -288,6 +290,9 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(page.getByText("받는 사람 주소를 확인해 주세요")).toBeVisible()
       await compose.getByLabel("받는 사람").fill("김민수 <minsu@ganabio.example>")
       await compose.locator("[data-mail-compose-send]").click()
+      // 보내면 바로 목록으로 — 보낸 사본은 응답 뒤에 들어와 목록에 나타난다
+      await expect(compose).toHaveCount(0, { timeout: 20_000 })
+      await rows.filter({ hasText: "시료 발송 안내" }).click({ timeout: 20_000 })
       await expect(thread.locator("[data-mail-message]").last()).toContainText("시료를 오늘 발송했습니다", { timeout: 20_000 })
 
       // 해제 — 비밀번호와 캐시를 지운다

@@ -22,7 +22,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import { replyRecipients, type Addr } from "@/lib/mail/compose"
-import { newSendId, postMail } from "@/lib/mail/send-client"
+import { newSendId, postMail, reloadsAfterSend } from "@/lib/mail/send-client"
 import { SendError } from "./send-error"
 import type { ThreadMessage } from "@/lib/mail/service"
 
@@ -344,14 +344,22 @@ export function MailThread({ threadId, onBack, onSent }: { threadId: string; onB
   const [mode, setMode] = useState<Mode | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const lastRef = useRef<HTMLDivElement>(null)
+  const dataLen = useRef(0)
 
-  async function load(id = threadId) {
+  // 보낸 뒤 다시 읽기 예약 — 화면을 떠나면 거둔다
+  const cancelReloads = useRef<(() => void) | null>(null)
+  useEffect(() => () => cancelReloads.current?.(), [])
+
+  async function load(id = threadId, onlyIfGrown = false) {
     const res = await fetch(apiUrl(`/api/mail/threads/${encodeURIComponent(id)}`), { cache: "no-store" })
     if (!res.ok) {
-      setMissing(true)
+      if (!onlyIfGrown) setMissing(true)
       return
     }
     const d = (await res.json()) as ThreadData
+    // 보낸 뒤 다시 읽을 때는 새 통이 들어왔을 때만 바꾼다(펼쳐 둔 것을 흐트러뜨리지 않게)
+    if (onlyIfGrown && d.messages.length === dataLen.current) return
+    dataLen.current = d.messages.length
     setData(d)
     // 가장 최근 메일만 펼친 채로
     setOpenIds(new Set(d.messages.length ? [d.messages[d.messages.length - 1].id] : []))
@@ -438,11 +446,14 @@ export function MailThread({ threadId, onBack, onSent }: { threadId: string; onB
                 mode={mode}
                 data={data}
                 onClose={() => setMode(null)}
-                onSent={(id) => {
+                onSent={() => {
                   setMode(null)
-                  // 전달은 새 줄기로 나간다 — 지금 스레드를 다시 읽는다
-                  void load(id && mode.kind !== "forward" ? id : threadId)
-                  onSent()
+                  // 보낸 사본은 응답 뒤에 들어온다 — 몇 번 다시 읽어 새 통이 보이면 바꾼다(전달은 새 줄기라 여기엔 안 붙는다)
+                  cancelReloads.current?.()
+                  cancelReloads.current = reloadsAfterSend(() => {
+                    void load(threadId, true)
+                    onSent()
+                  })
                 }}
               />
             ) : (
