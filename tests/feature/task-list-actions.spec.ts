@@ -67,7 +67,7 @@ const row = (page: Page, id: string) => page.locator(`[data-task-row="${id}"]`)
 const confirmBox = (page: Page) => page.locator("[data-start-with-omnis-confirm]")
 
 async function openList(page: Page, name: string) {
-  await page.goto("/tasks")
+  await page.goto("/tasks?scope=company")
   await page.getByPlaceholder("업무명 / 담당자 / 제품 검색").fill(name)
 }
 
@@ -131,7 +131,7 @@ test.describe("PC", () => {
     await prepare(page, "board")
     const asked = await recordAsks(page)
     await login(page, "팀장")
-    await page.goto("/tasks")
+    await page.goto("/tasks?scope=company")
     const icon = page.locator(`[data-start-with-omnis-icon="${task.id}"]`)
     await expect(icon).toBeVisible()
     await icon.click()
@@ -194,7 +194,7 @@ test.describe("폰", () => {
     expect(asked[0]).toContain(`- 업무: #${task.slug} (ID ${task.id})`)
     if (shots) await page.screenshot({ path: path.join(shots, "phone-4-sent.png") })
     await page.goBack()
-    await page.waitForURL("**/tasks")
+    await page.waitForURL("**/tasks?scope=company")
     await page.waitForTimeout(1_000)
     expect(asked).toHaveLength(1)
   })
@@ -203,7 +203,7 @@ test.describe("폰", () => {
     const task = await unassignedTask("폰보드")
     await prepare(page, "board")
     await login(page, "팀장")
-    await page.goto("/tasks")
+    await page.goto("/tasks?scope=company")
     const icon = page.locator(`[data-start-with-omnis-icon="${task.id}"]`)
     await expect(icon).toBeVisible()
     if (shots) await page.screenshot({ path: path.join(shots, "phone-5-board.png") })

@@ -131,14 +131,14 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
     await expectNoHorizontalScroll(page)
   })
 
-  // 지키는 것: 업무 현황 칩 · 툴바 버튼은 보이는 모양이 작고(알약으로 부풀지 않고) 누르는 자리는 44px 이며,
+  // 지키는 것: 제목줄 진척도 · 범위 단추 · 툴바 버튼은 보이는 모양이 작고(알약으로 부풀지 않고) 누르는 자리는 44px 이며,
   // 업무 툴바는 한 줄에 들어간다
   test("업무 현황 칩·툴바가 부풀지 않고 툴바는 한 줄", async ({ page }) => {
     // 로그인하면 채팅 화면으로 들어온다 — 업무 탭으로 옮겨 간다
     await gotoTab(page, "업무")
     const controls = [
-      page.getByRole("link", { name: /^멈춤/ }),
-      page.getByRole("button", { name: /^진행률 기간/ }),
+      page.locator("[data-header-progress]"),
+      page.locator("[data-tasks-scope]"),
       page.getByRole("button", { name: /필터/ }),
       page.getByRole("button", { name: "보드", exact: true }),
     ]
@@ -156,7 +156,7 @@ test.describe("폰 화면", { tag: "@mobile" }, () => {
       expect(size.hitHeight, "누르는 자리는 44px 이상").toBeGreaterThanOrEqual(44)
     }
     // 툴바 한 줄: 건수와 「보드」 버튼이 같은 줄에 있다
-    const count = await page.getByText(/^업무 · \d+$/).boundingBox()
+    const count = await page.locator("[data-task-count]").boundingBox()
     const board = await page.getByRole("button", { name: "보드", exact: true }).boundingBox()
     expect(Math.abs(count!.y + count!.height / 2 - (board!.y + board!.height / 2))).toBeLessThan(12)
     await expectNoHorizontalScroll(page)

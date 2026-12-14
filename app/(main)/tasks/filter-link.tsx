@@ -1,16 +1,21 @@
 "use client"
 
-import type { ComponentProps } from "react"
+import { useMemo, type ComponentProps } from "react"
 import { useSearchParams } from "next/navigation"
+import { parseTasksScope } from "@/lib/tasks-view"
 import { FILTER_LABEL } from "./filters"
 
-/** 지금 주소에 걸린 업무 필터. 모르는 값은 없는 것으로 본다 */
+/** 지금 주소에 걸린 업무 범위(내 업무 · 회사 · 구성원)와 필터. 모르는 필터는 없는 것으로 본다 */
 export function useTasksFilter() {
   const sp = useSearchParams()
   const raw = sp.get("filter")
+  // 범위는 값이 같으면 같은 객체 — 목록을 다시 거르는 useMemo 가 렌더마다 돌지 않게
+  const assignee = sp.get("assignee")
+  const company = sp.get("scope")
+  const scope = useMemo(() => parseTasksScope({ get: (k) => (k === "assignee" ? assignee : k === "scope" ? company : null) }), [assignee, company])
   return {
     filter: raw && FILTER_LABEL[raw] ? raw : null,
-    assignee: sp.get("assignee"),
+    scope,
   }
 }
 
