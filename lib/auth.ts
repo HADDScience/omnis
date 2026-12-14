@@ -242,6 +242,12 @@ type SessionOf = Session | null
 export const authWithIntern = (): Promise<SessionOf> => (nextAuth.auth as () => Promise<SessionOf>)()
 
 /**
+ * proxy.ts 에서 세션을 읽는 감싸개 — jwt 콜백이 계정을 다시 읽어 역할(인턴)을 그 자리에서 안다.
+ * 인턴에게 닫힌 화면을 그리기 전에 돌려보내는 데만 쓴다(lib/access/intern-policy.ts internPageGated).
+ */
+export const authProxy = nextAuth.auth
+
+/**
  * 세션 — 인턴은 없는 것으로 본다(기본 거부). 새 화면 · 새 API 가 이것을 부르면 인턴에게는 저절로 닫힌다.
  * 역할은 jwt 콜백이 요청마다 DB 에서 다시 읽은 값이다.
  */
