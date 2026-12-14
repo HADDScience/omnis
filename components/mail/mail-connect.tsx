@@ -436,14 +436,14 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
           const gone = () => {
             if (document.visibilityState === "hidden") away = true
           }
-          const blur = () => (away = true)
+          // blur 는 보지 않는다 — 스킴을 열지 못해도 blur 가 오는 브라우저가 있다(CI Chromium). 앱이 바뀌면 화면이 숨겨진다
           document.addEventListener("visibilitychange", gone)
-          window.addEventListener("blur", blur)
+          window.addEventListener("pagehide", gone)
           // 웍스 대신 Safari 의 안내 페이지 — 거기서 PiP 를 띄우고 웍스를 연다
           window.location.href = safariUrl(`${window.location.origin}${apiUrl(WORKS_GUIDE_PATH)}`)
           window.setTimeout(() => {
             document.removeEventListener("visibilitychange", gone)
-            window.removeEventListener("blur", blur)
+            window.removeEventListener("pagehide", gone)
             if (away || document.visibilityState === "hidden") return
             // Safari 가 열리지 않았다 — 원래 링크(앱 안 시트)로
             safariFailed.current = true
