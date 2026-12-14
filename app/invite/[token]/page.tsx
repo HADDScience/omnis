@@ -4,10 +4,10 @@ import { useEffect, useState } from "react"
 import { useParams } from "next/navigation"
 import { signIn } from "next-auth/react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowRight02Icon, LockPasswordIcon, ShieldKeyIcon } from "@hugeicons/core-free-icons"
+import { ArrowRight02Icon, ShieldKeyIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PasswordInput } from "@/components/ui/password-input"
 import { Spinner } from "@/components/ui/spinner"
 import { SocialSignInButton, SOCIAL_LABEL, type SocialProvider } from "@/components/auth/social-buttons"
 import { apiUrl } from "@/lib/base-path"
@@ -142,23 +142,16 @@ export default function InvitePage() {
                   <Label htmlFor={id} className="text-[12.5px] font-semibold text-foreground">
                     {label}
                   </Label>
-                  <div className="relative">
-                    <HugeiconsIcon
-                      icon={LockPasswordIcon}
-                      size={17}
-                      aria-hidden
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                    />
-                    <Input
-                      id={id}
-                      type="password"
-                      autoComplete="new-password"
-                      value={value}
-                      onChange={(e) => set(e.target.value)}
-                      required
-                      className="h-12 rounded-lg border-border bg-white pl-10 pr-3 text-[14px] shadow-sm dark:bg-input/30"
-                    />
-                  </div>
+                  <PasswordInput
+                    id={id}
+                    label={label}
+                    lockIcon
+                    autoComplete="new-password"
+                    value={value}
+                    onChange={(e) => set(e.target.value)}
+                    required
+                    className="h-12 rounded-lg border-border bg-white text-[14px] shadow-sm dark:bg-input/30"
+                  />
                 </div>
               ))}
 

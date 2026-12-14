@@ -123,9 +123,13 @@ test.describe("격리된 시험 DB 에서만", () => {
 
   test("업무 목록 — 담당 칩 · 담당 지정에는 없고, 검색칸으로는 과거 담당 업무를 찾는다", async ({ page }) => {
     await login(page, "팀장")
-    await page.goto("/tasks")
-    await expect(page.locator(`a[href="/tasks?assignee=${member1}"]`).first()).toBeVisible({ timeout: 30_000 })
+    await page.goto("/tasks?scope=company")
+    // 구성원 범위(「내 업무 ▾」 → 더보기)에 재직자는 있고 퇴사자는 없다
+    await page.locator("[data-tasks-scope]").click({ timeout: 30_000 })
+    await page.getByRole("menuitem", { name: "더보기" }).click()
+    await expect(page.locator(`a[href="/tasks?assignee=${member1}"]`).first()).toBeVisible()
     await expect(page.locator(`a[href*="assignee=${off}"]`)).toHaveCount(0)
+    await page.keyboard.press("Escape")
 
     // 기본은 보드다 — 검색칸과 「담당 지정」 은 목록 보기에 있다
     await page.getByRole("button", { name: "목록" }).click()

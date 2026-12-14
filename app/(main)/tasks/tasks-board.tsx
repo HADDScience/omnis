@@ -240,19 +240,23 @@ function KanbanColumn({
     <div
       ref={setNodeRef}
       className={[
-        "min-h-0 w-full flex-1 flex-col rounded-lg border bg-muted/30 p-2.5 transition-colors sm:flex sm:w-auto sm:min-w-[260px]",
+        "w-full min-w-0 flex-col rounded-lg border bg-muted/30 p-2.5 transition-colors md:flex",
         active ? "flex" : "hidden",
         isOver ? "border-primary bg-primary/5" : "",
       ].join(" ")}
     >
-      <div className="mb-2 hidden items-center gap-1.5 px-1 sm:flex">
+      {/* 열 머리는 화면을 내려도 제목줄 밑에 붙어 있다 — 카드가 그 밑으로 지나간다 */}
+      <div
+        data-status-head
+        className="sticky top-[var(--tasks-top,0px)] z-10 -mx-2.5 -mt-2.5 mb-2 hidden items-center gap-1.5 rounded-t-lg bg-background/80 px-3.5 pt-2.5 pb-2 backdrop-blur-md md:flex"
+      >
         <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
         <span className="text-[11.5px] font-semibold">{label}</span>
         <span className="ml-auto font-mono text-[10px] text-muted-foreground">
           {tasks.length}
         </span>
       </div>
-      <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-auto">
+      <div className="flex flex-col gap-1.5">
         {tasks.slice(0, shown).map((t) => (
           <TaskCard key={t.id} task={t} members={members} onAssign={onAssign} />
         ))}
@@ -378,7 +382,8 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
       body: JSON.stringify({ status: newStatus }),
     })
     if (!res.ok) {
-      toast.error("상태 변경 실패")
+      // 401 은 로그인이 끝난 것 — 알림 · 로그인 화면 이동은 셸(SessionExpiryWatch)이 한 번만 한다
+      if (res.status !== 401) toast.error("상태 변경 실패")
       setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)))
     } else {
       router.refresh()
@@ -389,8 +394,14 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
     <DndContext sensors={sensors} collisionDetection={pointerFirst} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       {/* 폰·좁은 창: 가로로 넘기면 한 화면에 한 컬럼 반밖에 안 보였다 — 네 상태를 탭으로 한눈에 두고
           고른 컬럼 하나를 꽉 채워 보여 준다 */}
-      <div className="flex h-full flex-col gap-2.5 p-3 sm:flex-row sm:overflow-x-auto sm:p-4">
-        <div role="tablist" aria-label="업무 상태" className="grid shrink-0 grid-cols-4 gap-1.5 sm:hidden">
+      {/* 넓은 화면은 네 열을 한 줄에(가로 스크롤 없이 나눠 갖는다) — 가로 스크롤 칸이 있으면 열 머리가 위에 붙지 않는다 */}
+      <div className="flex flex-col gap-2.5 px-3 pt-2 pb-3 md:grid md:grid-cols-4 md:items-start md:px-4 md:pb-4">
+        <div
+          role="tablist"
+          aria-label="업무 상태"
+          data-status-head
+          className="sticky top-[var(--tasks-top,0px)] z-10 -mx-3 grid shrink-0 grid-cols-4 gap-1.5 bg-background/80 px-3 py-1.5 backdrop-blur-md md:hidden"
+        >
           {COLUMNS.map((c) => (
             <StatusTab
               key={c.key}

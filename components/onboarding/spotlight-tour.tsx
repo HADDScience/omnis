@@ -34,7 +34,39 @@ type Box = {
   cardX: number
   cardY: number
   cardWidth: number
+  /** 설명창이 쓸 수 있는 높이 — 보이는 띠(visibleBand) 안. 넘치면 설명창 안에서 스크롤한다 */
+  cardMaxHeight: number
   connector: string
+}
+
+/** 설명창과 화면 가장자리 사이 여백 */
+const EDGE = 16
+
+/**
+ * 설명창을 둘 수 있는 세로 띠(안내 화면 좌표). 안내 화면 높이(--app-vh = 100svh)만 믿지 않는다:
+ * iOS 메일 앱 같은 인앱 브라우저(Safari 뷰)는 아래 도구막대가 페이지 위에 떠서, 100svh 바닥이
+ * 도구막대 밑에 깔리고 설명창 아래쪽(다음 · 이전 단추)이 가려졌다(2026-12-14 시험인턴3).
+ * 실제로 보이는 높이(visualViewport)와 안전 영역(env(safe-area-inset-*))을 함께 뺀다.
+ */
+function visibleBand(
+  surface: HTMLElement,
+  outer: DOMRect,
+  scale: number,
+  vh: number
+) {
+  const vv = window.visualViewport
+  const viewTop = vv ? vv.offsetTop : 0
+  const viewBottom = vv ? vv.offsetTop + vv.height : window.innerHeight
+  // env() 는 사용자 정의 속성에서 px 로 풀리지 않는다 — padding 에 걸어 둔 탐침에서 읽는다
+  const probe = surface.querySelector<HTMLElement>(".spotlight-safe-probe")
+  const style = probe ? getComputedStyle(probe) : null
+  const safeTop = style ? parseFloat(style.paddingTop) || 0 : 0
+  const safeBottom = style ? parseFloat(style.paddingBottom) || 0 : 0
+  const top = Math.max(0, (viewTop - outer.top) / scale) + safeTop + EDGE
+  const bottom =
+    Math.min(vh, (viewBottom - outer.top) / scale) - safeBottom - EDGE
+  // 아주 낮은 창에서도 설명창이 뒤집히지 않게 최소 높이는 남긴다
+  return { top, bottom: Math.max(bottom, top + 120) }
 }
 
 /** 화면에 실제로 보이는 첫 요소 — PC 상단 nav 와 폰 하단 nav 가 같은 표식을 달고 있어 보이는 쪽을 고른다 */
@@ -167,11 +199,13 @@ function Stop({
         if (body.width <= 0 || body.height <= 0) body = null
       }
       let cw = Math.min(330, vw - 32)
-      const ch = Math.min(card.current?.offsetHeight ?? 300, vh - 32)
+      const band = visibleBand(surface, outer, scale, vh)
+      const cardMaxHeight = band.bottom - band.top
+      const ch = Math.min(card.current?.offsetHeight ?? 300, cardMaxHeight)
       const clampX = (value: number) =>
         Math.max(16, Math.min(value, vw - cw - 16))
       const clampY = (value: number) =>
-        Math.max(16, Math.min(value, vh - ch - 16))
+        Math.max(band.top, Math.min(value, band.bottom - ch))
       const gap = 20
       let cardX = 16
       let cardY = 16
@@ -199,7 +233,7 @@ function Stop({
           // 폰 · 좁은 창 — 설명창을 아래에 붙이고 그 위까지가 시연. 진짜 입력칸은 설명창과 그늘 밑에 깔린다
           cw = Math.min(420, vw - 32)
           cardX = clampX(room.x + room.width / 2 - cw / 2)
-          cardY = Math.max(16, vh - ch - 16)
+          cardY = Math.max(band.top, band.bottom - ch)
           demo = {
             ...room,
             height: Math.max(120, Math.min(room.height, cardY - 12 - room.y)),
@@ -231,9 +265,11 @@ function Stop({
           connector = `M ${fromX} ${y + height / 2} C ${(fromX + toX) / 2} ${y + height / 2}, ${(fromX + toX) / 2} ${anchorY}, ${toX} ${anchorY}`
         } else {
           cardX = clampX(x + width / 2 - cw / 2)
-          const belowFits = y + height + gap + ch <= vh - 16
-          const aboveFits = y - gap - ch >= 16
-          const below = belowFits || (!aboveFits && y + height / 2 < vh / 2)
+          const belowFits = y + height + gap + ch <= band.bottom
+          const aboveFits = y - gap - ch >= band.top
+          const below =
+            belowFits ||
+            (!aboveFits && y + height / 2 < (band.top + band.bottom) / 2)
           cardY = clampY(below ? y + height + gap : y - gap - ch)
           if (belowFits || aboveFits) {
             const anchorX = Math.max(
@@ -255,6 +291,7 @@ function Stop({
         cardX,
         cardY,
         cardWidth: cw,
+        cardMaxHeight,
         connector,
       }
       setBox((previous) =>
@@ -277,11 +314,17 @@ function Stop({
     }
   }, [stop, setSpotlightTarget])
   const cardStyle = box
-    ? { left: box.cardX, top: box.cardY, width: box.cardWidth }
+    ? {
+        left: box.cardX,
+        top: box.cardY,
+        width: box.cardWidth,
+        maxHeight: box.cardMaxHeight,
+      }
     : undefined
   const last = index === stops.length - 1
   return (
     <>
+      <i className="spotlight-safe-probe" aria-hidden="true" />
       <svg
         className="spotlight-shade"
         width="100%"
@@ -360,53 +403,60 @@ function Stop({
         style={cardStyle}
         data-tour-stop={stop.id}
       >
-        <span className="intro-eyebrow">
-          OMNIS GUIDE · {index + 1} / {stops.length}
-        </span>
-        <h2>{stop.title}</h2>
-        <p>{copy}</p>
-        {stop.social && (
-          <TourSocial
-            onLeave={() => saveTourResume({ stop: index + 1, from })}
-          />
-        )}
-        {stop.target && !box?.hole && settled && (
-          <p className="spotlight-fallback">
-            현재 화면에서는 이 영역이 접혀 있거나 표시되지 않아요. 메뉴를 열어
-            확인할 수 있어요.
-          </p>
-        )}
-        {duration > 0 && (
-          <>
-            <div className="intro-progress">
-              <span>
-                <i style={{ transform: `scaleX(${clock.elapsed / duration})` }} />
-              </span>
-            </div>
-            <div className="spotlight-playback">
-              <button onClick={clock.toggle}>
-                {clock.paused ? "▷ 재생" : "Ⅱ 일시정지"}
-              </button>
-              <span>
-                {clock.paused
-                  ? "일시정지 중"
-                  : `자동 진행 · ${Math.max(1, Math.ceil((duration - clock.elapsed) / 1000))}초`}
-              </span>
-            </div>
-          </>
-        )}
-        <div className="spotlight-controls">
-          <button
-            disabled={index === 0}
-            onClick={onPrevious}
-            aria-label="이전 안내"
-          >
-            ← 이전
-          </button>
-          <button onClick={onFinish}>안내 건너뛰기</button>
-          <button className="spotlight-next" onClick={onAdvance}>
-            {last ? "안내 마치기" : stop.social ? "나중에" : "다음 →"}
-          </button>
+        {/* 읽을 거리만 스크롤한다 — 보이는 높이가 모자라도 진행 막대 · 이전 · 다음 단추는 늘 보인다 */}
+        <div className="spotlight-card-body" data-spotlight-card-body>
+          <span className="intro-eyebrow">
+            OMNIS GUIDE · {index + 1} / {stops.length}
+          </span>
+          <h2>{stop.title}</h2>
+          <p>{copy}</p>
+          {stop.social && (
+            <TourSocial
+              onLeave={() => saveTourResume({ stop: index + 1, from })}
+            />
+          )}
+          {stop.target && !box?.hole && settled && (
+            <p className="spotlight-fallback">
+              현재 화면에서는 이 영역이 접혀 있거나 표시되지 않아요. 메뉴를 열어
+              확인할 수 있어요.
+            </p>
+          )}
+        </div>
+        <div className="spotlight-card-foot">
+          {duration > 0 && (
+            <>
+              <div className="intro-progress">
+                <span>
+                  <i
+                    style={{ transform: `scaleX(${clock.elapsed / duration})` }}
+                  />
+                </span>
+              </div>
+              <div className="spotlight-playback">
+                <button onClick={clock.toggle}>
+                  {clock.paused ? "▷ 재생" : "Ⅱ 일시정지"}
+                </button>
+                <span>
+                  {clock.paused
+                    ? "일시정지 중"
+                    : `자동 진행 · ${Math.max(1, Math.ceil((duration - clock.elapsed) / 1000))}초`}
+                </span>
+              </div>
+            </>
+          )}
+          <div className="spotlight-controls">
+            <button
+              disabled={index === 0}
+              onClick={onPrevious}
+              aria-label="이전 안내"
+            >
+              ← 이전
+            </button>
+            <button onClick={onFinish}>안내 건너뛰기</button>
+            <button className="spotlight-next" onClick={onAdvance}>
+              {last ? "안내 마치기" : stop.social ? "나중에" : "다음 →"}
+            </button>
+          </div>
         </div>
         <span role="status" className="sr-only">
           {stop.title}
