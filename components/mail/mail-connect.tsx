@@ -439,8 +439,14 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
           // blur 는 보지 않는다 — 스킴을 열지 못해도 blur 가 오는 브라우저가 있다(CI Chromium). 앱이 바뀌면 화면이 숨겨진다
           document.addEventListener("visibilitychange", gone)
           window.addEventListener("pagehide", gone)
-          // 웍스 대신 Safari 의 안내 페이지 — 거기서 PiP 를 띄우고 웍스를 연다
-          window.location.href = safariUrl(`${window.location.origin}${apiUrl(WORKS_GUIDE_PATH)}`)
+          // 웍스 대신 Safari 의 안내 페이지 — 거기서 PiP 를 띄우고 웍스를 연다. https 가 아니면(로컬 · 시험) 스킴을 못 만드니 원래 링크로
+          const guideUrl = safariUrl(`${window.location.origin}${apiUrl(WORKS_GUIDE_PATH)}`)
+          if (!guideUrl.startsWith("x-safari-")) {
+            safariFailed.current = true
+            setIssuerBlocked(true)
+            return
+          }
+          window.location.href = guideUrl
           window.setTimeout(() => {
             document.removeEventListener("visibilitychange", gone)
             window.removeEventListener("pagehide", gone)
