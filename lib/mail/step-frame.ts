@@ -1,5 +1,5 @@
 /**
- * 웍스 연결 단계 한 장을 canvas 에 그린다(640×360) — 폰 PiP 안내 영상(public/mail-steps/*.mp4)의 그림.
+ * 웍스에서 할 단계(1~4) 한 장을 canvas 에 그린다(640×360) — 폰 PiP 안내 영상(public/mail-steps/works-steps.mp4)의 그림.
  * scripts/mail-step-videos.ts 가 브라우저에서 이 함수를 그대로 돌려 PNG 를 만들고 ffmpeg 로 영상을 만든다.
  * 그래서 바깥 변수를 쓰지 않는다(함수 하나만 문자열로 옮겨도 돌아가게) — 단계 목록 · 앱 이름도 인자로 받는다.
  * 웍스 로고 · 화면 캡처는 쓰지 않고 버튼 모양만 흉내 낸다.
@@ -43,7 +43,7 @@ export function drawStepFrame(ctx: CanvasRenderingContext2D, step: number, steps
 
   ctx.fillStyle = "#f4f5f7"
   ctx.fillRect(0, 0, W, H)
-  // 진행 점
+  // 진행 점 — 지금 몇 단계인지
   let x = 32
   steps.forEach((_, i) => {
     const w = i === step ? 40 : 14
@@ -52,32 +52,31 @@ export function drawStepFrame(ctx: CanvasRenderingContext2D, step: number, steps
     ctx.fill()
     x += w + 12
   })
-  text(`옴니스 · 웍스 메일 연결 ${step + 1}/${steps.length}`, W - 32, 37, "20px", "#6b7280", "right")
+  text(`웍스에서 할 일 ${step + 1}/${steps.length}`, W - 32, 37, "20px", "#6b7280", "right")
   // 번호와 문구
-  text(String(step + 1), 32, 104, "bold 40px", BLUE, "left")
-  text(cur.title, 66, 104, "bold 34px", "#111", "left")
+  text(String(step + 1), 32, 100, "bold 40px", BLUE, "left")
+  text(cur.title, 66, 100, "bold 34px", "#111", "left")
   // 버튼 모양 그림
-  rr(32, 140, W - 64, 130, 18)
+  rr(32, 132, W - 64, 150, 18)
   ctx.fillStyle = "#e9ebef"
   ctx.fill()
   const cx = W / 2
-  const cy = 205
+  const cy = 207
   if (cur.id === "create") {
-    box(cx - 150, cy - 30, 300, 60, "#fff", "#c9ccd3")
-    text("+ 새 비밀번호 생성", cx, cy + 1, "bold 26px", "#111")
+    box(cx - 160, cy - 34, 320, 68, "#fff", "#c9ccd3")
+    text("+ 새 비밀번호 생성", cx, cy + 1, "bold 30px", "#111")
   } else if (cur.id === "name") {
-    text("앱 이름", cx - 170, cy - 42, "20px", "#6b7280", "left")
-    box(cx - 170, cy - 24, 340, 58, "#fff", BLUE, 3)
-    text(appName, cx - 150, cy + 6, "28px", "#111", "left")
+    // 앱 이름은 외워서 쳐야 한다 — 크게
+    text("앱 이름", cx - 200, cy - 50, "20px", "#6b7280", "left")
+    box(cx - 200, cy - 32, 400, 84, "#fff", BLUE, 4)
+    text(appName, cx, cy + 10, "bold 56px", "#111")
   } else if (cur.id === "generate") {
-    box(cx - 120, cy - 30, 240, 60, BLUE)
-    text("비밀번호 생성", cx, cy + 1, "bold 26px", "#fff")
-  } else if (cur.id === "copy") {
-    box(cx - 170, cy - 30, 340, 60, "#fff", "#c9ccd3")
-    text("●●●● ●●●● ●●●●", cx - 20, cy + 1, "26px", "#6b7280")
-    text("복사", cx + 128, cy + 1, "bold 22px", "#111")
+    box(cx - 140, cy - 34, 280, 68, BLUE)
+    text("비밀번호 생성", cx, cy + 1, "bold 30px", "#fff")
   } else {
-    text("옴니스로 돌아와 붙여 넣기", cx, cy + 1, "bold 28px", "#111")
+    box(cx - 190, cy - 34, 380, 68, "#fff", "#c9ccd3")
+    text("●●●● ●●●● ●●●●", cx - 30, cy + 1, "28px", "#6b7280")
+    text("복사", cx + 140, cy + 1, "bold 26px", BLUE)
   }
-  text(step === last ? "옴니스에서 붙여 넣고 「연결」" : "하고 나면 옴니스에서 「했어요」", cx, 312, "22px", "#4b5563")
+  text(step === last ? "복사했으면 옴니스로 돌아가 붙여 넣기" : "복사까지 하고 옴니스로 돌아가기", cx, 318, "bold 24px", "#374151")
 }

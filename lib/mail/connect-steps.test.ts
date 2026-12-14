@@ -44,8 +44,11 @@ test("클립보드 값이 외부 앱 비밀번호처럼 보이는가", () => {
 
 test("이어하기 저장값 — 범위 밖 · 깨진 값은 버린다", () => {
   assert.equal(STEPS.length, 5)
-  assert.deepEqual(parseSaved(JSON.stringify({ step: 2, address: "a@b.c", copied: true })), { step: 2, address: "a@b.c", copied: true })
-  assert.deepEqual(parseSaved(JSON.stringify({ step: LAST_STEP })), { step: LAST_STEP, address: "", copied: false })
+  assert.deepEqual(parseSaved(JSON.stringify({ address: "a@b.c", left: true })), { address: "a@b.c", left: true })
+  assert.deepEqual(parseSaved(JSON.stringify({ left: false })), { address: "", left: false })
+  // 예전 꼴 — 1단계는 아직 웍스에 안 간 것, 그 뒤는 간 것
+  assert.deepEqual(parseSaved(JSON.stringify({ step: 0, address: "a@b.c", copied: true })), { address: "a@b.c", left: false })
+  assert.deepEqual(parseSaved(JSON.stringify({ step: LAST_STEP })), { address: "", left: true })
   for (const bad of [null, "", "{", JSON.stringify({ step: -1 }), JSON.stringify({ step: LAST_STEP + 1 }), JSON.stringify({ step: 1.5 }), JSON.stringify({ step: "2" })]) {
     assert.equal(parseSaved(bad), null, String(bad))
   }
@@ -67,12 +70,12 @@ test("폰 동영상 PiP — iOS 는 webkit, 그 밖은 표준, 데스크톱 · �
   assert.equal(videoPipMode({ ...base, wide: true, hasRequestPip: true, pictureInPictureEnabled: true }), null)
 })
 
-test("안내 영상 구간 — 단계마다 겹치지 않는 구간, 범위 밖은 끝으로", async () => {
-  const { stepSegment, STEP_VIDEO, LAST_STEP } = await import("./connect-steps")
-  const seg = STEP_VIDEO.segment
-  assert.deepEqual(stepSegment(0), { start: 0, end: seg })
-  assert.deepEqual(stepSegment(2), { start: 2 * seg, end: 3 * seg })
-  assert.deepEqual(stepSegment(LAST_STEP), { start: LAST_STEP * seg, end: (LAST_STEP + 1) * seg })
-  assert.deepEqual(stepSegment(-3), stepSegment(0))
-  assert.deepEqual(stepSegment(99), stepSegment(LAST_STEP))
+test("안내 영상 — 1~4단계를 perStep 초씩 돌고 처음으로", async () => {
+  const { videoStepAt, STEP_VIDEO, WORKS_STEPS } = await import("./connect-steps")
+  const per = STEP_VIDEO.perStep
+  assert.deepEqual(WORKS_STEPS.map((s) => s.id), ["create", "name", "generate", "copy"])
+  assert.equal(videoStepAt(0), 0)
+  assert.equal(videoStepAt(per + 0.1), 1)
+  assert.equal(videoStepAt(3 * per + 0.5), 3)
+  assert.equal(videoStepAt(4 * per + 0.1), 0)
 })

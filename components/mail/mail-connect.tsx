@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react"
 import { createPortal } from "react-dom"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Mail01Icon, LinkSquare02Icon, Copy01Icon, Tick02Icon, Add01Icon, ArrowLeft01Icon } from "@hugeicons/core-free-icons"
+import { Mail01Icon, LinkSquare02Icon, Copy01Icon, Tick02Icon } from "@hugeicons/core-free-icons"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PasswordInput } from "@/components/ui/password-input"
@@ -13,19 +13,16 @@ import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import {
-  LAST_STEP,
   MAIL_APP_NAME,
   PIP_SIZE,
   STATE_KEY,
-  STEPS,
   WORKS_APP_PASSWORD_URL,
+  WORKS_STEPS,
   canUsePip,
   issuerTarget,
   looksLikeAppPassword,
   parseSaved,
-  type StepId,
 } from "@/lib/mail/connect-steps"
-
 
 type PipApi = { requestWindow: (o: { width: number; height: number }) => Promise<Window>; window: Window | null }
 const pipApi = () => (window as unknown as { documentPictureInPicture?: PipApi }).documentPictureInPicture
@@ -65,41 +62,14 @@ function copyStyles(pip: Window) {
   pip.document.body.className = "bg-background text-foreground antialiased"
 }
 
-/** 웍스 화면의 버튼을 흉내 낸 작은 그림 — 로고 · 화면 캡처는 쓰지 않는다 */
-function StepPicture({ id }: { id: StepId }) {
-  if (id === "paste") return null
-  return (
-    <div aria-hidden data-mail-step-picture className="pointer-events-none mt-3 flex h-[72px] items-center justify-center rounded-2xl border border-foreground/10 bg-foreground/[0.03] select-none">
-      {id === "create" && (
-        <span className="inline-flex h-8 items-center gap-1 rounded-md border border-foreground/20 bg-background px-3 text-[12.5px] font-semibold text-foreground shadow-sm">
-          <HugeiconsIcon icon={Add01Icon} size={13} />새 비밀번호 생성
-        </span>
-      )}
-      {id === "name" && (
-        <span className="flex w-[220px] flex-col gap-1 text-left">
-          <span className="text-[11px] text-muted-foreground">앱 이름</span>
-          <span className="flex h-8 items-center rounded-md border-2 border-[#2a73e8] bg-background px-2 text-[13px] text-foreground">
-            {MAIL_APP_NAME}
-            <span className="ml-px h-4 w-px animate-pulse bg-foreground" />
-          </span>
-        </span>
-      )}
-      {id === "generate" && <span className="inline-flex h-8 items-center rounded-md bg-[#2a73e8] px-4 text-[12.5px] font-semibold text-white shadow-sm">비밀번호 생성</span>}
-      {id === "copy" && (
-        <span className="inline-flex h-8 items-center gap-2 rounded-md border border-foreground/20 bg-background px-3 font-mono text-[13px] tracking-widest text-muted-foreground">
-          ●●●● ●●●● ●●●●
-          <HugeiconsIcon icon={Copy01Icon} size={14} className="text-foreground" />
-        </span>
-      )}
-    </div>
-  )
-}
-
-const SHORT: Record<StepId, string> = { create: "새 비밀번호", name: "앱 이름", generate: "생성", copy: "복사", paste: "연결" }
+/** 클립보드를 스크립트로 읽을 수 있는가 — http(보안 컨텍스트가 아님)에서는 navigator.clipboard 가 없다 */
+const canReadClipboard = (win: Window) => win.isSecureContext && typeof win.navigator.clipboard?.readText === "function"
 
 interface GuideProps {
   win: Window
-  step: number
+  /** 웍스에 다녀왔다 — 할 일 목록은 접고 붙여넣기부터 */
+  returned: boolean
+  onShowSteps: () => void
   copied: boolean
   issuerBlocked: boolean
   address: string
@@ -110,7 +80,6 @@ interface GuideProps {
   busy: boolean
   error: string | null
   inPip?: boolean
-  onStep: (n: number) => void
   onCopyName: (win: Window) => void
   onOpenWorks: (e: MouseEvent<HTMLAnchorElement>, win: Window) => void
   onAddress: (v: string) => void
@@ -122,50 +91,61 @@ interface GuideProps {
   onVideoPip?: () => void
 }
 
-function BackButton({ onClick }: { onClick: () => void }) {
-  return (
-    <Button type="button" variant="ghost" aria-label="이전 단계" className="h-[44px] w-[44px] shrink-0 rounded-xl p-0" onClick={onClick}>
-      <HugeiconsIcon icon={ArrowLeft01Icon} size={18} aria-hidden />
-    </Button>
-  )
-}
-
-/** 지금 단계 카드 하나 — 진행 점 · 끝낸 단계는 체크만 · 「했어요」. 마지막 단계에서 붙여 넣고 연결한다 */
+/**
+ * 안내 카드 하나 — 웍스에서 할 일(1~4)을 한눈에, 그 아래 붙여 넣고 연결(5).
+ * 「했어요」 로 단계를 넘기지 않는다: 웍스에서 복사까지 끝내고 한 번만 돌아오면 된다.
+ */
 function GuideCard(p: GuideProps) {
-  const cur = STEPS[p.step]
-  const last = p.step === LAST_STEP
+  const pasteButton = canReadClipboard(p.win)
   return (
-    <div data-mail-guide data-step={cur.id} className={cn("glass w-full rounded-3xl", p.inPip ? "p-4" : "p-5")}>
+    <div data-mail-guide data-returned={p.returned ? "" : undefined} className={cn("glass w-full rounded-3xl", p.inPip ? "p-4" : "p-5")}>
       <div className="flex items-center justify-between gap-2">
-        <div role="progressbar" aria-label="웍스 연결 단계" aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={p.step + 1} className="flex items-center gap-1.5">
-          {STEPS.map((s, i) => (
-            <span key={s.id} className={cn("h-2 rounded-full transition-all", i === p.step ? "w-5 bg-primary" : i < p.step ? "w-2 bg-primary/50" : "w-2 bg-foreground/15")} />
-          ))}
-        </div>
+        <h3 className="text-[15px] font-bold">웍스에서 할 일</h3>
         <a {...issuerLink} data-mail-open-issuer onClick={(e) => p.onOpenWorks(e, p.win)} className="-my-2 -mr-2 flex h-[44px] items-center gap-1 px-2 text-[12.5px] font-medium text-muted-foreground hover:text-foreground">
           웍스 화면 열기
           <HugeiconsIcon icon={LinkSquare02Icon} size={14} aria-hidden />
         </a>
       </div>
 
-      {p.step > 0 && (
-        <ul data-mail-steps-done aria-label="끝낸 단계" className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] text-muted-foreground">
-          {STEPS.slice(0, p.step).map((s) => (
-            <li key={s.id} className="flex items-center gap-1">
-              <HugeiconsIcon icon={Tick02Icon} size={12} className="text-primary" aria-hidden />
-              {SHORT[s.id]}
+      {p.returned ? (
+        <button type="button" data-mail-show-steps onClick={p.onShowSteps} className="mt-1 flex min-h-[44px] w-full items-center justify-between gap-2 text-left text-[13px] text-muted-foreground">
+          <span>웍스에서 복사까지 했으면 아래에 붙여 넣으세요</span>
+          <span className="shrink-0 font-semibold text-primary">할 일 보기</span>
+        </button>
+      ) : (
+        <ol data-mail-works-steps aria-label="웍스에서 할 일" className="mt-2 flex flex-col gap-1.5">
+          {WORKS_STEPS.map((s, i) => (
+            <li key={s.id} data-step={s.id} className="flex flex-col gap-1">
+              <span className="flex items-baseline gap-2 text-[14px] leading-snug">
+                <span className="w-4 shrink-0 font-bold text-primary">{i + 1}</span>
+                <span className={cn(s.id !== "name" && "font-medium")}>{s.id === "name" ? "앱 이름에" : s.title}</span>
+              </span>
+              {s.id === "name" && (
+                // 웍스에 직접 쳐야 해서 크게 보여 준다
+                <span className="ml-6 flex items-center gap-2">
+                  <span data-mail-app-name className="rounded-xl border-2 border-primary bg-background px-4 py-1 text-[22px] leading-tight font-bold tracking-wide">
+                    {MAIL_APP_NAME}
+                  </span>
+                  <button type="button" data-mail-copy-name onClick={() => p.onCopyName(p.win)} className="flex h-[44px] items-center">
+                    <span className={cn("glass flex h-8 items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold", p.copied && "text-primary")}>
+                      <HugeiconsIcon icon={p.copied ? Tick02Icon : Copy01Icon} size={14} aria-hidden />
+                      {p.copied ? "복사됨" : "복사"}
+                    </span>
+                  </button>
+                </span>
+              )}
             </li>
           ))}
-        </ul>
+        </ol>
       )}
 
-      {p.videoPip === "closed" && !p.inPip && (
-        <button type="button" data-mail-video-pip-open onClick={p.onVideoPip} className="mt-2 flex h-[44px] w-full items-center justify-center">
+      {p.videoPip === "closed" && !p.inPip && !p.returned && (
+        <button type="button" data-mail-video-pip-open onClick={p.onVideoPip} className="mt-1 flex h-[44px] w-full items-center justify-center">
           <span className="glass flex h-9 items-center rounded-full px-4 text-[13px] font-semibold text-primary">웍스 화면 위에 작은 안내 띄우기</span>
         </button>
       )}
       {p.videoPip === "open" && !p.inPip && (
-        <p data-mail-video-pip-on className="mt-2 text-center text-[12px] text-muted-foreground">작은 안내 창에 이 단계가 떠 있습니다</p>
+        <p data-mail-video-pip-on className="mt-1 text-center text-[12px] text-muted-foreground">작은 안내 창에서 단계가 저절로 넘어갑니다</p>
       )}
 
       {p.issuerBlocked && (
@@ -175,69 +155,60 @@ function GuideCard(p: GuideProps) {
         </a>
       )}
 
-      <h3 data-mail-step-title className="mt-3 text-[16px] leading-snug font-bold">
-        <span className="mr-1.5 text-primary">{p.step + 1}</span>
-        {cur.title}
-      </h3>
-      <StepPicture id={cur.id} />
-
-      {cur.id === "name" && (
-        <button type="button" data-mail-copy-name onClick={() => p.onCopyName(p.win)} className="mt-1 flex h-[44px] items-center">
-          <span className={cn("glass flex h-8 items-center gap-1 rounded-full px-3 text-[12.5px] font-semibold", p.copied && "text-primary")}>
-            <HugeiconsIcon icon={p.copied ? Tick02Icon : Copy01Icon} size={14} aria-hidden />
-            {p.copied ? `「${MAIL_APP_NAME}」 복사됨` : `「${MAIL_APP_NAME}」 복사`}
-          </span>
-        </button>
-      )}
-
-      {last ? (
-        <form
-          className="mt-3 flex flex-col gap-2.5"
-          onSubmit={(e) => {
-            e.preventDefault()
-            p.onConnect()
-          }}
-        >
-          <div className="flex flex-col gap-1">
-            {p.addressLocked ? (
-              <div data-mail-address-saved className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl bg-foreground/[0.04] pl-3">
-                <span className="min-w-0">
-                  <span className="block text-[11.5px] text-muted-foreground">메일 주소</span>
-                  <span className="block truncate text-[14px]">{p.address}</span>
-                </span>
-                <button type="button" onClick={p.onUnlockAddress} className="flex h-[44px] shrink-0 items-center px-3 text-[13px] font-semibold text-primary">
-                  바꾸기
-                </button>
-              </div>
-            ) : (
-              <>
-                <Label htmlFor="mail-address" className="text-[12px] text-muted-foreground">메일 주소</Label>
-                <Input id="mail-address" type="email" autoComplete="email" placeholder="이름@haddscience.com" value={p.address} onChange={(e) => p.onAddress(e.target.value)} className="h-[44px] rounded-xl text-[14px]" />
-              </>
-            )}
-          </div>
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="mail-app-password" className="text-[12px] text-muted-foreground">외부 앱 비밀번호</Label>
-            <div className="relative">
-              <PasswordInput
-                id="mail-app-password"
-                label="외부 앱 비밀번호"
-                autoComplete="off"
-                value={p.password}
-                onChange={(e) => p.onPassword(e.target.value)}
-                // 붙여 넣으면 바로 시험 접속
-                onPaste={(e) => {
-                  const pasted = e.clipboardData.getData("text").trim()
-                  if (pasted) {
-                    e.preventDefault()
-                    p.onPassword(pasted)
-                    p.onConnect(pasted)
-                  }
-                }}
-                aria-invalid={p.error ? true : undefined}
-                aria-describedby={p.error ? "mail-connect-error" : undefined}
-                className="h-[44px] rounded-xl pr-[146px] text-[14px]"
-              />
+      <form
+        data-mail-paste-form
+        className="mt-4 flex flex-col gap-2.5 border-t border-foreground/10 pt-4"
+        onSubmit={(e) => {
+          e.preventDefault()
+          p.onConnect()
+        }}
+      >
+        <h3 data-mail-step-title className="text-[15px] leading-snug font-bold">
+          <span className="mr-1.5 text-primary">5</span>
+          돌아와서 붙여 넣고 연결
+        </h3>
+        <div className="flex flex-col gap-1">
+          {p.addressLocked ? (
+            <div data-mail-address-saved className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl bg-foreground/[0.04] pl-3">
+              <span className="min-w-0">
+                <span className="block text-[11.5px] text-muted-foreground">메일 주소</span>
+                <span className="block truncate text-[14px]">{p.address}</span>
+              </span>
+              <button type="button" onClick={p.onUnlockAddress} className="flex h-[44px] shrink-0 items-center px-3 text-[13px] font-semibold text-primary">
+                바꾸기
+              </button>
+            </div>
+          ) : (
+            <>
+              <Label htmlFor="mail-address" className="text-[12px] text-muted-foreground">메일 주소</Label>
+              <Input id="mail-address" type="email" autoComplete="email" placeholder="이름@haddscience.com" value={p.address} onChange={(e) => p.onAddress(e.target.value)} className="h-[44px] rounded-xl text-[14px]" />
+            </>
+          )}
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="mail-app-password" className="text-[12px] text-muted-foreground">외부 앱 비밀번호</Label>
+          <div className="relative">
+            <PasswordInput
+              id="mail-app-password"
+              label="외부 앱 비밀번호"
+              autoComplete="off"
+              placeholder={pasteButton ? undefined : "눌러서 붙여넣기"}
+              value={p.password}
+              onChange={(e) => p.onPassword(e.target.value)}
+              // 붙여 넣으면 바로 시험 접속
+              onPaste={(e) => {
+                const pasted = e.clipboardData.getData("text").trim()
+                if (pasted) {
+                  e.preventDefault()
+                  p.onPassword(pasted)
+                  p.onConnect(pasted)
+                }
+              }}
+              aria-invalid={p.error ? true : undefined}
+              aria-describedby={p.error ? "mail-connect-error" : undefined}
+              className={cn("h-[44px] rounded-xl text-[14px]", pasteButton && "pr-[146px]")}
+            />
+            {pasteButton && (
               <button
                 type="button"
                 data-mail-paste
@@ -250,43 +221,34 @@ function GuideCard(p: GuideProps) {
               >
                 <span className="glass flex h-8 items-center rounded-full px-3.5 text-[13px] font-semibold text-primary">붙여넣기</span>
               </button>
-            </div>
+            )}
           </div>
-          {p.error && (
-            <p id="mail-connect-error" role="alert" className="text-[13px] text-destructive">
-              {p.error}
-            </p>
-          )}
-          <div className="flex gap-2">
-            <BackButton onClick={() => p.onStep(p.step - 1)} />
-            <Button type="submit" disabled={p.busy || !p.password.trim() || !p.address.trim()} className="h-[44px] flex-1 rounded-xl text-[14px]">
-              {p.busy ? <Spinner /> : "연결"}
-            </Button>
-          </div>
-        </form>
-      ) : (
-        <div className="mt-3 flex gap-2">
-          {p.step > 0 && <BackButton onClick={() => p.onStep(p.step - 1)} />}
-          <Button type="button" data-mail-step-done className="h-[44px] flex-1 rounded-xl text-[14px]" onClick={() => p.onStep(p.step + 1)}>
-            했어요
-          </Button>
         </div>
-      )}
+        {p.error && (
+          <p id="mail-connect-error" role="alert" className="text-[13px] text-destructive">
+            {p.error}
+          </p>
+        )}
+        <Button type="submit" disabled={p.busy || !p.password.trim() || !p.address.trim()} className="h-[44px] w-full rounded-xl text-[14px]">
+          {p.busy ? <Spinner /> : "연결"}
+        </Button>
+      </form>
     </div>
   )
 }
 
 /**
- * 처음 메일 탭 — 「웍스 메일 연결」 하나로 시작해 한 번에 한 단계씩 안내한다.
- * Chrome · Edge 데스크톱은 웍스 팝업 위에 항상 떠 있는 작은 안내 창(Document Picture-in-Picture)에서 끝내고,
- * 그 밖(Safari · Firefox · 폰)은 이 창 안의 같은 단계 카드로 한다.
- */
-/**
+ * 처음 메일 탭 — 「웍스 메일 연결」 하나로 시작한다. 웍스에서 할 일(1~4)을 한눈에 보여 주고 웍스를 연다.
+ * 사용자는 웍스에서 복사까지 끝내고 한 번만 돌아온다 — 돌아오면 붙여넣기 칸부터(클립보드를 읽을 수 있으면 채워서 바로 연결).
+ * Chrome · Edge 데스크톱은 웍스 팝업 위에 항상 떠 있는 작은 안내 창(Document Picture-in-Picture)에 같은 카드를,
+ * 폰은 웍스 탭 위에 1~4단계를 저절로 넘기는 작은 영상(동영상 PiP)을 띄운다. 그 밖은 이 창 안의 카드.
+ *
  * 주소 칸: defaultAddress 는 서버가 고른 값(lib/mail/address.ts) — 저장한 주소 · 계정 이메일 · 빈칸.
  * addressSaved 면 전에 연결한 주소라 묻지 않고 한 줄로 보여 준다.
  */
 export function MailConnect({ defaultAddress, addressSaved = false, onConnected }: { defaultAddress: string; addressSaved?: boolean; onConnected: (address: string) => void }) {
-  const [step, setStep] = useState<number | null>(null)
+  const [started, setStarted] = useState(false)
+  const [returned, setReturned] = useState(false)
   const [address, setAddress] = useState(defaultAddress)
   const [editAddress, setEditAddress] = useState(false)
   const savedAtMount = useRef(addressSaved)
@@ -298,38 +260,37 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   const [pip, setPip] = useState<{ win: Window; root: HTMLElement } | null>(null)
   const busyRef = useRef(false)
   const issuer = useRef<Window | null>(null)
+  // 웍스로 넘어갔는가 — 돌아왔을 때(포커스 · 화면 보임) 붙여넣기부터 보여 주는 기준
+  const left = useRef(false)
   // 폰 동영상 PiP 안내(Document PiP 가 없는 기기) — 미리 준비해 두고 클릭 안에서 띄운다
   const videoPip = useRef<VideoPip | null>(null)
   const [videoPipState, setVideoPipState] = useState<"off" | "closed" | "open">("off")
   const tried = useRef<string | null>(null)
-  const stepRef = useRef<number | null>(null)
-  useEffect(() => {
-    stepRef.current = step
-  }, [step])
 
-  // 새 탭에서 돌아와 페이지가 다시 읽혔으면 하던 단계에서 잇는다
+  // 새 탭에서 돌아와 페이지가 다시 읽혔으면(로그인을 거쳤어도) 안내를 잇는다 — 웍스에 다녀왔으면 붙여넣기부터
   useEffect(() => {
     const s = parseSaved(sessionStorage.getItem(STATE_KEY))
     if (!s) return
-    setStep(s.step)
-    setCopied(s.copied)
+    setStarted(true)
+    setReturned(s.left)
+    left.current = s.left
     // 저장한 주소가 있으면 그게 앞선다
     if (s.address && !savedAtMount.current) setAddress(s.address)
   }, [])
 
   useEffect(() => {
-    if (step === null) return
+    if (!started) return
     try {
-      sessionStorage.setItem(STATE_KEY, JSON.stringify({ step, address, copied }))
+      sessionStorage.setItem(STATE_KEY, JSON.stringify({ address, left: returned || left.current }))
     } catch {}
-  }, [step, address, copied])
+  }, [started, returned, address])
 
   // 이 화면을 떠나면 안내 창도 닫는다
   useEffect(() => () => pipApi()?.window?.close(), [])
 
   useEffect(() => {
     if (canUsePip(window)) return
-    const vp = prepareVideoPip(stepRef.current ?? 0, (open) => setVideoPipState(open ? "open" : "closed"))
+    const vp = prepareVideoPip((open) => setVideoPipState(open ? "open" : "closed"))
     if (!vp) return
     videoPip.current = vp
     setVideoPipState("closed")
@@ -339,22 +300,21 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     }
   }, [])
 
-  // 단계가 바뀌면 작은 창 안의 그림도 바꾼다
-  useEffect(() => {
-    if (step !== null) videoPip.current?.draw(step)
-  }, [step])
-
-  function openVideoPipHere() {
-    openVideoPip(stepRef.current ?? 0)
-  }
-
   /** 클릭 핸들러 안에서 동기로 — await 뒤에는 브라우저가 막는다 */
-  function openVideoPip(at?: number) {
+  function openVideoPip() {
     const vp = videoPip.current
     if (!vp || vp.isOpen()) return
-    if (at !== undefined) vp.draw(at)
     vp.open()
   }
+
+  /** 웍스로 넘어갔다 — 이어하기에도 남긴다(돌아올 때 페이지가 다시 읽혀도 붙여넣기부터) */
+  const markLeft = useCallback(() => {
+    left.current = true
+    try {
+      const s = parseSaved(sessionStorage.getItem(STATE_KEY))
+      if (s) sessionStorage.setItem(STATE_KEY, JSON.stringify({ ...s, left: true }))
+    } catch {}
+  }, [])
 
   const connect = useCallback(
     async (pw?: string) => {
@@ -393,25 +353,39 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     [address, password, onConnected],
   )
 
-  // 옴니스 창 · 안내 창으로 돌아오면 — 읽기 권한이 이미 있을 때만 클립보드를 본다(묻는 창을 띄우지 않는다).
-  // 비밀번호 꼴의 값이면 마지막 단계로 건너뛰어 바로 연결 시험
+  // 옴니스 창 · 안내 창으로 돌아오면 — 붙여넣기 칸부터. 클립보드는 읽기 권한이 이미 있을 때만 본다(묻는 창을 띄우지 않는다):
+  // 비밀번호 꼴의 값이면 채워서 바로 연결 시험, 아니면 비밀번호 칸에 포커스만
   useEffect(() => {
-    if (step === null || step === LAST_STEP) return
+    if (!started) return
     const wins = [window, ...(pip ? [pip.win] : [])]
-    const check = async (w: Window) => {
-      if (w.document.visibilityState !== "visible" || stepRef.current === null || stepRef.current === LAST_STEP) return
+    const back = async (w: Window) => {
+      if (w.document.visibilityState === "hidden") {
+        markLeft()
+        return
+      }
+      if (!left.current || busyRef.current) return
+      setReturned(true)
       try {
-        const perm = await w.navigator.permissions.query({ name: "clipboard-read" as PermissionName })
-        if (perm.state !== "granted") return
-        const t = (await w.navigator.clipboard.readText()).trim()
-        if (!looksLikeAppPassword(t) || t === tried.current) return
-        setStep(LAST_STEP)
-        setPassword(t)
-        void connect(t)
+        if (canReadClipboard(w)) {
+          const perm = await w.navigator.permissions.query({ name: "clipboard-read" as PermissionName })
+          if (perm.state === "granted") {
+            const t = (await w.navigator.clipboard.readText()).trim()
+            if (looksLikeAppPassword(t) && t !== tried.current) {
+              setPassword(t)
+              void connect(t)
+              return
+            }
+          }
+        }
       } catch {}
+      const input = w.document.getElementById("mail-app-password") as HTMLInputElement | null
+      if (input && !input.value && w.document.activeElement !== input) {
+        input.scrollIntoView({ block: "center" })
+        input.focus({ preventScroll: true })
+      }
     }
     const offs = wins.map((w) => {
-      const on = () => void check(w)
+      const on = () => void back(w)
       w.addEventListener("focus", on)
       w.document.addEventListener("visibilitychange", on)
       return () => {
@@ -420,15 +394,16 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
       }
     })
     return () => offs.forEach((off) => off())
-  }, [step, pip, connect])
+  }, [started, pip, connect, markLeft])
 
   /**
    * 웍스 화면 링크를 눌렀을 때 — 클릭 핸들러 안에서 동기로만 연다(await 뒤에 열면 폰 · 사파리가 막는다).
    * 폰 · 좁은 화면은 막지 않고 링크 그대로 새 탭 · 외부 브라우저로. PC 는 팝업으로 바꿔 열고, 팝업이 막히면 링크 그대로 새 탭.
    */
   function openIssuer(e: MouseEvent<HTMLAnchorElement>, from: Window) {
-    // 폰: 웍스로 넘어가기 전에(같은 클릭 안에서) 작은 안내 창을 먼저 띄운다
-    if (from === window) openVideoPip(stepRef.current ?? 0)
+    markLeft()
+    // 폰: 웍스로 넘어가기 전에(같은 클릭 안에서) 작은 안내 영상을 먼저 띄운다
+    if (from === window) openVideoPip()
     const target = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen)
     if (target.kind === "tab") {
       setIssuerBlocked(false)
@@ -456,14 +431,18 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
       win.addEventListener("pagehide", () => setPip(null), { once: true })
       setPip({ win, root })
     } catch {
-      // 거절 · 미지원 — 이 창 안의 단계 카드로 한다
+      // 거절 · 미지원 — 이 창 안의 카드로 한다
     }
   }
 
   /** 한 번의 클릭으로 안내 창과 웍스 팝업을 함께 연다. 팝업이 막히면 안내 창의 「웍스 열기」 로 */
   function start(e: MouseEvent<HTMLAnchorElement>) {
-    setStep(0)
+    setStarted(true)
+    setReturned(false)
     setError(null)
+    try {
+      sessionStorage.setItem(STATE_KEY, JSON.stringify({ address, left: false }))
+    } catch {}
     // requestWindow 는 사용자 동작이 살아 있을 때 먼저 부른다(동기 구간에서 호출된다)
     if (canUsePip(window)) void openPip()
     openIssuer(e, window)
@@ -490,11 +469,12 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   }
 
   const guide = (win: Window, inPip: boolean) =>
-    step === null ? null : (
+    !started ? null : (
       <GuideCard
         win={win}
         inPip={inPip}
-        step={step}
+        returned={returned}
+        onShowSteps={() => setReturned(false)}
         copied={copied}
         issuerBlocked={issuerBlocked}
         address={address}
@@ -503,7 +483,6 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
         password={password}
         busy={busy}
         error={error}
-        onStep={(n) => setStep(Math.max(0, Math.min(LAST_STEP, n)))}
         onCopyName={(w) => void copyName(w)}
         onOpenWorks={openIssuer}
         onAddress={setAddress}
@@ -511,14 +490,14 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
         onConnect={(pw) => void connect(pw)}
         onPaste={(w) => void paste(w)}
         videoPip={videoPipState}
-        onVideoPip={openVideoPipHere}
+        onVideoPip={openVideoPip}
       />
     )
 
   return (
     <div data-mail-connect data-pip={pip ? "" : undefined} className="flex min-h-0 flex-1 overflow-y-auto p-4">
       <div className="m-auto w-full max-w-[400px]">
-        {step === null ? (
+        {!started ? (
           <div className="glass flex flex-col items-center rounded-3xl px-5 py-7 text-center">
             <span className="flex size-12 items-center justify-center rounded-full bg-primary/10 text-primary">
               <HugeiconsIcon icon={Mail01Icon} size={24} aria-hidden />
@@ -532,9 +511,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
         ) : pip ? (
           <div data-mail-pip-note className="glass flex flex-col items-center rounded-3xl px-5 py-6 text-center">
             <p className="text-[14px] font-semibold">작은 안내 창에서 이어서 하세요</p>
-            <p className="mt-1 text-[12.5px] text-muted-foreground">
-              {step + 1} / {STEPS.length} · {STEPS[step].title}
-            </p>
+            <p className="mt-1 text-[12.5px] text-muted-foreground">웍스에서 복사까지 하고 안내 창에 붙여 넣으면 끝납니다</p>
             <Button type="button" variant="outline" className="mt-4 h-[44px] w-full rounded-xl text-[14px]" onClick={() => pip.win.close()}>
               이 창에서 하기
             </Button>

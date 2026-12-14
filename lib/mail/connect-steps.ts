@@ -9,8 +9,8 @@ export const WORKS_APP_PASSWORD_URL = "https://common.worksmobile.com/security-s
 export const MAIL_APP_NAME = "옴니스"
 /** 웍스 화면은 이보다 좁으면 왼쪽 글이 잘리고 가로 스크롤이 생긴다 */
 export const ISSUER_MIN_WIDTH = 1000
-/** 안내 창 크기 */
-export const PIP_SIZE = { width: 360, height: 420 } as const
+/** 안내 창 크기 — 웍스에서 할 일 네 줄과 붙여넣기 칸이 한 번에 보이게 */
+export const PIP_SIZE = { width: 380, height: 600 } as const
 export const STATE_KEY = "omnis:mail-connect"
 
 export type StepId = "create" | "name" | "generate" | "copy" | "paste"
@@ -22,6 +22,8 @@ export const STEPS: readonly { id: StepId; title: string }[] = [
   { id: "paste", title: "여기 붙여 넣고 연결" },
 ]
 export const LAST_STEP = STEPS.length - 1
+/** 웍스에서 하는 단계(1~4) — 사용자는 웍스에서 이것을 끝까지 하고 옴니스로 한 번만 돌아온다 */
+export const WORKS_STEPS = STEPS.slice(0, LAST_STEP)
 
 /**
  * 클립보드 값이 외부 앱 비밀번호처럼 보이는가 — 맞으면 마지막 단계로 건너뛴다.
@@ -63,30 +65,35 @@ export function issuerTarget(wide: boolean, screen: ScreenLike): { kind: "tab" }
   return { kind: "popup", features: `popup=yes,width=${w},height=${h},left=${left},top=${top}` }
 }
 
-export type Saved = { step: number; address: string; copied: boolean }
+/** 이어하기 — 안내를 시작했는가(값이 있으면) · 웍스로 넘어갔는가(left: 돌아오면 붙여넣기부터) · 적던 주소 */
+export type Saved = { address: string; left: boolean }
 
-/** 새 탭에서 돌아와 페이지가 다시 읽혀도 같은 단계 — 이상한 값은 버린다 */
+/** 새 탭에서 돌아와 페이지가 다시 읽혀도(로그인을 거쳐도) 안내를 잇는다 — 이상한 값은 버린다. 예전 꼴({ step })도 읽는다 */
 export function parseSaved(raw: string | null): Saved | null {
   if (!raw) return null
   try {
-    const v = JSON.parse(raw) as Partial<Saved>
-    if (typeof v.step !== "number" || !Number.isInteger(v.step) || v.step < 0 || v.step > LAST_STEP) return null
-    return { step: v.step, address: typeof v.address === "string" ? v.address : "", copied: v.copied === true }
+    const v = JSON.parse(raw) as { address?: unknown; left?: unknown; step?: unknown }
+    if (!v || typeof v !== "object" || Array.isArray(v)) return null
+    const address = typeof v.address === "string" ? v.address : ""
+    if (typeof v.left === "boolean") return { address, left: v.left }
+    if (typeof v.step === "number" && Number.isInteger(v.step) && v.step >= 0 && v.step <= LAST_STEP) return { address, left: v.step > 0 }
+    return null
   } catch {
     return null
   }
 }
 
 /**
- * 폰 PiP 안내 영상 — 단계 5개를 한 파일에 이어 붙였다(scripts/mail-step-videos.ts 가 만든다).
- * 단계 n 은 [n*segment, (n+1)*segment) 초 구간의 정지 그림. 단계가 바뀌면 그 구간으로 옮긴다(src 를 바꾸지 않는다 — 다시 읽으면 PiP 가 풀릴 수 있다).
+ * 폰 PiP 안내 영상 — 웍스에서 할 1~4단계 그림을 perStep 초씩 이어 붙인 무음 mp4(scripts/mail-step-videos.ts 가 만든다).
+ * 반복 재생해 사용자가 손대지 않아도 단계가 넘어간다.
  */
-export const STEP_VIDEO = { src: "/mail-steps/steps.mp4", segment: 300 } as const
+export const STEP_VIDEO = { src: "/mail-steps/works-steps.mp4", perStep: 3 } as const
 
-/** 단계 n 구간의 시작 · 끝(초) */
-export function stepSegment(step: number): { start: number; end: number } {
-  const n = Math.max(0, Math.min(LAST_STEP, Math.trunc(step)))
-  return { start: n * STEP_VIDEO.segment, end: (n + 1) * STEP_VIDEO.segment }
+/** 영상 t 초에 보이는 단계(0부터) */
+export function videoStepAt(t: number): number {
+  const total = STEP_VIDEO.perStep * WORKS_STEPS.length
+  const r = ((t % total) + total) % total
+  return Math.min(WORKS_STEPS.length - 1, Math.floor(r / STEP_VIDEO.perStep))
 }
 
 /** 동영상 PiP 로 안내를 띄울 수 있는지 판단하는 재료 — 화면(components/mail/step-video-pip.ts)이 브라우저에서 읽어 넘긴다 */
