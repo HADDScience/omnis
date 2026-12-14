@@ -47,7 +47,6 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       const sw = page.locator("[data-chat-mail-switch]").filter({ visible: true })
       await expect(sw).toBeVisible()
       await expect(sw.getByRole("link", { name: "메일" })).toHaveAttribute("href", "/mail")
-      await expect(sw.getByRole("link", { name: "채팅" })).toHaveAttribute("aria-current", "page")
       // dev 서버는 메일 API · 화면을 처음 열 때 컴파일한다 — 먼저 데워 둔다
       expect((await page.request.get("/api/mail", { timeout: 90_000 })).status()).toBe(200)
       await page.goto("/mail")

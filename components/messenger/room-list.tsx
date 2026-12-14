@@ -1,6 +1,6 @@
 "use client"
 
-import { ChatMailSwitch } from "./chat-mail-switch"
+import { ChatMailSwitch, ChatMailTitle } from "./chat-mail-switch"
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -473,10 +473,7 @@ export function RoomList({ version, userId, mailSwitch = false }: { version: num
       {/* 폰 제목 줄 — 오른쪽 아이콘은 옴니스에 있는 기능만. PC 는 nav 와 FAB 가 맡는다 */}
       <div data-chat-list-title className="flex shrink-0 items-center pt-[var(--safe-top)] pr-1.5 pl-4 md:hidden">
         {mailSwitch ? (
-          <div className="flex min-w-0 flex-1 items-center py-1.5">
-            <h1 className="sr-only">채팅</h1>
-            <ChatMailSwitch active="chat" />
-          </div>
+          <ChatMailTitle active="chat" />
         ) : (
           <h1 className="min-w-0 flex-1 truncate text-[24px] leading-[48px] font-bold">채팅</h1>
         )}

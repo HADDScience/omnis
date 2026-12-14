@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiUrl, BASE_PATH } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
-import { ChatMailSwitch } from "@/components/messenger/chat-mail-switch"
+import { ChatMailSwitch, ChatMailTitle } from "@/components/messenger/chat-mail-switch"
 import type { ThreadSummary } from "@/lib/mail/service"
 import { MailConnect } from "./mail-connect"
 import { MailThread } from "./mail-thread"
@@ -85,9 +85,10 @@ export function MailApp({ initial }: { initial: MailStatus }) {
     <div data-messenger data-mail-app className="flex h-full min-h-0 flex-col md:pt-12">
       <div className="flex min-h-0 flex-1">
         <aside aria-label="메일 목록" className={cn("relative min-h-0 w-full flex-col border-r md:flex md:w-[340px] md:shrink-0 lg:w-[360px]", atList ? "flex" : "hidden")}>
-          <div className="flex shrink-0 items-center gap-1 px-4 pt-[calc(var(--safe-top)+6px)] pb-2 md:pt-3">
-            <h1 className="sr-only">메일</h1>
-            <ChatMailSwitch active="mail" />
+          <div className="flex shrink-0 items-center gap-1 pt-[var(--safe-top)] pr-1.5 pl-4 md:px-4 md:pt-3 md:pb-2">
+            <ChatMailTitle active="mail" className="md:hidden" />
+            <h1 className="sr-only max-md:hidden">메일</h1>
+            <ChatMailSwitch active="mail" className="max-md:hidden" />
             {status.connected && (
               <div className="ml-auto flex items-center">
                 <button type="button" onClick={() => void sync()} disabled={syncing} aria-label="새 메일 가져오기" className="touch-target flex size-10 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">

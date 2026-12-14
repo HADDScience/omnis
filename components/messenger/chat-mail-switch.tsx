@@ -24,3 +24,31 @@ export function ChatMailSwitch({ active, className }: { active: "chat" | "mail";
     </nav>
   )
 }
+
+/**
+ * 폰 큰 제목 줄 안의 「채팅 메일」 — 지금 화면은 굵은 h1, 다른 쪽은 같은 크기의 흐린 링크.
+ * 기존 제목 줄(24px · 48px 높이) 안에 들어가 위 칸을 늘리지 않는다(tests/feature/chat-list-title.spec.ts).
+ */
+export function ChatMailTitle({ active, className }: { active: "chat" | "mail"; className?: string }) {
+  const text = "text-[24px] leading-[48px] font-bold"
+  const other = cn(text, "touch-target shrink-0 rounded-md text-muted-foreground/45 transition-colors hover:text-muted-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50")
+  return (
+    <div data-chat-mail-switch className={cn("flex min-w-0 flex-1 items-baseline gap-3", className)}>
+      {active === "chat" ? (
+        <>
+          <h1 className={cn(text, "truncate")}>채팅</h1>
+          <Link href="/mail" className={other}>
+            메일
+          </Link>
+        </>
+      ) : (
+        <>
+          <Link href="/chat" className={other}>
+            채팅
+          </Link>
+          <h1 className={cn(text, "truncate")}>메일</h1>
+        </>
+      )}
+    </div>
+  )
+}
