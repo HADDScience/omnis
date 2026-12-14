@@ -22,8 +22,9 @@ test("쿠키는 있는데 세션이 비면 — 동시 401 여럿에도 알림 �
 
   const loginVisits: string[] = []
   page.on("request", (r) => {
-    // 요청으로 센다 — framenavigated 는 같은 문서 안의 주소 갱신에도 한 번 더 온다
-    if (new URL(r.url()).pathname === "/login") loginVisits.push(`${r.resourceType()} ${r.url()}`)
+    // 문서 요청으로 센다 — framenavigated 는 같은 문서 안의 주소 갱신에도 한 번 더 오고,
+    // 보드 카드 링크의 미리 받기(fetch)도 미들웨어가 /login 으로 돌려 세면 안 된다(CI 는 카드가 있고 프로덕션 빌드라 미리 받는다)
+    if (r.resourceType() === "document" && new URL(r.url()).pathname === "/login") loginVisits.push(r.url())
   })
 
   // 화면이 부른 API 셋이 한꺼번에 401 — 화면 스스로의 알림 · 레이아웃 요청도 같이 401 이라 먼저 옮겨 갈 수 있어 기다리지 않고 쏜다
