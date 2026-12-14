@@ -25,6 +25,7 @@ import { AppSplash } from "@/components/layout/app-splash"
 import { redirectToLogin } from "@/lib/login-redirect"
 import { NavCollapseRoot } from "@/components/layout/nav-collapse"
 import { navCollapsedFrom } from "@/lib/nav-collapse"
+import { SessionExpiryWatch } from "@/components/layout/session-expiry-watch"
 
 /**
  * 셸 바깥은 아무것도 기다리지 않는다 — 첫 HTML 조각(루트 레이아웃 + 스플래시)이 곧장 나가고, 세션 · 사용자 정보를 읽는
@@ -80,6 +81,7 @@ async function MainShell({
     <NavCollapseRoot initial={navCollapsedFrom(onboarding.workspaceLayout)} className="flex min-h-[calc(var(--app-vh)-var(--demo-banner-height,0px))] w-full">
       <PwaRegister />
       <PushPresence />
+      <SessionExpiryWatch />
       <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern}>
         <RightPanelProvider userId={session.user.id as string}>
         <OnboardingProvider key={session.user.id} survey={await surveyAllowedNow(session.user.id)} currentVersion={onboardingCurrent} initialState={{

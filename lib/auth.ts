@@ -13,6 +13,7 @@ import { verifyLoginCode } from "./login-code-server"
 import { isCodeShape } from "./login-code"
 import { PASSWORD_ENTITY } from "./password-state"
 import { accessExpired } from "./access/intern-policy"
+import { authErrorSummary, sessionDropReason } from "./auth-log"
 
 /**
  * 로그인 실패 — `code` 에 남은 횟수 · 잠금 시각을 싣는다(lib/login-attempts.ts, 로그인 화면이 읽는다).
@@ -157,19 +158,31 @@ const nextAuth = NextAuth({
       } else if (token.id) {
         // 요청마다 계정을 다시 읽는다 — 역할 · 비활성 · 끝나는 날이 다음 요청에 바로 먹는다(인턴 ↔ 직원 전환 포함).
         // 없는 계정(DB reseed)도 세션을 끊는다(그러지 않으면 후속 write 에서 FK violation)
-        const current = await prisma.user.findUnique({
-          where: { id: token.id as string },
-          select: { role: true, isActive: true, accessUntil: true },
-        })
-        if (!current || !current.isActive || accessExpired(current.accessUntil)) return {}
-        token.role = current.role
+        let current: { role: string; isActive: boolean; accessUntil: Date | null } | null
+        try {
+          current = await prisma.user.findUnique({
+            where: { id: token.id as string },
+            select: { role: true, isActive: true, accessUntil: true },
+          })
+        } catch (err) {
+          // 계정을 못 읽으면 세션이 비고 화면 API 가 401 이 된다 — 까닭을 남긴다(2026-12-14 운영 401, 토큰 값은 남기지 않는다)
+          console.error("[auth:jwt] 계정 읽기 실패", { userId: token.id, error: authErrorSummary(err) })
+          throw err
+        }
+        const dropped = sessionDropReason(current && { isActive: current.isActive, accessExpired: accessExpired(current.accessUntil) })
+        if (dropped) {
+          console.warn("[auth:jwt] 세션을 끊음", { userId: token.id, reason: dropped })
+          return {}
+        }
+        token.role = current!.role
       }
       token.lastActiveAt = Date.now()
       return token
     },
 
     async session({ session, token }) {
-      // jwt 가 {} 를 돌려준 세션(끊긴 계정)은 사람이 없는 세션이다
+      // jwt 가 {} 를 돌려준 세션(끊긴 계정)은 사람이 없는 세션이다 — 쿠키는 있는데 세션이 빈 경우라 남긴다
+      if (!token.id) console.warn("[auth:session] 쿠키는 있는데 세션이 비었다", { hasUser: Boolean(session.user) })
       if (session.user && token.id) {
         session.user.id = token.id as string
         ;(session.user as { role?: string }).role = token.role as string
@@ -189,6 +202,19 @@ const nextAuth = NextAuth({
       }
       return new URL(url).origin === baseUrl ? url : `${baseUrl}${BASE_PATH}`
     },
+  },
+  /**
+   * Auth.js 의 오류 · 경고를 운영 로그에 — 쿠키를 못 푸는 경우(JWTSessionError)도 여기로 온다.
+   * 토큰 · 쿠키 값은 지우고 한 줄로만(lib/auth-log.ts). debug 는 남기지 않는다
+   */
+  logger: {
+    error(err) {
+      console.error("[auth:error]", authErrorSummary(err))
+    },
+    warn(code) {
+      console.warn("[auth:warn]", code)
+    },
+    debug() {},
   },
   // basePath 아래 뜰 때 NextAuth 가 자기 경로를 알아야 콜백·로그인 화면 주소가 맞는다.
   basePath: `${BASE_PATH}/api/auth`,
