@@ -47,6 +47,17 @@ export type CalendarSource = {
   lastError?: string | null
 }
 
+/**
+ * 인턴 캘린더 — 본인 업무 범위(lib/access/principal.ts internScopeFor: 맡은 · 만든 · grant 받은 업무와 그 하위)의
+ * 마감만. 웍스 일정 · 프로젝트 · 회사 기록 · CRM · 세금계산서 · 주간보고는 하나도 보이지 않는다(2026-12-10 결정).
+ */
+export const INTERN_CALENDAR_GROUPS: readonly CalendarGroup[] = ["tasks"]
+
+/** 이 사람이 받을 수 있는 묶음 — 인턴은 INTERN_CALENDAR_GROUPS 안에서만. 화면 거르개와 서버(getCalendarItems)가 같이 쓴다 */
+export function calendarGroupsFor(intern: boolean, groups: readonly CalendarGroup[]): CalendarGroup[] {
+  return intern ? groups.filter((g) => INTERN_CALENDAR_GROUPS.includes(g)) : [...groups]
+}
+
 export type CalendarResponse = {
   items: CalendarItem[]
   calendars: CalendarSource[]

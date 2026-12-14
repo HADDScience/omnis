@@ -13,7 +13,7 @@ type Rule = { path: string; methods?: readonly string[] }
 
 /**
  * 인턴이 부를 수 있는 API(앞의 /api 는 뺀다). 문을 지난 뒤 각 라우트가 인턴 범위로 행을 거른다.
- * 회사 전체 자료(CRM · 재무 · IP · 회사 기록 · 과제 · 인증 · 사내 지식 목록 · 엮인 것 · 일정 · 프로젝트 · 활동 기록)는 넣지 않는다.
+ * 회사 전체 자료(CRM · 재무 · IP · 회사 기록 · 과제 · 인증 · 사내 지식 목록 · 엮인 것 · 웍스 일정 · 프로젝트 · 활동 기록)는 넣지 않는다.
  */
 export const INTERN_API: readonly Rule[] = [
   { path: "auth/**" },
@@ -69,6 +69,9 @@ export const INTERN_API: readonly Rule[] = [
   { path: "push/**" },
   { path: "tasks" },
   { path: "tasks/*" },
+  // 캘린더 — 본인 업무 마감만(lib/calendar/items.ts internCalendarItems). 웍스 일정은 보이지 않는다(2026-12-10).
+  // 웍스 동기화(calendar/sync) · 캘린더 공개 범위(calendar/calendars/*)는 열지 않는다
+  { path: "calendar", methods: ["GET"] },
   { path: "tasks/*/checklists" },
   { path: "tasks/*/start" },
   { path: "ui-metrics/events" },
@@ -82,6 +85,8 @@ export const INTERN_PAGES: readonly Rule[] = [
   { path: "chat/**" },
   { path: "tasks" },
   { path: "tasks/*" },
+  // 캘린더 — 본인 업무 마감만 보인다(2026-12-10)
+  { path: "calendar" },
   { path: "settings" },
   { path: "settings/profile" },
   { path: "settings/ai-survey" },
@@ -89,7 +94,7 @@ export const INTERN_PAGES: readonly Rule[] = [
 ]
 
 /** 인턴 메뉴에 남는 탭(components/layout/floating-nav.tsx TABS 의 key) */
-export const INTERN_NAV_TABS: readonly string[] = ["chat", "tasks"]
+export const INTERN_NAV_TABS: readonly string[] = ["chat", "tasks", "calendar"]
 
 /** 인턴이 막힌 화면을 열면 가는 곳 */
 export const INTERN_HOME = "/chat"

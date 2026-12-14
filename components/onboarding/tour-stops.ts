@@ -25,6 +25,8 @@ export interface TourStop {
   copy: string
   /** 폰(md 미만)에서 바꿔 보일 문구 — PC 에만 있는 화면을 말하는 장면 */
   phoneCopy?: string
+  /** 인턴에게 보일 문구 — 인턴에게는 화면에 없는 것(웍스 일정 등)을 말하지 않는다 */
+  internCopy?: string
 }
 
 export const TOUR_STOPS: readonly TourStop[] = [
@@ -68,6 +70,7 @@ export const TOUR_STOPS: readonly TourStop[] = [
     body: true,
     title: "일정은 캘린더에",
     copy: "업무 마감과 회사 일정이 한 달력에 모여요. 웍스 캘린더 일정도 함께 보여요.",
+    internCopy: "맡은 업무와 그 하위 업무의 마감이 한 달력에 모여요.",
   },
   {
     id: "archive",
@@ -98,7 +101,9 @@ export const TOUR_STOPS: readonly TourStop[] = [
  * 그 화면으로 옮겨 가면 서버가 로그인 안 된 것으로 보고 로그인 화면으로 보냈다(2026-12-10 시험 계정에서 확인)
  */
 export function tourStopsFor({ survey, intern = false }: { survey: boolean; intern?: boolean }): readonly TourStop[] {
-  return TOUR_STOPS.filter((s) => (survey || !s.surveyOnly) && (!intern || !s.route || internPageAllowed(s.route)))
+  return TOUR_STOPS.filter((s) => (survey || !s.surveyOnly) && (!intern || !s.route || internPageAllowed(s.route))).map((s) =>
+    intern && s.internCopy ? { ...s, copy: s.internCopy } : s
+  )
 }
 
 /**

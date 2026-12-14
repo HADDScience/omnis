@@ -653,7 +653,8 @@ html[data-keyboard-docked] [data-survey-dock-wrap] {
      PC 는 nav 가 페이지 제목줄 가운데에 겹쳐 뜨므로 위를 비우지 않는다 */
   --nav-offset-top: 0px;
   --nav-offset-bottom: calc(68px + var(--safe-bottom));
-  /* PC nav 의 폭 — 제목줄이 이만큼 가운데를 비워 둔다. md 는 아이콘만, lg 부터 글자까지 */
+  /* PC nav 의 폭 — 제목줄이 이만큼 가운데를 비워 둔다. md 는 아이콘만, lg 부터 글자까지.
+     lg 부터는 캡슐 끝에 접기 단추(2rem)가 붙고, 접으면(data-nav-collapsed — components/layout/nav-collapse.tsx) 아이콘만 남는다 */
   --nav-w: 0px;
 }
 @media (width >= 48rem) {
@@ -665,7 +666,10 @@ html[data-keyboard-docked] [data-survey-dock-wrap] {
 }
 @media (width >= 64rem) {
   :root {
-    --nav-w: 29.25rem;
+    --nav-w: 31.25rem;
+  }
+  [data-nav-collapsed] {
+    --nav-w: 18.25rem;
   }
 }
 .dark {

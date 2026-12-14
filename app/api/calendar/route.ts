@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { authWithIntern } from "@/lib/auth"
 import { apiError } from "@/lib/api"
 import { isAdminSession } from "@/lib/company-edit"
 import { getCalendarItems } from "@/lib/calendar/items"
@@ -9,8 +9,9 @@ import { CALENDAR_GROUPS, type CalendarGroup } from "@/lib/calendar/types"
 const MAX_WINDOW_DAYS = 100
 
 // GET /api/calendar?from=ISO&until=ISO&groups=works,tasks&taskScope=mine|all
+// 인턴도 부른다(lib/access/intern-policy.ts INTERN_API) — getCalendarItems 가 역할을 다시 읽어 본인 업무 마감만 돌려준다
 export async function GET(req: NextRequest) {
-  const session = await auth()
+  const session = await authWithIntern()
   if (!session?.user?.id) return apiError(401, "인증 필요")
 
   const sp = new URL(req.url).searchParams

@@ -45,6 +45,11 @@ const env = {
   AI_SURVEY_ALLOW_USER_IDS: "*",
   // 옴니스 코어 C3 채팅 점 · 카드 — 화면만 켠다(글마다 처리 OMNIS_COLLECT 는 끈 채, CI 와 같다)
   OMNIS_COLLECT_MARKS: "on",
+  // 웍스 캘린더 이름만 — 접속 정보는 비워 동기화가 돌지 않는다(CI 와 같다, tests/feature/intern-role.spec.ts)
+  CALDAV_CALENDARS: "E2E 회사 일정",
+  CALDAV_HOME_URL: "",
+  CALDAV_USERNAME: "",
+  CALDAV_PASSWORD: "",
   // 채용 지원서 입구 — CI 와 같은 시험 자리값(tests/feature/hr-applications.spec.ts)
   WEBSITE_CAREER_SECRET: "ci-only-career-secret",
   WEBSITE_CAREER_UPLOAD_KEY: "ci-only-career-upload-key",

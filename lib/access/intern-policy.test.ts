@@ -32,15 +32,20 @@ test("API — 열린 것과 닫힌 것, 메서드로 나뉜 것", () => {
   assert.equal(internApiAllowed("/api/chat/rooms", "POST"), false)
   assert.equal(internApiAllowed("/api/omnis", "GET"), true)
   assert.equal(internApiAllowed("/api/omnis", "DELETE"), false)
-  for (const closed of ["/api/crm/orgs", "/api/ip", "/api/calendar", "/api/projects", "/api/objects", "/api/admin/users", "/api/tasks/abc/rebuild-status"])
+  // 캘린더는 읽기만(본인 업무 마감 — lib/calendar/items.ts). 웍스 동기화 · 캘린더 공개 범위는 닫힘
+  assert.equal(internApiAllowed("/api/calendar", "GET"), true)
+  assert.equal(internApiAllowed("/api/calendar", "POST"), false)
+  assert.equal(internApiAllowed("/api/calendar/sync", "POST"), false)
+  assert.equal(internApiAllowed("/api/calendar/calendars/abc", "PATCH"), false)
+  for (const closed of ["/api/crm/orgs", "/api/ip", "/api/projects", "/api/objects", "/api/admin/users", "/api/tasks/abc/rebuild-status"])
     assert.equal(internApiAllowed(closed, "GET"), false, closed)
   assert.equal(internApiAllowed("/chat", "GET"), false)
 })
 
-test("화면 — 채팅 · 업무 · 내 설정 · 연 카드만", () => {
-  for (const open of ["/chat", "/chat/task/abc", "/tasks", "/tasks/abc", "/settings", "/settings/profile", `/omnis/${ID}`])
+test("화면 — 채팅 · 업무 · 캘린더 · 내 설정 · 연 카드만", () => {
+  for (const open of ["/chat", "/chat/task/abc", "/tasks", "/tasks/abc", "/calendar", "/settings", "/settings/profile", `/omnis/${ID}`])
     assert.equal(internPageAllowed(open), true, open)
-  for (const closed of ["/", "/home", "/calendar", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas"])
+  for (const closed of ["/", "/home", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas"])
     assert.equal(internPageAllowed(closed), false, closed)
 })
 
