@@ -13,6 +13,8 @@ import { MailConnect } from "./mail-connect"
 import type { AddressSource } from "@/lib/mail/address"
 import { MailThread } from "./mail-thread"
 import { MailCompose } from "./mail-compose"
+import { useCurrentUser } from "@/components/layout/current-user"
+import { markMailSeen } from "@/lib/chat-mail-side"
 
 export interface MailStatus {
   connected: boolean
@@ -59,10 +61,15 @@ export function MailApp({ initial }: { initial: MailStatus }) {
   const [query, setQuery] = useState("")
   const atList = !threadId && !composing
 
+  const { userId } = useCurrentUser()
   const loadThreads = useCallback(async () => {
     const res = await fetch(apiUrl("/api/mail/threads"), { cache: "no-store" })
-    if (res.ok) setThreads(((await res.json()) as { threads: ThreadSummary[] }).threads)
-  }, [])
+    if (!res.ok) return
+    const list = ((await res.json()) as { threads: ThreadSummary[] }).threads
+    setThreads(list)
+    // 메일 화면에 보인 것까지는 본 것 — nav 의 메일 점이 꺼진다
+    markMailSeen(userId, list.reduce<string | null>((m, t) => (!m || t.lastAt > m ? t.lastAt : m), null))
+  }, [userId])
 
   /**
    * 새 메일 가져오기 — 서버는 한 번에 조금씩 받고 남은 수를 알려 준다. 0 이 될 때까지 다시 부르며 목록을 그때그때 그린다.

@@ -214,6 +214,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "mail/connect DELETE": system(AUTH),
   "mail/sync POST": system(CRON),
   "mail/threads GET": system(MAIL),
+  "mail/unread GET": system(MAIL),
   "mail/threads/[threadId] GET": system(MAIL),
   "mail/send POST": system(MAIL),
   "mail/attachments/[messageId]/[index] GET": system(UPLOAD),

@@ -654,22 +654,22 @@ html[data-keyboard-docked] [data-survey-dock-wrap] {
   --nav-offset-top: 0px;
   --nav-offset-bottom: calc(68px + var(--safe-bottom));
   /* PC nav 의 폭 — 제목줄이 이만큼 가운데를 비워 둔다. md 는 아이콘만, lg 부터 글자까지.
-     lg 부터는 캡슐 끝에 접기 단추(2rem)가 붙고, 접으면(data-nav-collapsed — components/layout/nav-collapse.tsx) 아이콘만 남는다 */
+     채팅 칸 옆의 채팅 · 메일 ▾(1rem)가 늘 붙는다. lg 부터는 캡슐 끝에 접기 단추(2rem)가 붙고, 접으면(data-nav-collapsed — components/layout/nav-collapse.tsx) 아이콘만 남는다 */
   --nav-w: 0px;
 }
 @media (width >= 48rem) {
   :root {
     /* 하단 nav 는 없지만 iPad 의 홈 인디케이터 자리는 비운다. PC 에서는 0 이다 */
     --nav-offset-bottom: var(--safe-bottom);
-    --nav-w: 16.25rem;
+    --nav-w: 17.25rem;
   }
 }
 @media (width >= 64rem) {
   :root {
-    --nav-w: 31.25rem;
+    --nav-w: 32.25rem;
   }
   [data-nav-collapsed] {
-    --nav-w: 18.25rem;
+    --nav-w: 19.25rem;
   }
 }
 .dark {

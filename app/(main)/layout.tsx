@@ -82,7 +82,7 @@ async function MainShell({
       <PwaRegister />
       <PushPresence />
       <SessionExpiryWatch />
-      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern}>
+      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern} userId={session.user.id as string}>
         <RightPanelProvider userId={session.user.id as string}>
         <OnboardingProvider key={session.user.id} survey={await surveyAllowedNow(session.user.id)} currentVersion={onboardingCurrent} initialState={{
           onboardingVideoSeenAt: onboarding.onboardingVideoSeenAt?.toISOString() ?? null,

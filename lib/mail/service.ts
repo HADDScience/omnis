@@ -245,6 +245,28 @@ export async function listThreads(userId: string, q?: string): Promise<ThreadSum
   return out.sort((a, b) => b.lastAt.localeCompare(a.lastAt))
 }
 
+/** 이 시간보다 오래 가져오지 않았으면 nav 의 안 읽은 점을 보기 전에 짧게 가져온다 */
+const NAV_SYNC_STALE_MS = 2 * 60_000
+const NAV_SYNC_BUDGET_MS = 8_000
+
+/**
+ * nav 의 메일 안 읽은 점 — 남이 보낸 받은편지함 메일 가운데 가장 최근 날짜. 「본 때」 는 기기에 둔다(lib/chat-mail-side.ts).
+ * 첫 가져오기가 끝난 계정만, 마지막 가져오기가 오래됐으면 짧게(8초) 더 가져온 뒤 본다
+ */
+export async function mailLatestInbox(userId: string): Promise<{ connected: boolean; latestAt: string | null }> {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true, lastSyncAt: true } })
+  if (!acc?.secretEnc) return { connected: false, latestAt: null }
+  if (acc.lastSyncAt && Date.now() - acc.lastSyncAt.getTime() > NAV_SYNC_STALE_MS) {
+    await syncMail(userId, { budgetMs: NAV_SYNC_BUDGET_MS }).catch(() => {})
+  }
+  const last = await prisma.mailMessage.findFirst({
+    where: { userId, folder: "INBOX", NOT: { fromAddress: { equals: acc.address, mode: "insensitive" } } },
+    orderBy: { date: "desc" },
+    select: { date: true },
+  })
+  return { connected: true, latestAt: last?.date.toISOString() ?? null }
+}
+
 export interface ThreadMessage {
   id: string
   fromMe: boolean

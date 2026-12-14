@@ -7,22 +7,25 @@ import { LinkPendingMark } from "@/components/ui/pending-link"
 import { cn } from "@/lib/utils"
 
 /** 로그인한 사람의 이름. 클라이언트 세션(SessionProvider)을 두지 않아 레이아웃이 서버에서 읽어 내려 준다 */
-const CurrentUserContext = createContext<{ name: string | null; passwordPending: boolean; intern: boolean }>({ name: null, passwordPending: false, intern: false })
+const CurrentUserContext = createContext<{ name: string | null; passwordPending: boolean; intern: boolean; userId: string | null }>({ name: null, passwordPending: false, intern: false, userId: null })
 
 /** passwordPending — 관리자가 정해 준 비밀번호를 아직 쓴다(lib/password-notice.ts). 마이 아바타에 경고 점을 단다 */
 export function CurrentUserProvider({
   name,
   passwordPending = false,
   intern = false,
+  userId = null,
   children,
 }: {
   name: string | null
+  /** 이 기기에 사람별로 기억하는 값(nav 의 채팅 · 메일 선택 등)의 열쇠 */
+  userId?: string | null
   passwordPending?: boolean
   /** 인턴 — 메뉴는 인턴에게 연 탭만(lib/access/intern-policy.ts INTERN_NAV_TABS). 막는 일은 서버가 한다 */
   intern?: boolean
   children: ReactNode
 }) {
-  return <CurrentUserContext.Provider value={{ name, passwordPending, intern }}>{children}</CurrentUserContext.Provider>
+  return <CurrentUserContext.Provider value={{ name, passwordPending, intern, userId }}>{children}</CurrentUserContext.Provider>
 }
 
 export function useCurrentUser() {
