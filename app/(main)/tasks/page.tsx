@@ -1,3 +1,4 @@
+import type { ReactNode } from "react"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { assigneeLabel } from "@/lib/task-assignees"
@@ -9,13 +10,15 @@ import { loadInternTasksOverview } from "./overview/load-intern-overview"
 import { InternTaskCreateButton } from "./intern-task-create"
 import { TaskCreateButton } from "@/components/chat/task-create-button"
 import { loadTasksOverview } from "./overview/load-overview"
-import { TasksStatusBand } from "./overview/tasks-status-band"
+import { HeaderProgress } from "./header-progress"
+import { TasksScopePicker } from "./tasks-scope-picker"
+import { ownersOf } from "@/lib/tasks-view"
 import { TasksBody, type FilterableTask } from "./tasks-body"
 
 export const dynamic = "force-dynamic"
 
 /**
- * 업무 전체를 한 번 내려 준다. 빠른 필터(?filter=)·담당자(?assignee=)는 브라우저가 건다 —
+ * 업무 전체를 한 번 내려 준다. 범위(내 업무 · ?scope=company · ?assignee=)와 필터(?filter=)는 브라우저가 건다 —
  * 칩을 누를 때마다 이 함수가 다시 돌면 화면이 멈췄다가 한꺼번에 바뀌었다(tasks-body.tsx).
  */
 export default async function TasksPage() {
@@ -27,38 +30,30 @@ export default async function TasksPage() {
   if (principal.kind === "intern") {
     const mine = await loadInternTasksOverview(principal.scope)
     const tasks = mine.allTasks.map((t) => toFilterable(t, mine.now, mine.stalledIds))
+    // 「더보기」 의 구성원 — 받은 업무에 담당으로 걸린 사람만(범위 밖 사람을 따로 받지 않는다)
+    const people = ownersOf(tasks.map((t) => t.card))
     return (
-      <div className="flex h-full flex-col" data-intern-tasks>
-        <Header title="업무" />
-        {/* 인턴 띠 — 진행률 · 멈춤 · 담당 미배정만. 사람별 칩(담당자 거르기)과 회사 현황 「상세」 는 없다 */}
-        <TasksStatusBand
+      <TasksFrame
+        intern
+        members={people}
+        currentUserId={currentUserId}
+        progress={<HeaderProgress tasks={mine.allTasks.map((t) => ({ status: t.status, updatedAt: t.updatedAt.toISOString() }))} />}
+      >
+        <TasksBody
           scoped
-          tasksForProgress={mine.allTasks.map((t) => ({ status: t.status, updatedAt: t.updatedAt.toISOString() }))}
-          stalledCount={mine.stalledIds.size}
-          unassignedCount={tasks.filter((t) => t.card.unassigned).length}
-          members={[]}
-          stalledGroups={mine.stalledGroups}
-          userStats={[]}
-          gajumMarkdown=""
-          gwajaeMarkdown=""
+          tasks={tasks}
+          members={people}
+          currentUserId={currentUserId}
+          products={[]}
+          projects={[]}
+          toolbarEnd={
+            <InternTaskCreateButton
+              parents={mine.allTasks.map((t) => ({ id: t.id, name: t.name, path: t.parentPath }))}
+              currentUserId={currentUserId}
+            />
+          }
         />
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <TasksBody
-            scoped
-            tasks={tasks}
-            members={[]}
-            currentUserId={currentUserId}
-            products={[]}
-            projects={[]}
-            toolbarEnd={
-              <InternTaskCreateButton
-                parents={mine.allTasks.map((t) => ({ id: t.id, name: t.name, path: t.parentPath }))}
-                currentUserId={currentUserId}
-              />
-            }
-          />
-        </div>
-      </div>
+      </TasksFrame>
     )
   }
 
@@ -69,50 +64,79 @@ export default async function TasksPage() {
   const overview = await loadTasksOverview()
   const { now, allTasks, stalledIds } = overview
   const tasks: FilterableTask[] = allTasks.map((t) => toFilterable({ ...t, parentPath: null }, now, stalledIds))
+  const members = overview.users.map((u) => ({ id: u.id, name: u.name }))
 
   return (
-    // 바깥 스크롤러(main-with-chat)는 block 이라 flex-1 이 먹지 않아, 보드가 완료 600여 장 길이로 늘어났다.
-    // 드래그하면 그 긴 페이지 전체가 자동 스크롤돼 화면이 튀었다 — 화면 높이에 묶고 컬럼 안에서 스크롤한다
-    <div className="flex h-full flex-col">
-      {/* AI 사용량은 마이로 옮겼다(2026-10-29 작업지시자) — 업무를 보는 자리에 둘 값이 아니다 */}
-      <Header title="업무" />
-      <TasksStatusBand
-        tasksForProgress={allTasks.map((t) => ({
-          status: t.status,
-          updatedAt: t.updatedAt.toISOString(),
-        }))}
-        stalledCount={stalledIds.size}
-        unassignedCount={tasks.filter((t) => t.card.unassigned).length}
-        members={overview.userStats.map((u) => ({ id: u.id, name: u.name, inProgress: u.inProgress }))}
-        stalledGroups={overview.stalledGroups}
-        userStats={overview.userStats}
-        gajumMarkdown={overview.gajumMarkdown}
-        gwajaeMarkdown={overview.gwajaeMarkdown}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <TasksBody
-          tasks={tasks}
-          members={overview.users.map((u) => ({ id: u.id, name: u.name }))}
-          currentUserId={currentUserId}
-          products={overview.workspaceProducts}
-          projects={overview.workspaceProjects}
-          toolbarEnd={
-            <>
-              <Link
-                href="/tasks/projects"
-                className="hidden h-8 shrink-0 items-center rounded-md px-2.5 text-[11.5px] font-medium transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
-              >
-                프로젝트 정리
-              </Link>
-              {/* 폰은 + 만 — 「프로젝트 정리」 는 필터 메뉴 안에 있다 */}
-              <TaskCreateButton
-                className="touch-hit max-sm:size-8 max-sm:px-0"
-                labelClassName="sr-only sm:not-sr-only"
-              />
-            </>
-          }
+    <TasksFrame
+      members={members}
+      currentUserId={currentUserId}
+      progress={
+        // AI 사용량은 마이로 옮겼다(2026-10-29 작업지시자) — 업무를 보는 자리에 둘 값이 아니다
+        <HeaderProgress
+          tasks={allTasks.map((t) => ({ status: t.status, updatedAt: t.updatedAt.toISOString() }))}
+          overview={{
+            stalledGroups: overview.stalledGroups,
+            userStats: overview.userStats,
+            gajumMarkdown: overview.gajumMarkdown,
+            gwajaeMarkdown: overview.gwajaeMarkdown,
+          }}
         />
+      }
+    >
+      <TasksBody
+        tasks={tasks}
+        members={members}
+        currentUserId={currentUserId}
+        products={overview.workspaceProducts}
+        projects={overview.workspaceProjects}
+        toolbarEnd={
+          <>
+            <Link
+              href="/tasks/projects"
+              className="hidden h-8 shrink-0 items-center rounded-md px-2.5 text-[11.5px] font-medium transition-colors hover:bg-muted hover:text-foreground sm:inline-flex"
+            >
+              프로젝트 정리
+            </Link>
+            {/* 폰은 + 만 — 「프로젝트 정리」 는 필터 메뉴 안에 있다 */}
+            <TaskCreateButton
+              className="touch-hit max-sm:size-8 max-sm:px-0"
+              labelClassName="sr-only sm:not-sr-only"
+            />
+          </>
+        }
+      />
+    </TasksFrame>
+  )
+}
+
+/**
+ * 업무 화면의 틀 — 제목줄(「내 업무 ▾」 · 알림 옆 진척도)은 위에 붙고, 나머지는 화면 전체와 함께 스크롤한다.
+ * 상태 머리(보드 열 · 목록 구획)는 --tasks-top(제목줄 높이)에 붙는다. 폰에서는 내용이 하단 nav 뒤로 지나간다
+ * (main-with-chat 이 data-tasks-flow 를 보고 끝 여백을 걷고, 여기서 nav · 스낵바 높이만큼 끝을 비운다).
+ */
+function TasksFrame({
+  intern = false,
+  members,
+  currentUserId,
+  progress,
+  children,
+}: {
+  intern?: boolean
+  members: { id: string; name: string }[]
+  currentUserId: string
+  progress: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div
+      data-tasks-flow
+      data-intern-tasks={intern ? "" : undefined}
+      className="flex min-h-full flex-col pb-[calc(var(--nav-offset-bottom)+5rem)] [--tasks-top:3rem] md:pb-20 [@media(pointer:coarse)]:[--tasks-top:52px]"
+    >
+      <div className="sticky top-0 z-20">
+        <Header lead={<TasksScopePicker members={members} currentUserId={currentUserId} />} besideNav={progress} />
       </div>
+      {children}
     </div>
   )
 }

@@ -223,12 +223,21 @@ test("업무 탭 — 직원과 같은 화면을 범위 안 업무로만 받고, 
   })
 
   // 직원과 같은 화면 — 현황 띠 · 필터 · 보드. 사람별 칩 · 회사 현황 「상세」 · 프로젝트 정리는 없다
+  // 기본은 내 업무(맡은 D) — 하위 E 는 담당이 없어 회사 범위에서 본다
   await page.goto("/tasks")
   const root = page.locator("[data-intern-tasks]")
   await expect(root.getByText(`${tag} 맡은D`).first()).toBeVisible({ timeout: 20_000 })
+  await expect(root.getByText(`${tag} 하위E`)).toHaveCount(0)
+  await page.goto("/tasks?scope=company")
+  await expect(root.getByText(`${tag} 맡은D`).first()).toBeVisible({ timeout: 20_000 })
   await expect(root.getByRole("button", { name: "필터" })).toBeVisible()
-  await expect(root.getByText("멈춤").first()).toBeVisible()
+  await expect(root.locator("[data-header-progress]")).toBeVisible()
   await expect(root.getByRole("button", { name: "상세" })).toHaveCount(0)
+  // 진척도 메뉴에 회사 「업무 현황」 이 없다
+  await root.locator("[data-header-progress]").click()
+  await expect(page.getByRole("menuitemradio", { name: "이번 달" })).toBeVisible()
+  await expect(page.getByRole("menuitem", { name: "업무 현황" })).toHaveCount(0)
+  await page.keyboard.press("Escape")
   await expect(root.getByRole("link", { name: "프로젝트 정리" })).toHaveCount(0)
   await expect(root.locator('a[href*="assignee="]')).toHaveCount(0)
   // 위계 — 하위 E 카드에 상위 D 가 상세 빵부스러기와 같은 꼴로 보인다

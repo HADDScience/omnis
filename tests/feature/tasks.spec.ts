@@ -56,7 +56,8 @@ test.describe("tasks (칸반·상세)", { tag: "@tasks" }, () => {
 
   // 지키는 것: 보드 카드에서 마감까지 남은 날(D-day)이 보인다
   test("업무 카드에는 제목·D-day 정보가 함께 표시된다", async ({ page }) => {
-    await gotoTab(page, "업무")
+    // 팀장은 시드에 담당 업무가 없다 — 회사 범위로 본다
+    await page.goto("/tasks?scope=company")
     await switchTasksView(page, "보드")
     const dayBadge = page
       .getByText(/^D[+-]?\d+$|^오늘$|^내일$|^어제$|지연/)

@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import { FilterLink } from "./filter-link"
-import { UNASSIGNED_LABEL } from "@/lib/task-unassigned"
+import { tasksHref, type TasksScope } from "@/lib/tasks-view"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { ArrowDown01Icon, FilterIcon } from "@hugeicons/core-free-icons"
 import {
@@ -13,15 +13,17 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 
-/** 사이드바 「빠른 필터」 가 있던 자리. 사이드바를 걷으면서(2026-10-28) 업무 툴바로 왔다 */
+/**
+ * 사이드바 「빠른 필터」 가 있던 자리. 사이드바를 걷으면서(2026-10-28) 업무 툴바로 왔다.
+ * 「내가 담당」 은 범위(내 업무)로, 「담당 미배정」 은 화면 아래 스낵바로 옮겼다(2026-12-14). 「멈춤」 은 현황 띠에서 여기로 왔다
+ */
 const QUICK_FILTERS = [
+  { key: "stalled", label: "멈춤", title: "확인 안 함 · 3일째 진행 중 · 완료 확인 대기" },
   { key: "due-today", label: "오늘 마감" },
   { key: "i-assigned", label: "내가 지시한 업무" },
-  { key: "i-own", label: "내가 담당" },
-  { key: "unassigned", label: UNASSIGNED_LABEL },
 ] as const
 
-export function TasksFilterMenu({ active, scoped = false }: { active: string | null; scoped?: boolean }) {
+export function TasksFilterMenu({ active, scope, scoped = false }: { active: string | null; scope: TasksScope; scoped?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -37,13 +39,13 @@ export function TasksFilterMenu({ active, scoped = false }: { active: string | n
         }
       />
       <DropdownMenuContent align="start" className="w-[180px]">
-        <DropdownMenuItem render={<FilterLink href="/tasks" />} className={active ? "" : "font-semibold"}>
+        <DropdownMenuItem render={<FilterLink href={tasksHref(scope, null)} />} className={active ? "" : "font-semibold"}>
           전체
         </DropdownMenuItem>
         {QUICK_FILTERS.map((f) => (
           <DropdownMenuItem
             key={f.key}
-            render={<FilterLink href={`/tasks?filter=${f.key}`} />}
+            render={<FilterLink href={tasksHref(scope, f.key)} title={"title" in f ? f.title : undefined} />}
             className={active === f.key ? "font-semibold" : ""}
           >
             {f.label}

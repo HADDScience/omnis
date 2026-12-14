@@ -1,6 +1,6 @@
 "use client"
 
-import { useMemo, useState } from "react"
+import { Fragment, useMemo, useState } from "react"
 import { useProgressiveCount } from "@/hooks/use-progressive-count"
 import { Input } from "@/components/ui/input"
 import { TaskCard, type TaskCardData } from "./task-card"
@@ -23,6 +23,15 @@ interface TaskRowsViewProps {
   onAssign?: (task: { id: string; owners?: { id: string; name: string }[] }, people: { id: string; name: string }[]) => void
   /** 받은 순서를 지킨다 — 담당 미배정 보기는 마감순으로 받는다 */
   keepOrder?: boolean
+  /** 상태 구획 머리(진행 중 · 리뷰 · 할 일 · 완료)를 단다 — 화면을 내려도 그 머리가 제목줄 밑에 붙는다 */
+  groupByStatus?: boolean
+}
+
+const STATUS_HEAD: Record<string, { label: string; color: string }> = {
+  IN_PROGRESS: { label: "진행 중", color: "var(--primary)" },
+  REVIEW: { label: "리뷰", color: "var(--color-warn)" },
+  TODO: { label: "할 일", color: "oklch(0.708 0 0)" },
+  DONE: { label: "완료", color: "var(--color-success)" },
 }
 
 const STATUS_ORDER: Record<string, number> = {
@@ -32,7 +41,7 @@ const STATUS_ORDER: Record<string, number> = {
   DONE: 3,
 }
 
-export function TaskRowsView({ tasks, members, onAssign, keepOrder = false }: TaskRowsViewProps) {
+export function TaskRowsView({ tasks, members, onAssign, keepOrder = false, groupByStatus = false }: TaskRowsViewProps) {
   const [query, setQuery] = useState("")
 
   const filtered = useMemo(() => {
@@ -61,6 +70,12 @@ export function TaskRowsView({ tasks, members, onAssign, keepOrder = false }: Ta
   }, [tasks, query, keepOrder])
   // 한 번에 다 그리면 업무 수백 건에서 뒤로 가기가 1초 넘게 멈췄다(2026-11-12) — 앞부분만 그리고 내릴 때 잇는다
   const { count: shown, more, rest, observe, showAll } = useProgressiveCount(filtered.length, 40, 60)
+  const grouped = groupByStatus && !keepOrder
+  const statusCount = useMemo(() => {
+    const m = new Map<string, number>()
+    for (const t of filtered) m.set(t.status, (m.get(t.status) ?? 0) + 1)
+    return m
+  }, [filtered])
 
   return (
     <div className="flex h-full flex-col gap-3 p-4">
@@ -87,11 +102,22 @@ export function TaskRowsView({ tasks, members, onAssign, keepOrder = false }: Ta
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">
-          {filtered.slice(0, shown).map((t) => {
+          {filtered.slice(0, shown).map((t, i) => {
             const canAssign = !!(members && onAssign)
+            const head = grouped && t.status !== filtered[i - 1]?.status ? STATUS_HEAD[t.status] : undefined
             return (
+              <Fragment key={t.id}>
+              {head && (
+                <div
+                  data-status-head
+                  className="sticky top-[var(--tasks-top,0px)] z-10 -mx-4 flex items-center gap-1.5 bg-background/80 px-5 py-2 backdrop-blur-md first:-mt-1.5 [&:not(:first-child)]:mt-2"
+                >
+                  <span className="h-2 w-2 rounded-full" style={{ backgroundColor: head.color }} />
+                  <span className="text-[11.5px] font-semibold">{head.label}</span>
+                  <span className="font-mono text-[10px] text-muted-foreground">{statusCount.get(t.status) ?? 0}</span>
+                </div>
+              )}
               <TaskCard
-                key={t.id}
                 task={t}
                 variant="list"
                 className="min-w-0"
@@ -105,6 +131,7 @@ export function TaskRowsView({ tasks, members, onAssign, keepOrder = false }: Ta
                   </>
                 }
               />
+              </Fragment>
             )
           })}
           {more && (

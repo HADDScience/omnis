@@ -1,33 +1,96 @@
 import { test, expect } from "@playwright/test"
 import { login } from "./_setup"
 import {
+  chooseAssignees,
   openTasksOverview,
+  pickTasksScope,
   switchTasksView,
   toggleStalledTasks,
   visibleTaskCount,
 } from "./_actions"
 
-test.describe("업무 탭 — 현황 띠 / 관계도", { tag: "@tasks" }, () => {
+test.describe("업무 탭 — 범위 · 진척도 · 담당 미배정 · 관계도", { tag: "@tasks" }, () => {
   test.beforeEach(async ({ page }) => {
     await login(page, "팀장")
-    // 로그인 뒤 첫 화면은 채팅이다 — 업무 탭은 직접 연다
-    await page.goto("/tasks")
+    // 로그인 뒤 첫 화면은 채팅이다 — 업무 탭은 직접 연다. 팀장은 시드에 담당 업무가 없어 회사 범위로 본다
+    await page.goto("/tasks?scope=company")
   })
 
-  // 지키는 것: 업무 화면 맨 위에서 진행률 · 멈춘 업무 수 · 상세 보기를 한눈에 본다
-  test("현황 띠가 진행률·멈춤 칩·상세를 한 줄에 렌더한다", async ({ page }) => {
-    await expect(page.getByLabel("진행률 기간")).toBeVisible()
-    await expect(page.getByRole("link", { name: /^멈춤/ })).toBeVisible()
-    await expect(page.getByRole("button", { name: "상세" })).toBeVisible()
+  // 지키는 것: 제목줄 알림 옆에 진척도가 있고, 누르면 기간(이번 주 · 이번 달 · 전체)을 고른다.
+  // 예전 현황 띠(진행률 · 멈춤 · 담당 미배정 · 사람 칩 · 상세)는 없다
+  test("제목줄 진척도 — 기본 이번 주, 이번 달로 바꾼다", async ({ page }) => {
+    const progress = page.locator("[data-header-progress]")
+    await expect(progress).toBeVisible()
+    await expect(progress).toHaveAccessibleName(/^진행률 이번 주 \d+%$/)
+    await progress.click()
+    await page.getByRole("menuitemradio", { name: "이번 달" }).click()
+    await expect(progress).toHaveAccessibleName(/^진행률 이번 달 \d+%$/)
+    await expect(page.getByRole("button", { name: "상세", exact: true })).toHaveCount(0)
+    await expect(page.getByRole("link", { name: /^멈춤/ })).toHaveCount(0)
   })
 
-  // 지키는 것: 「멈춤」 칩은 멈춘 업무만 보는 필터이고, 다시 누르면 풀린다
-  test("「멈춤」 칩은 목록 필터다 — 다시 누르면 풀린다", async ({ page }) => {
+  // 지키는 것: 「멈춤」 은 필터 메뉴 안에 있고, 걸면 툴바 칩(×)으로 푼다 — 범위(회사)는 그대로다
+  test("「멈춤」 은 필터 메뉴의 항목이다 — 칩으로 풀고 범위는 지킨다", async ({ page }) => {
     await toggleStalledTasks(page)
-    await expect(page).toHaveURL(/\/tasks\?filter=stalled$/)
+    await expect(page).toHaveURL(/\/tasks\?scope=company&filter=stalled$/)
     await expect(page.getByRole("link", { name: "멈춰 있는 업무 필터 해제" })).toBeVisible()
     await toggleStalledTasks(page)
-    await expect(page).toHaveURL(/\/tasks$/)
+    await expect(page).toHaveURL(/\/tasks\?scope=company$/)
+  })
+
+  // 지키는 것: 업무 탭은 내 업무가 기본이고, 「내 업무 ▾」 에서 회사 · 구성원(더보기)으로 바꾼다
+  test("범위 — 기본 내 업무, 회사 · 더보기의 구성원으로 바꾼다", async ({ page }) => {
+    await page.goto("/tasks")
+    await expect(page.locator("[data-tasks-scope]")).toHaveText("내 업무")
+    const mine = await visibleTaskCount(page)
+    await pickTasksScope(page, "회사")
+    await expect(page).toHaveURL(/\/tasks\?scope=company$/)
+    await expect.poll(() => visibleTaskCount(page)).toBeGreaterThan(mine)
+    await pickTasksScope(page, { member: "사원1" })
+    await expect(page).toHaveURL(/\/tasks\?assignee=/)
+    await expect(page.locator("[data-tasks-scope]")).toHaveText("사원1")
+  })
+
+  // 지키는 것: 담당 미배정은 화면 아래 스낵바 — 누르면 시트로 전부 보고 그 자리에서 담당을 지정한다.
+  // 접으면 오른쪽 아래 단추(개수)가 되고, 누르면 다시 펼친다.
+  // 미배정 업무는 데모 시드의 3건이다(prisma/demo-seed.ts) — 담당은 화면 · API 로 비울 수 없고, 미배정이 0건이면 스낵바가 없다
+  test("담당 미배정 스낵바 — 시트에서 담당 지정 · 접고 펼치기", async ({ page }) => {
+    const snack = page.locator("[data-unassigned-snackbar]")
+    await expect(snack).toBeVisible()
+    const n = Number((await snack.locator("[data-open]").textContent())?.replace(/\D/g, ""))
+    expect(n).toBeGreaterThan(0)
+    await snack.locator("[data-open]").click()
+    const sheet = page.locator("[data-unassigned-sheet]")
+    await expect(sheet.locator("[data-task-row]")).toHaveCount(Math.min(n, 40))
+    const first = sheet.locator("[data-task-row]").first()
+    const taskId = await first.getAttribute("data-task-row")
+    await first.locator(`[data-quick-assign-chip="${taskId}"]`).click()
+    await chooseAssignees(page.locator(`[data-quick-assign-pop="${taskId}"]`), ["사원1"])
+    await expect(sheet.locator(`[data-task-row="${taskId}"]`)).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    await expect(snack.locator("[data-open]")).toContainText(String(n - 1))
+
+    await snack.locator("[data-collapse]").click()
+    const fab = page.locator("[data-unassigned-fab]")
+    await expect(fab).toContainText(String(n - 1))
+    await expect(snack).toHaveCount(0)
+    await page.reload()
+    await expect(page.locator("[data-unassigned-fab]")).toBeVisible()
+    await page.locator("[data-unassigned-fab]").click()
+    await expect(page.locator("[data-unassigned-snackbar]")).toBeVisible()
+  })
+
+  // 지키는 것: 화면 전체가 한 번에 스크롤하고, 보드의 상태 열 머리는 제목줄 밑에 붙는다
+  test("화면 전체 스크롤 · 상태 열 머리가 위에 붙는다", async ({ page }) => {
+    await switchTasksView(page, "보드")
+    const scroller = page.locator("[data-main-scroll]")
+    const head = page.locator("[data-status-head]").filter({ visible: true }).first()
+    await expect(head).toBeVisible()
+    const header = await page.locator("header").first().boundingBox()
+    await scroller.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+    await expect.poll(() => scroller.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    const box = await head.boundingBox()
+    expect(Math.abs(box!.y - (header!.y + header!.height))).toBeLessThan(3)
   })
 
   // 지키는 것: 필터 칩은 서버에 다시 묻지 않고 그 자리에서 거른다 — 누른 뒤 화면이 멈췄다가
@@ -41,15 +104,15 @@ test.describe("업무 탭 — 현황 띠 / 관계도", { tag: "@tasks" }, () => 
       if (h["rsc"] && !h["next-router-prefetch"] && new URL(r.url()).pathname === "/tasks") rsc.push(r.url())
     })
     await toggleStalledTasks(page)
-    await expect(page).toHaveURL(/\/tasks\?filter=stalled$/)
+    await expect(page).toHaveURL(/\/tasks\?scope=company&filter=stalled$/)
     await expect.poll(() => visibleTaskCount(page)).not.toBe(all)
     await toggleStalledTasks(page)
     await expect.poll(() => visibleTaskCount(page)).toBe(all)
     expect(rsc, "필터를 바꿀 때 서버 컴포넌트를 다시 받으면 안 된다").toEqual([])
   })
 
-  // 지키는 것: 「상세」 에서 멈춘 업무와 팀원별 현황을 자세히 본다
-  test("「상세」 시트가 멈춘 업무·팀원별 현황을 보여 준다", async ({ page }) => {
+  // 지키는 것: 진척도 메뉴의 「업무 현황」 에서 멈춘 업무와 팀원별 현황을 자세히 본다
+  test("「업무 현황」 시트가 멈춘 업무·팀원별 현황을 보여 준다", async ({ page }) => {
     await openTasksOverview(page)
     await expect(page.getByText("멈춰 있는 업무").first()).toBeVisible()
     await page.getByRole("tab", { name: "팀원별" }).click()

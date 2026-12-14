@@ -158,6 +158,26 @@ async function main() {
     })
   }
 
+  // 담당 미배정 — 채팅에서 AI 가 만든 업무처럼 담당이 비어 있는 것. 업무 탭 아래 스낵바가 이것을 띄운다.
+  // 담당은 화면 · API 로는 비울 수 없어(최소 1명) 시드로만 생긴다. 마감은 두지 않는다 — 캘린더 · 홈 마감 목록은 그대로
+  const unassignedTasks = [
+    { title: "제품 A 견본 발송 준비", slug: "미배정-제품-A-견본", product: "제품 A", project: "지원사업 — 공급망 안정화" },
+    { title: "제품 C 상세페이지 문구 수정", slug: "미배정-제품-C-문구", product: "제품 C", project: "제품 C 시안 검토" },
+    { title: "사무실 소모품 재고 확인", slug: "미배정-공통-소모품", product: "공통 R&D", project: "전사 자원 관리 시스템 구축" },
+  ]
+  for (const t of unassignedTasks) {
+    await prisma.task.create({
+      data: {
+        name: t.title,
+        slug: t.slug,
+        status: "TODO",
+        instructorId: aDoc.id,
+        projectId: projectByName[t.project].id,
+        productId: productByName[t.product] ?? null,
+      },
+    })
+  }
+
   // ─── 7. HADD DB (Omnis) 카드 — 3 카테고리 8개 ────────────────────
   const categoryByName: Record<string, string> = {}
   for (const c of await prisma.omnisCategory.findMany({ select: { id: true, name: true } })) {
