@@ -101,7 +101,7 @@ for (const [kind, viewport] of VIEWPORTS) {
     await page.setViewportSize(viewport)
     await login(page, "사원2")
     await page.goto("/chat")
-    await expect(page.locator("nav[aria-label='주 메뉴']").first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator("nav[aria-label='주 메뉴']:visible")).toHaveCount(1, { timeout: 30_000 })
     // nav 칸은 늘 「채팅」 — 채팅 · 메일 칸 · ▾ · 메뉴가 없다
     await expect(page.locator("[data-nav-side]")).toHaveCount(0)
     await expect(page.locator("[data-nav-side-menu]")).toHaveCount(0)
@@ -111,9 +111,10 @@ for (const [kind, viewport] of VIEWPORTS) {
     // 목록 위 「채팅 / 메일」 전환이 없다
     await expect(page.locator("[data-chat-mail-switch]")).toHaveCount(0)
     await expect(page.getByRole("link", { name: "메일", exact: true })).toHaveCount(0)
-    // 주소로 가도 없는 화면, API 는 404
-    const res = await page.goto("/mail")
-    expect(res?.status()).toBe(404)
+    // 주소로 가도 없는 화면(로딩 화면이 먼저 흘러 나가 상태 코드는 200 일 수 있다 — 그려진 것으로 본다), API 는 404
+    await page.goto("/mail")
+    await expect(page.getByText("404", { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator("[data-mail-app]")).toHaveCount(0)
     expect((await page.request.get("/api/mail")).status()).toBe(404)
     expect((await page.request.get("/api/mail/unread")).status()).toBe(404)
   })
