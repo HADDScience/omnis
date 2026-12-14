@@ -49,10 +49,50 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(sw.getByRole("link", { name: "메일" })).toHaveAttribute("href", "/mail")
       // dev 서버는 메일 API · 화면을 처음 열 때 컴파일한다 — 먼저 데워 둔다
       expect((await page.request.get("/api/mail", { timeout: 90_000 })).status()).toBe(200)
+      // 웍스 화면은 실제로 열지 않는다 — window.open 인자만 남긴다
+      await page.addInitScript(() => {
+        const w = window as unknown as { __opened: unknown[][] }
+        w.__opened = []
+        window.open = (...args: unknown[]) => {
+          w.__opened.push(args)
+          return null
+        }
+      })
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
       await page.goto("/mail")
       const card = page.locator("[data-mail-connect]")
-      await expect(card.getByRole("button", { name: "외부 앱 비밀번호 발급" })).toBeVisible({ timeout: 30_000 })
+      const steps = card.locator("[data-mail-steps] li")
+      const current = card.locator('[data-mail-steps] li[aria-current="step"]')
+      await expect(card.getByRole("button", { name: "웍스 비밀번호 화면 열기" })).toBeVisible({ timeout: 30_000 })
+      await expect(steps).toHaveCount(5)
+      await expect(current).toHaveAttribute("data-mail-step", "1")
       await shot(page, `${kind}-1-connect`)
+
+      // 1 웍스 화면 열기 — PC 는 잘리지 않는 폭(1000 이상)의 팝업, 폰은 새 탭
+      await card.getByRole("button", { name: "웍스 비밀번호 화면 열기" }).click()
+      const opened = await page.evaluate(() => (window as unknown as { __opened: string[][] }).__opened)
+      expect(opened).toHaveLength(1)
+      expect(opened[0][0]).toBe("https://common.worksmobile.com/security-settings/app-password")
+      if (kind === "pc") {
+        expect(opened[0][2]).toContain("popup=yes")
+        expect(Number(/width=(\d+)/.exec(opened[0][2])?.[1])).toBeGreaterThanOrEqual(1000)
+      } else {
+        expect(opened[0][1]).toBe("_blank")
+      }
+      await expect(current).toHaveAttribute("data-mail-step", "2")
+      // 2 앱 이름 복사
+      await card.locator("[data-mail-copy-name]").click()
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("옴니스")
+      await expect(current.first()).toHaveAttribute("data-mail-step", "3")
+      // 웍스에서 돌아오면 5단계 · 붙여넣기 단추
+      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await expect(current).toHaveAttribute("data-mail-step", "5")
+      await expect(card.locator("[data-mail-paste]")).toBeVisible()
+      // 폰은 새 탭에서 돌아올 때 페이지가 다시 읽힐 수 있다 — 같은 단계가 남는다
+      await page.reload()
+      await expect(current).toHaveAttribute("data-mail-step", "5", { timeout: 30_000 })
+      await expect(card.locator("[data-mail-paste]")).toBeVisible()
+      await shot(page, `${kind}-1b-steps`)
 
       // 실패 이유 — 비밀번호 틀림 · IMAP 꺼짐 · 연결 실패
       await connect(page, LEAD, "틀린-비밀번호")
@@ -63,7 +103,10 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(card.getByRole("alert")).toHaveText("웍스 메일 서버에 연결하지 못했습니다")
       expect(await prisma.mailAccount.count({ where: { address: LEAD } })).toBe(0)
 
-      await connect(page, LEAD, "mock-ok")
+      // 붙여넣기 단추 — 클립보드를 읽어 바로 연결 시험
+      await card.getByLabel("외부 앱 비밀번호").fill("")
+      await page.evaluate(() => navigator.clipboard.writeText("mock-ok"))
+      await card.locator("[data-mail-paste]").click()
       const rows = page.locator("[data-mail-thread-row]")
       await expect(rows).toHaveCount(2, { timeout: 20_000 })
       // 비밀번호는 암호문으로만 남는다
