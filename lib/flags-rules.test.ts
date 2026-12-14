@@ -10,7 +10,7 @@ const def = (k: string) => flagDef(k)!
 
 test("저장값도 환경변수도 없으면 지금 동작 그대로 — 넷은 off, 읽는 곳은 company, 카드 자동 반영은 auto", () => {
   const got = Object.fromEntries(FLAG_DEFS.map((d) => [d.key, resolveFlag(d, undefined, {}).value]))
-  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", OMNIS_COLLECT_RELATE: "gemini", CARD_AUTO_APPLY: "auto" })
+  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", OMNIS_COLLECT_RELATE: "jev", CARD_AUTO_APPLY: "auto" })
   for (const d of FLAG_DEFS) assert.equal(resolveFlag(d, undefined, {}).source, "default")
 })
 
@@ -38,7 +38,7 @@ test("거부: 고를 수 없는 저장값 · 환경변수는 무시하고 다음
 })
 
 test("환경변수 값마다 고른 값이 지금 파서의 결과와 같다 — 옮겨도 동작이 바뀌지 않는다", () => {
-  for (const raw of [undefined, "", "on", "ON", "dry", "off", "1", "true", " on "]) {
+  for (const raw of [undefined, "", "on", "ON", "dry", "off", "1", "true", " on ", "jev", "Gemini"]) {
     const env = { OMNIS_CLASSIFY: raw, OMNIS_COLLECT: raw }
     const eff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, env)), [], env)
     assert.equal(classifyConfig(eff).mode, classifyConfig(env).mode, `classify ${raw}`)

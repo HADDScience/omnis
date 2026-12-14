@@ -128,8 +128,10 @@ export async function writeRunLog(
 }
 
 /** 실행 기록 제목 — 사람이 목록에서 읽는 한 줄 */
-export function runTitle(res: Pick<RunResult, "mode" | "messages" | "pickCandidates" | "costKrw">, made: number, outside?: OutsideSummary, label = "분류"): string {
-  const head = `${label} ${res.mode} · 글 ${res.messages} → 후보 ${res.pickCandidates} → ${res.mode === "on" ? "제안" : "제안했을 것"} ${made} · ${res.costKrw.total.toFixed(1)}원`
+export function runTitle(res: Pick<RunResult, "mode" | "messages" | "pickCandidates" | "costKrw"> & Partial<Pick<RunResult, "relateJev">>, made: number, outside?: OutsideSummary, label = "분류"): string {
+  // 원은 Jev 를 포함한 합계. Jev 를 불렀으면 부른 수 · Gemini 로 되돌아간 수를 붙인다
+  const jev = res.relateJev ? ` · Jev ${res.relateJev.calls}${res.relateJev.fallbacks ? ` (Gemini 되돌림 ${res.relateJev.fallbacks})` : ""}` : ""
+  const head = `${label} ${res.mode} · 글 ${res.messages} → 후보 ${res.pickCandidates} → ${res.mode === "on" ? "제안" : "제안했을 것"} ${made} · ${res.costKrw.total.toFixed(1)}원${jev}`
   return outside ? head + outsideTitle(outside) : head
 }
 

@@ -5,7 +5,8 @@ import { classifyConfig } from "../classify/config"
 import type { ClassifyMsg } from "../classify/filter"
 import { classify, type Caller } from "../classify/pipeline"
 import type { ClassifyInput } from "../classify/source"
-import { candidateLine, decideRelation, parseRelate, rankCandidates, relatePrompt, relateSwitch, RELATE_INSTRUCTIONS, type RelateCandidate } from "./relate"
+import { candidateLine, decideRelation, jevRelateQuestion, parseJevRelate, parseRelate, rankCandidates, relatePrompt, relateSwitch, RELATE_INSTRUCTIONS, sameVerdict, type RelateCandidate } from "./relate"
+import { gatewayJev, jevBody, JevError, JEV_MODEL, JEV_URL, type JevCall } from "./jev"
 import { changeOf, editsFrom, parseCardDate } from "./marks"
 import { recordUpdateData } from "./record-edit"
 import type { ProposalFields } from "@/lib/record-payload"
@@ -22,10 +23,12 @@ const cand = (id: string, title: string, date: string | null, ref: Partial<Relat
   periodRaw: null,
 })
 
-test("스위치 — 기본 gemini, off 만 끈다. jev 같은 다른 값은 gemini", () => {
-  assert.equal(relateSwitch(undefined), "gemini")
+test("스위치 — 기본 jev, off · gemini 만 따로. 모르는 값은 jev", () => {
+  assert.equal(relateSwitch(undefined), "jev")
   assert.equal(relateSwitch("off"), "off")
-  assert.equal(relateSwitch("jev"), "gemini")
+  assert.equal(relateSwitch(" Gemini "), "gemini")
+  assert.equal(relateSwitch("jev"), "jev")
+  assert.equal(relateSwitch("zzz"), "jev")
   assert.equal(classifyConfig({}).relateModel, "gemini-3.5-flash-lite")
 })
 
@@ -210,4 +213,106 @@ test("연혁 고치기 — 바뀐 칸만 쓰고, 날짜를 바꾸면 기간 표�
   assert.deepEqual(recordUpdateData(F(), { title: "시험 성과보고회" }), {})
   assert.deepEqual(recordUpdateData(F({ periodRaw: "2026.12.10" }), { occurredOn: d("2026-12-12") }), { startsOn: d("2026-12-12"), periodRaw: "2026.12.12" })
   assert.deepEqual(recordUpdateData(F(), { organizer: " 다른기관 " }), { organizer: "다른기관" })
+})
+
+// ─── Jev(Gateway) ───
+
+test("Jev 질문 — 같음 S1… · 고침 F1… · 새것 N(마지막). 지시문은 Gemini 와 같은 결과 규칙", () => {
+  const q = jevRelateQuestion({ at: new Date("2026-12-11T01:00:00Z"), task: null, text: "발표가 12/12 로 바뀌었습니다", title: "시험 포럼 발표" }, [cand("p1", "시험 포럼 발표", "2026-12-10"), cand("p2", "시험 포럼 결과", null)])
+  assert.deepEqual(Object.keys(q.criteria), ["S1", "S2", "F1", "F2", "N"])
+  assert.match(q.criteria.F1, /시험 포럼 발표/)
+  assert.ok(q.instructions.startsWith(RELATE_INSTRUCTIONS))
+  assert.equal(Object.keys(JSON.parse(JSON.stringify(jevBody(q))).questions.relation.criteria).at(-1), "N")
+  assert.match(q.state, /^새 정보: \(2026-12-11\) 발표가 12\/12 로 바뀌었습니다 — 뽑은 사실: 시험 포럼 발표$/)
+})
+
+test("Jev 답 해석 — N 은 새것, S/F+번호, 범위 밖 · 모르는 값은 null. 두 판정 비교는 새것끼리 번호를 보지 않는다", () => {
+  assert.deepEqual(parseJevRelate("N", 2), { rel: "new", item: null })
+  assert.deepEqual(parseJevRelate("S2", 2), { rel: "same", item: 2 })
+  assert.deepEqual(parseJevRelate("F1", 2), { rel: "fix", item: 1 })
+  for (const bad of ["S3", "F0", "X1", "", "1", "0"]) assert.equal(parseJevRelate(bad, 2), null, bad)
+  assert.equal(sameVerdict({ rel: "fix", item: 1 }, { rel: "fix", item: 1 }), true)
+  assert.equal(sameVerdict({ rel: "fix", item: 1 }, { rel: "fix", item: 2 }), false)
+  assert.equal(sameVerdict({ rel: "new", item: null }, { rel: "new", item: 0 }), true)
+  assert.equal(sameVerdict(null, { rel: "new", item: 0 }), true)
+})
+
+test("Gateway 요청 — 주소 · 고정 모델(별칭 아님) · 요청마다 ZDR · Bearer 키. 비용은 Gateway 값, 없으면 단가로", async () => {
+  const q = jevRelateQuestion({ at: new Date(), task: null, text: "t", title: "시험" }, [cand("p1", "시험", null)])
+  assert.equal(JEV_MODEL, "typesafe-ai/jev-1.14.0")
+  assert.deepEqual(jevBody(q).providerOptions, { gateway: { zeroDataRetention: true } })
+  const seen: { url: string; auth: string | null; body: ReturnType<typeof jevBody> }[] = []
+  const answer = (cost?: string) =>
+    (async (url: string | URL | Request, init?: RequestInit) => {
+      seen.push({ url: String(url), auth: new Headers(init?.headers).get("authorization"), body: JSON.parse(String(init?.body)) })
+      return new Response(JSON.stringify({ model: JEV_MODEL, answers: { relation: { type: "choice", choice: "F1", confidence: 0.8, probabilities: { F1: 0.8, N: 0.2 } } }, usage: { input_tokens: 1000, output_tokens: 5 }, ...(cost ? { provider_metadata: { gateway: { cost } } } : {}) }), { status: 200 })
+    }) as typeof fetch
+  const a = await gatewayJev({ key: "k-test", fetchImpl: answer("0.00005") })(q)
+  assert.equal(seen[0].url, JEV_URL)
+  assert.equal(seen[0].auth, "Bearer k-test")
+  assert.equal(seen[0].body.model, JEV_MODEL)
+  assert.deepEqual(seen[0].body.providerOptions, { gateway: { zeroDataRetention: true } })
+  assert.deepEqual(Object.keys(seen[0].body.questions), ["relation"])
+  assert.equal(a.choice, "F1")
+  assert.equal(a.costUsd, 0.00005)
+  assert.ok(Math.abs(a.costKrw - 0.069) < 1e-9)
+  const b = await gatewayJev({ key: "k-test", fetchImpl: answer() })(q)
+  assert.ok(Math.abs(b.costUsd - 1000 * 0.042e-6) < 1e-12)
+})
+
+test("Gateway 실패 — 키 없음 · HTTP 오류 · 시간 초과 · 모르는 답은 JevError(까닭에 키가 없다)", async () => {
+  const q = jevRelateQuestion({ at: new Date(), task: null, text: "t", title: "시험" }, [cand("p1", "시험", null)])
+  await assert.rejects(gatewayJev({ key: "" })(q), (e) => e instanceof JevError && e.message === "키 없음")
+  const status = (async () => new Response("no", { status: 429 })) as unknown as typeof fetch
+  await assert.rejects(gatewayJev({ key: "k-secret", fetchImpl: status })(q), (e) => e instanceof JevError && e.message === "HTTP 429")
+  const slow = ((_u: unknown, init?: RequestInit) =>
+    new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(Object.assign(new Error("t"), { name: "TimeoutError" }))))) as unknown as typeof fetch
+  await assert.rejects(gatewayJev({ key: "k-secret", fetchImpl: slow, timeoutMs: 20 })(q), (e) => e instanceof JevError && e.message === "시간 초과" && !e.message.includes("k-secret"))
+  const odd = (async () => new Response(JSON.stringify({ answers: { relation: { type: "choice", choice: "Z9" } } }), { status: 200 })) as unknown as typeof fetch
+  await assert.rejects(gatewayJev({ key: "k", fetchImpl: odd })(q), (e) => e instanceof JevError && e.message === "답 모양이 틀림")
+})
+
+const jevFake = (choice: string | Error): JevCall & { calls: number } => {
+  const f = (async () => {
+    f.calls++
+    if (choice instanceof Error) throw choice
+    return { choice, probabilities: { [choice]: 0.7 }, confidence: 0.7, inputTokens: 300, outputTokens: 0, costUsd: 0.00001, costKrw: 0.0138, model: JEV_MODEL, ms: 3 }
+  }) as unknown as JevCall & { calls: number }
+  f.calls = 0
+  return f
+}
+
+test("Jev 로 가리기 — on 은 Jev 만(Gemini relate 없음), 비용은 relate · 합계에", async () => {
+  const f = fake('{"rel":"NEW","item":0}')
+  const j = jevFake("F1")
+  const r = await classify(input([M]), cfg, f, { mode: "on", relatePool: [cand("p1", "시험 포럼 발표", "2026-12-10")], relateJev: j })
+  assert.equal(j.calls, 1)
+  assert.deepEqual(f.stages, ["pick", "fill"])
+  assert.deepEqual(r.actions[0].supersede, ["p1"])
+  assert.deepEqual({ rel: r.samples[0].relation?.rel, engine: r.samples[0].relation?.engine, p: r.samples[0].relation?.p }, { rel: "fix", engine: "jev", p: 0.7 })
+  assert.equal(r.samples[0].relation?.compare, undefined)
+  assert.equal(r.calls.relate, 1)
+  assert.equal(r.costKrw.relate, 0.014)
+  assert.deepEqual(r.relateJev, { calls: 1, fallbacks: 0, costKrw: 0.014, compared: 0, agreed: 0 })
+})
+
+test("Jev 실패 · 해석 실패 — 그 건만 Gemini 로, 까닭을 남긴다", async () => {
+  for (const [bad, why] of [[new JevError("시간 초과"), "시간 초과"], [new Error("x"), "오류"], ["S9", "답 해석 실패"]] as const) {
+    const f = fake('{"rel":"FIX","item":1}')
+    const r = await classify(input([M]), cfg, f, { mode: "on", relatePool: [cand("p1", "시험 포럼 발표", "2026-12-10")], relateJev: jevFake(bad) })
+    assert.deepEqual(f.stages, ["pick", "fill", "relate"], why)
+    assert.deepEqual(r.actions[0].supersede, ["p1"], why)
+    assert.deepEqual({ engine: r.samples[0].relation?.engine, fallback: r.samples[0].relation?.fallback }, { engine: "gemini", fallback: why })
+    assert.equal(r.relateJev?.fallbacks, 1, why)
+  }
+})
+
+test("dry — Jev · Gemini 를 둘 다 불러 나란히 남기고, 판정은 Jev 를 따른다", async () => {
+  const f = fake('{"rel":"NEW","item":0}')
+  const r = await classify(input([M]), { ...cfg, mode: "dry" }, f, { mode: "dry", relatePool: [cand("p1", "시험 포럼 발표", "2026-12-10")], relateJev: jevFake("F1") })
+  assert.deepEqual(f.stages, ["pick", "fill", "relate"])
+  assert.deepEqual(r.samples[0].relation?.compare, { jev: { rel: "fix", item: 1, p: 0.7 }, gemini: { rel: "new", item: null }, same: false })
+  assert.equal(r.samples[0].relation?.rel, "fix")
+  assert.deepEqual(r.relateJev, { calls: 1, fallbacks: 0, costKrw: 0.014, compared: 1, agreed: 0 })
+  assert.equal(r.calls.relate, 2)
 })

@@ -11,7 +11,8 @@ import type { ClassifyConfig, ClassifyMode } from "./config"
 import { batches, stageA, type ClassifyMsg, type DropReason } from "./filter"
 import { collectPickRule, parsePick, parseRecordFill, pickPrompt, recordFillPrompt, RECORD_FILL_FIELDS, type PickCandidate } from "./prompts"
 import type { ClassifyInput } from "./source"
-import { decideRelation, parseRelate, rankCandidates, relatePrompt, type RelateCandidate, type Relation } from "../collect/relate"
+import { decideRelation, jevRelateQuestion, parseJevRelate, parseRelate, rankCandidates, relatePrompt, sameVerdict, type RelateCandidate, type Relation } from "../collect/relate"
+import { JevError, type JevCall } from "../collect/jev"
 
 export type Stage = "pick" | "fill" | "relate"
 
@@ -103,8 +104,27 @@ export interface Sample {
   supersede?: number
   visibility?: string[]
   needsWiden?: boolean
-  /** C3 관계 가리기 — 판정 · 까닭 · 대상 · 후보 수 */
-  relation?: { rel: Relation; why: string; target: RelateCandidate["ref"] | null; candidates: number }
+  /** C3 관계 가리기 — 판정 · 까닭 · 대상 · 후보 수 · 판정한 모델 */
+  relation?: {
+    rel: Relation
+    why: string
+    target: RelateCandidate["ref"] | null
+    candidates: number
+    /** 판정을 낸 모델 — jev 를 켰는데 gemini 면 fallback 에 까닭이 있다 */
+    engine?: "jev" | "gemini"
+    fallback?: string
+    /** Jev 가 고른 쪽의 확률 */
+    p?: number
+    /** dry 비교 — 두 모델의 판정을 나란히(on 은 Jev 만 부른다) */
+    compare?: { jev: JudgedRelation | null; gemini: JudgedRelation | null; same: boolean }
+  }
+}
+
+/** 한 모델의 관계 판정 — 해석 못 했으면 rel null */
+export interface JudgedRelation {
+  rel: Relation | null
+  item: number | null
+  p?: number
 }
 
 export interface RunResult {
@@ -133,6 +153,8 @@ export interface RunResult {
   /** C3 — 관계 가리기를 켠 글마다 처리에서만 생긴다(새벽 분류는 늘 빈 목록) */
   links?: LinkAction[]
   updates?: UpdateAction[]
+  /** Jev 관계 가리기 — 부른 수 · Gemini 로 되돌아간 수 · 비용(원). dry 는 두 모델을 같이 본 수 · 같은 판정 수 */
+  relateJev?: { calls: number; fallbacks: number; costKrw: number; compared: number; agreed: number }
 }
 
 const KINDS = new Set<string>(RECORD_KINDS)
@@ -149,6 +171,11 @@ export async function classify(
     deadline?: number
     /** C3 관계 가리기 — 이 목록과 견준다. 주면 단계 D(isSameEvent 규칙) 대신 쓴다. 새벽 분류는 넘기지 않는다 */
     relatePool?: readonly RelateCandidate[]
+    /**
+     * 관계 가리기를 Jev 로(OMNIS_COLLECT_RELATE=jev). 실패 · 시간 초과면 그 건만 call("relate")(Gemini)로 되돌아간다.
+     * dry 는 비교를 위해 Gemini 도 함께 부르고 판정은 Jev 를 쓴다. on 은 Jev 만
+     */
+    relateJev?: JevCall
   }
 ): Promise<RunResult> {
   const t0 = Date.now()
@@ -326,13 +353,62 @@ export async function classify(
       const text = (targets.length ? targets : c.messageNos.map((n) => batch[n - 1])).map((m) => m.content).join(" / ")
       const cands = rankCandidates({ title: kept.title, date: occurredOn, kind }, opts.relatePool)
       let parsed: ReturnType<typeof parseRelate> = null
+      let judged: Pick<NonNullable<Sample["relation"]>, "engine" | "fallback" | "p" | "compare"> = {}
       if (cands.length) {
         const at = (targets[0] ?? batch[c.messageNos[0] - 1]).at
-        const r = await run("relate", relatePrompt({ at, task: targets[0]?.task ?? null, text, title: kept.title }, cands))
-        if (r && r.finishReason !== "MAX_TOKENS") parsed = parseRelate(r.text, cands.length)
+        const fact = { at, task: targets[0]?.task ?? null, text, title: kept.title }
+        const gemini = async () => {
+          const r = await run("relate", relatePrompt(fact, cands))
+          return r && r.finishReason !== "MAX_TOKENS" ? parseRelate(r.text, cands.length) : null
+        }
+        if (opts.relateJev) {
+          const jv = (res.relateJev ??= { calls: 0, fallbacks: 0, costKrw: 0, compared: 0, agreed: 0 })
+          let jevParsed: ReturnType<typeof parseRelate> = null
+          let jevP: number | undefined
+          let fallback: string | undefined
+          jv.calls++
+          res.calls.relate = (res.calls.relate ?? 0) + 1
+          try {
+            const j = await opts.relateJev(jevRelateQuestion(fact, cands))
+            res.tokens.input += j.inputTokens
+            res.tokens.output += j.outputTokens
+            res.costKrw.relate = (res.costKrw.relate ?? 0) + j.costKrw
+            res.costKrw.total += j.costKrw
+            jv.costKrw += j.costKrw
+            jevParsed = parseJevRelate(j.choice, cands.length)
+            jevP = j.probabilities[j.choice]
+            if (!jevParsed) fallback = "답 해석 실패"
+          } catch (err) {
+            if (err instanceof StopRun) throw err
+            fallback = err instanceof JevError ? err.message : "오류"
+            console.error("[classify] Jev 관계 가리기 실패 — Gemini 로", fallback)
+          }
+          if (fallback) {
+            jv.fallbacks++
+            parsed = await gemini()
+            judged = { engine: "gemini", fallback }
+          } else {
+            parsed = jevParsed
+            judged = { engine: "jev", ...(jevP !== undefined ? { p: jevP } : {}) }
+            if (opts.mode === "dry") {
+              const g = await gemini()
+              const same = sameVerdict(jevParsed, g)
+              jv.compared++
+              if (same) jv.agreed++
+              judged.compare = {
+                jev: { rel: jevParsed?.rel ?? null, item: jevParsed?.item ?? null, ...(jevP !== undefined ? { p: jevP } : {}) },
+                gemini: { rel: g?.rel ?? null, item: g?.item ?? null },
+                same,
+              }
+            }
+          }
+        } else {
+          parsed = await gemini()
+          judged = { engine: "gemini" }
+        }
       }
       const d = decideRelation(parsed, cands, { text, date: occurredOn })
-      sample.relation = { rel: d.rel, why: d.why, target: d.target?.ref ?? null, candidates: cands.length }
+      sample.relation = { rel: d.rel, why: d.why, target: d.target?.ref ?? null, candidates: cands.length, ...judged }
       if (d.rel === "same" && d.target) {
         ;(res.links ??= []).push({ typeKey: "record", target: d.target.ref, title: kept.title, evidence: drafts })
         return done(opts.mode === "on" ? "linked" : "would_link")
@@ -391,6 +467,7 @@ export async function classify(
   }
 
   res.costKrw = { pick: round(res.costKrw.pick), fill: round(res.costKrw.fill), ...(res.costKrw.relate !== undefined ? { relate: round(res.costKrw.relate) } : {}), total: round(res.costKrw.total) }
+  if (res.relateJev) res.relateJev.costKrw = round(res.relateJev.costKrw)
   res.ms = Date.now() - t0
   return res
 }

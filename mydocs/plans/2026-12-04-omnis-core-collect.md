@@ -28,7 +28,7 @@ last_verified: 2026-12-04
 | C0 | 새벽 분류 실행 기록에 방 종류별 「원천 밖 글 수」 | 없음 |
 | C1 | 원천에 옴니스 1:1 방의 본인 글 | `OMNIS_CLASSIFY_SOURCES=company` |
 | C2 | 글마다 처리의 뼈대 — 응답 뒤 훅, 앞 글 맥락, 거르기, 잠금, 40초 한도, `seen` 공유, 실행 기록. 반영은 새 제안만 | `OMNIS_COLLECT=off` |
-| C3 | 관계 가리기(같음 · 고침 · 새것 · 관련 없음) + 반영. 연혁부터. 채팅 점 · 카드 | `OMNIS_COLLECT_RELATE=gemini` · `OMNIS_COLLECT_MARKS=off` |
+| C3 | 관계 가리기(같음 · 고침 · 새것 · 관련 없음) + 반영. 연혁부터. 채팅 점 · 카드 | `OMNIS_COLLECT_RELATE=jev`(12/14 전엔 gemini) · `OMNIS_COLLECT_MARKS=off` |
 | C4 | 이어 붙이기 — 이 글이 어느 업무 이야기인지 | `OMNIS_COLLECT_ATTACH=off` |
 | C5 | 채택된 연혁의 고치기 제안 | C3 를 따름 |
 | C6 | 흐름 보기 — 값이 언제 무엇 때문에 바뀌었나 | 없음(읽기만) |
@@ -65,7 +65,8 @@ last_verified: 2026-12-04
 
 ## C3 — 관계 가리기 + 반영
 
-- **스위치:** `OMNIS_COLLECT_RELATE` = `gemini`(기본) | `off`. `off` 면 C2 처럼 규칙(`isSameEvent`)만 쓴다. 글마다 처리(`OMNIS_COLLECT`)가 꺼져 있으면 돌지 않는다. Jev 갈래는 코드에 두지 않는다.
+- **스위치:** `OMNIS_COLLECT_RELATE` = `jev`(기본, 2026-12-14 정우창 「제브로 바꿔줘」) | `gemini` | `off`. `off` 면 C2 처럼 규칙(`isSameEvent`)만 쓴다. 글마다 처리(`OMNIS_COLLECT`)가 꺼져 있으면 돌지 않는다.
+- **Jev(2026-12-14):** Vercel AI Gateway 만 쓴다(`lib/objects/collect/jev.ts`). 모델 `typesafe-ai/jev-1.14.0` 고정(별칭 `jev` 는 버전이 바뀌어 쓰지 않는다), 요청마다 `zeroDataRetention: true`, 키는 `AI_GATEWAY_API_KEY`(HADD Science 팀 키). TypeSafe 를 직접 부르지 않는다. 질문은 고르기 하나 — `S1…Sn`(같음) · `F1…Fn`(고침) · `N`(새것, 마지막), 지시문은 Gemini 와 같은 `RELATE_INSTRUCTIONS`. 실패 · 시간 초과(8초) · 해석 실패면 그 건만 Gemini 로 되돌아가고 표본에 `engine: "gemini"` · `fallback` 까닭, 제목에 「Gemini 되돌림 n」. dry 는 Jev · Gemini 를 둘 다 불러 표본 `relation.compare` 에 나란히, 합계는 `relateJev.compared · agreed`. on 은 Jev 만. 비용은 AiUsage `classify.collect` · userId 없음(글분류 시스템 월 상한)과 실행 기록 제목의 원에 들어간다.
 - **모델 · 질문:** Gemini flash-lite(`OMNIS_COLLECT_RELATE_MODEL`, 기본 `GEMINI_LITE_MODEL`), 한 번에 묻는다 — `{"rel":"SAME|FIX|NEW","item":번호}`. 실험(2026-12-04, 54문항): 한 번에 묻기 81.5~83.3%, 새 일을 같은 일로 합친 것 0건. 두 단계 질문은 63.0% 라 쓰지 않는다. Jev 는 새 일을 같은 일로 합친 것이 3/24 라 기본으로 쓰지 않는다.
 - **후보:** 연혁(앞뒤 2년 · 날짜 없는 것)과 연혁 제안(대기 · 거절 · 연혁이 없는 채택, 최근 180일)에서, 제목 글자 겹침 + 날짜 · 종류로 5개(`rankCandidates`). 실험은 임베딩 상위 5개였지만 제안에는 임베딩이 없어 규칙으로 했다. 후보가 없으면 모델을 부르지 않고 새것.
 - **순서:** 사실 뽑기 → 칸 채우기 → 관계 가리기. 칸을 먼저 채워 「같음인데 날짜가 다르면 고침」(설계 C-2)을 서버가 본다. 같음일 때도 칸 채우기 한 번을 쓴다.

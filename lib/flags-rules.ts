@@ -40,14 +40,17 @@ export const FLAG_DEFS: readonly FlagDef[] = [
     normalize: (raw) => (raw.split(",").map((s) => s.trim().toLowerCase()).includes("omnis") ? "company,omnis" : "company"),
   },
   { key: "OMNIS_COLLECT", label: "글마다 처리", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
-  // relateSwitch 와 같은 규칙 — off 만 끄고 나머지는 gemini(기본, C3 동작)
+  // relateSwitch 와 같은 규칙 — off · gemini 말고는 jev(기본, 2026-12-14). jev 는 실패한 건만 Gemini 로 되돌아간다
   {
     key: "OMNIS_COLLECT_RELATE",
     label: "글마다 처리 — 관계 가리기",
-    values: ["gemini", "off"],
-    fallback: "gemini",
-    valueLabels: { gemini: "AI 로 가림", off: "규칙만" },
-    normalize: (raw) => (raw.trim().toLowerCase() === "off" ? "off" : "gemini"),
+    values: ["jev", "gemini", "off"],
+    fallback: "jev",
+    valueLabels: { jev: "Jev 로 가림", gemini: "Gemini 로 가림", off: "규칙만" },
+    normalize: (raw) => {
+      const s = raw.trim().toLowerCase()
+      return s === "off" || s === "gemini" ? s : "jev"
+    },
   },
   // 없으면 auto(채택률로 정한다) — 지금 동작. off · on 만 강제
   { key: "CARD_AUTO_APPLY", label: "카드 제안 자동 반영", values: ["auto", "on", "off"], fallback: "auto", valueLabels: { auto: "채택률로", on: "늘 자동", off: "늘 확인" } },
