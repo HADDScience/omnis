@@ -3178,7 +3178,7 @@ model MailAccount {
   secretEnc   String
   connectedAt DateTime  @default(now())
   lastSyncAt  DateTime?
-  /// 폴더별 { uidValidity, lastUid } — 다음 가져오기는 그 뒤부터
+  /// 폴더별 { uidValidity, lastUid, pending } — 다음 가져오기는 lastUid 뒤를 묻고, pending(아직 받을 UID)을 몇 통씩 받는다
   syncState   Json?
 }
 

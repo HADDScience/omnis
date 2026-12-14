@@ -284,6 +284,28 @@ test("권한 — 남의 스레드 · 첨부는 404, 로그아웃은 404, 인턴�
   await page.request.delete("/api/mail/connect")
 })
 
+test("가져오기 실패 — 이유와 「다시 시도」 를 보여 주고 끝없이 돌지 않는다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 읽는다")
+  await login(page, "팀장")
+  const DOWN = "sync-down-mail@haddscience.example"
+  try {
+    expect((await page.request.post("/api/mail/connect", { data: { address: DOWN, password: "mock-ok" } })).ok()).toBe(true)
+    await page.goto("/mail")
+    const status = page.locator("[data-mail-sync-status]")
+    await expect(status).toHaveAttribute("role", "alert", { timeout: 30_000 })
+    await expect(status).toContainText("웍스 메일 서버에 연결하지 못했습니다")
+    await expect(page.getByText("아직 가져온 메일이 없습니다")).toBeVisible()
+    await expect(page.locator('[aria-label="새 메일 가져오기"] svg')).not.toHaveClass(/animate-spin/)
+    await shot(page, "pc-6-sync-error")
+    await status.locator("[data-mail-sync-retry]").click()
+    await expect(status).toContainText("웍스 메일 서버에 연결하지 못했습니다", { timeout: 30_000 })
+  } finally {
+    await page.request.delete("/api/mail/connect")
+    await prisma.mailAccount.deleteMany({ where: { address: DOWN } }).catch(() => {})
+    await prisma.user.updateMany({ where: { email: DOWN }, data: { email: null } }).catch(() => {})
+  }
+})
+
 test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safari · Firefox)는 이 창 안의 단계 카드", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await login(page, "팀장")

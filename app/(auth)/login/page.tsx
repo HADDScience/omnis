@@ -250,7 +250,7 @@ export default function LoginPage() {
                   type="text"
                   aria-label="이름"
                   autoComplete="username"
-                  placeholder="name@haddscience.com 또는 사내 이름"
+                  placeholder="사내 이름 또는 회사 이메일"
                   value={name}
                   onChange={(e) => setName(e.target.value)}
                   required

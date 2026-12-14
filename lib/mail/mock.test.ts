@@ -24,13 +24,15 @@ test("오류 분류 — 웍스 · nodemailer 의 흔한 응답", () => {
 })
 
 test("목 서버 — 처음엔 견본 전부, 다음엔 lastUid 뒤만. 보낸 메일은 보낸함에 붙는다", async () => {
-  const first = await mockTransport.fetch(ok, "INBOX", { since: new Date(0), limit: 100 })
+  const listed = await mockTransport.list(ok, "INBOX", { since: new Date(0) })
+  assert.deepEqual(listed.uids, [1, 2, 3, 4])
+  assert.deepEqual((await mockTransport.list(ok, "INBOX", { afterUid: 4 })).uids, [])
+  const first = await mockTransport.fetchUids(ok, "INBOX", listed.uids)
   assert.equal(first.messages.length, 4)
-  const again = await mockTransport.fetch(ok, "INBOX", { uidValidity: first.uidValidity, lastUid: 4, since: new Date(0), limit: 100 })
-  assert.equal(again.messages.length, 0)
+  assert.deepEqual((await mockTransport.fetchUids(ok, "INBOX", [2])).messages.map((m) => m.uid), [2])
 
   // 받은함 · 보낸함 견본이 스레드 둘로 묶인다(헤더로 하나, 헤더 없이 제목 + 상대로 하나)
-  const sent = await mockTransport.fetch(ok, "SENT", { since: new Date(0), limit: 100 })
+  const sent = await mockTransport.fetchUids(ok, "SENT", (await mockTransport.list(ok, "SENT", { since: new Date(0) })).uids)
   const parsed = await Promise.all([...first.messages, ...sent.messages].map(async (m, i) => {
     const p = await simpleParser(m.source)
     const refs = Array.isArray(p.references) ? p.references : p.references ? [p.references] : []
@@ -42,7 +44,6 @@ test("목 서버 — 처음엔 견본 전부, 다음엔 lastUid 뒤만. 보낸 �
   await mockTransport.send(ok, Buffer.from("Subject: hi\r\n\r\nbody"), { from: ok.address, to: ["a@b.c"] })
   await mockTransport.appendSent(ok, Buffer.from("Subject: hi\r\n\r\nbody"))
   assert.equal(mockStore().outbox.length, 1)
-  const after = await mockTransport.fetch(ok, "SENT", { uidValidity: sent.uidValidity, lastUid: 2, since: new Date(0), limit: 100 })
-  assert.equal(after.messages.length, 1)
+  assert.deepEqual((await mockTransport.list(ok, "SENT", { afterUid: 2 })).uids, [3])
   await assert.rejects(() => mockTransport.send({ ...ok, password: "x" }, Buffer.from(""), { from: "", to: [] }))
 })

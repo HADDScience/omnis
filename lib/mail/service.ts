@@ -10,13 +10,17 @@ import { mailTransport, type Creds, type Folder, type VerifyResult } from "./tra
 import { quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
 import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
+import { mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
 
-/** 처음 가져오는 범위와 한 번에 가져오는 수 — 서버리스 한 요청이 너무 길지 않게 */
+/** 처음 가져오는 범위(최근 며칠 · 폴더마다 최대 몇 통) */
 export const FIRST_SYNC_DAYS = 90
 export const SYNC_BATCH = 200
+/** 한 요청에서 쓰는 시간과 한 번에 받는 통 수 — 서버리스 한 요청(60초)이 넘지 않게, 남은 것은 다음 요청이 잇는다 */
+export const SYNC_BUDGET_MS = 20_000
+export const SYNC_CHUNK = 10
 export const ATTACH_LIMIT = 25 * 1024 * 1024
 
-type SyncState = Partial<Record<Folder, { uidValidity: string; lastUid: number }>>
+type SyncState = Partial<Record<Folder, FolderState>>
 
 /**
  * 연결 상태. 연결 해제 뒤에도 MailAccount 행은 주소만 남는다(secretEnc 가 빈 값) — 다음 연결에서 주소를 다시 묻지 않는다.
@@ -113,27 +117,56 @@ function toRow(userId: string, folder: Folder, uidValidity: string, uid: number,
 }
 
 /** 받은함 · 보낸함에서 새 메일을 가져와 캐시에 넣는다. 읽음 표시는 바꾸지 않는다(IMAP readonly) */
-export async function syncMail(userId: string): Promise<{ added: number }> {
+/**
+ * 새 메일을 가져온다 — 폴더마다 받을 UID 를 먼저 보고(가볍다), 원문은 SYNC_CHUNK 통씩 받아 그때마다 상태를 남긴다.
+ * budgetMs 를 넘기면 멈추고 remaining(아직 받을 통 수)을 돌려준다 — 화면이 0 이 될 때까지 다시 부른다.
+ */
+export async function syncMail(userId: string, opts: { budgetMs?: number; chunk?: number } = {}): Promise<{ added: number; remaining: number }> {
   const acc = await prisma.mailAccount.findUnique({ where: { userId } })
-  if (!acc?.secretEnc) return { added: 0 }
+  if (!acc?.secretEnc) return { added: 0, remaining: 0 }
+  const deadline = Date.now() + (opts.budgetMs ?? SYNC_BUDGET_MS)
+  const chunk = opts.chunk ?? SYNC_CHUNK
   const creds = { address: acc.address, password: openSecret(acc.secretEnc) }
   const t = await mailTransport()
-  const state = (acc.syncState ?? {}) as SyncState
+  const state = { ...((acc.syncState ?? {}) as SyncState) }
+  const save = (done = false) =>
+    prisma.mailAccount.update({ where: { userId }, data: { syncState: state as Prisma.InputJsonValue, ...(done ? { lastSyncAt: new Date() } : {}) } })
+  const folders = ["INBOX", "SENT"] as Folder[]
   const since = new Date(Date.now() - FIRST_SYNC_DAYS * 86_400_000)
-  let added = 0
-  for (const folder of ["INBOX", "SENT"] as Folder[]) {
-    const s = state[folder]
-    const r = await t.fetch(creds, folder, { uidValidity: s?.uidValidity, lastUid: s?.lastUid, since, limit: SYNC_BATCH })
-    // 폴더가 새로 만들어졌으면(uidValidity 가 바뀌면) 그 폴더 캐시를 버린다
-    if (s && s.uidValidity !== r.uidValidity) await prisma.mailMessage.deleteMany({ where: { userId, folder } })
-    const rows: Prisma.MailMessageCreateManyInput[] = []
-    for (const m of r.messages) rows.push(toRow(userId, folder, r.uidValidity, m.uid, await simpleParser(m.source)))
-    if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
-    const lastUid = Math.max(s?.uidValidity === r.uidValidity ? s.lastUid : 0, ...r.messages.map((m) => m.uid))
-    state[folder] = { uidValidity: r.uidValidity, lastUid }
+  for (const folder of folders) {
+    const prev = state[folder]
+    let listed = await t.list(creds, folder, prev ? { afterUid: prev.lastUid } : { since })
+    if (prev && listed.uidValidity !== prev.uidValidity) listed = await t.list(creds, folder, { since })
+    const { state: next, reset } = mergeListed(prev, listed, SYNC_BATCH)
+    if (reset) await prisma.mailMessage.deleteMany({ where: { userId, folder } })
+    state[folder] = next
   }
-  await prisma.mailAccount.update({ where: { userId }, data: { syncState: state as Prisma.InputJsonValue, lastSyncAt: new Date() } })
-  return { added }
+  await save()
+  let added = 0
+  for (const folder of folders) {
+    while (Date.now() < deadline) {
+      const s = state[folder]!
+      const picked = nextChunk(s, chunk)
+      if (!picked.length) break
+      // 이미 받아 둔 것은 다시 받지 않는다(끊긴 뒤 잇거나 예전 방식으로 받아 둔 것)
+      const have = new Set((await prisma.mailMessage.findMany({ where: { userId, folder, uidValidity: s.uidValidity, uid: { in: picked } }, select: { uid: true } })).map((r) => r.uid))
+      const uids = picked.filter((u) => !have.has(u))
+      if (!uids.length) {
+        state[folder] = withoutDone(s, picked)
+        continue
+      }
+      const { messages, tried } = await t.fetchUids(creds, folder, uids, deadline)
+      const rows: Prisma.MailMessageCreateManyInput[] = []
+      for (const m of messages) rows.push(toRow(userId, folder, s.uidValidity, m.uid, await simpleParser(m.source)))
+      if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
+      // 물어본 UID 는 지워져 없었어도 끝낸 것으로 — 같은 것을 계속 묻지 않게
+      state[folder] = withoutDone(s, [...have, ...tried])
+      await save()
+    }
+  }
+  const remaining = remainingOf(folders.map((f) => state[f]))
+  if (!remaining) await save(true)
+  return { added, remaining }
 }
 
 const HEAD = { id: true, folder: true, messageId: true, inReplyTo: true, references: true, subject: true, fromAddress: true, fromName: true, to: true, cc: true, date: true } as const

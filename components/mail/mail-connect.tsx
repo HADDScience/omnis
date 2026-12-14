@@ -172,7 +172,7 @@ function GuideCard(p: GuideProps) {
           {p.addressLocked ? (
             <div data-mail-address-saved className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl bg-foreground/[0.04] pl-3">
               <span className="min-w-0">
-                <span className="block text-[11.5px] text-muted-foreground">메일 주소</span>
+                <span className="block text-[11.5px] text-muted-foreground">웍스 메일 주소</span>
                 <span className="block truncate text-[14px]">{p.address}</span>
               </span>
               <button type="button" onClick={p.onUnlockAddress} className="flex h-[44px] shrink-0 items-center px-3 text-[13px] font-semibold text-primary">
@@ -181,8 +181,9 @@ function GuideCard(p: GuideProps) {
             </div>
           ) : (
             <>
-              <Label htmlFor="mail-address" className="text-[12px] text-muted-foreground">메일 주소</Label>
-              <Input id="mail-address" type="email" autoComplete="email" placeholder="이름@haddscience.com" value={p.address} onChange={(e) => p.onAddress(e.target.value)} className="h-[44px] rounded-xl text-[14px]" />
+              <Label htmlFor="mail-address" className="text-[12px] text-muted-foreground">웍스 메일 주소</Label>
+              {/* 예시 주소는 두지 않는다 — 「이름」 에 한글 이름을 넣거나 예시를 그대로 쓰는 일이 있었다 */}
+              <Input id="mail-address" type="email" autoComplete="email" inputMode="email" value={p.address} onChange={(e) => p.onAddress(e.target.value)} className="h-[44px] rounded-xl text-[14px]" />
             </>
           )}
         </div>

@@ -1,10 +1,9 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Attachment01Icon, Logout01Icon, PencilEdit02Icon, RefreshIcon, Search01Icon } from "@hugeicons/core-free-icons"
-import { toast } from "sonner"
 import { Skeleton } from "@/components/ui/skeleton"
 import { apiUrl, BASE_PATH } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
@@ -31,6 +30,10 @@ function go(params: { t?: string; compose?: boolean }) {
   window.history.pushState(null, "", `${BASE_PATH}/mail${s ? `?${s}` : ""}`)
 }
 
+/** 가져오기 한 요청 · 전체 시간 제한 — 넘기면 멈추고 「다시 시도」(다시 부르면 받은 데서 잇는다) */
+const SYNC_REQUEST_MS = 70_000
+const SYNC_TOTAL_MS = 5 * 60_000
+
 const when = (iso: string) => {
   const d = new Date(iso)
   const now = new Date()
@@ -49,6 +52,10 @@ export function MailApp({ initial }: { initial: MailStatus }) {
   const [status, setStatus] = useState(initial)
   const [threads, setThreads] = useState<ThreadSummary[] | null>(null)
   const [syncing, setSyncing] = useState(false)
+  // 가져오기 진행 — 받은 통 수 · 남은 통 수. 실패하면 이유(다시 시도 단추와 함께)
+  const [progress, setProgress] = useState<{ got: number; remaining: number | null } | null>(null)
+  const [syncError, setSyncError] = useState<string | null>(null)
+  const syncingRef = useRef(false)
   const [query, setQuery] = useState("")
   const atList = !threadId && !composing
 
@@ -57,13 +64,46 @@ export function MailApp({ initial }: { initial: MailStatus }) {
     if (res.ok) setThreads(((await res.json()) as { threads: ThreadSummary[] }).threads)
   }, [])
 
+  /**
+   * 새 메일 가져오기 — 서버는 한 번에 조금씩 받고 남은 수를 알려 준다. 0 이 될 때까지 다시 부르며 목록을 그때그때 그린다.
+   * 한 요청은 SYNC_REQUEST_MS, 전체는 SYNC_TOTAL_MS 를 넘기면 멈추고 이유와 「다시 시도」 를 보여 준다(받은 것은 남는다).
+   */
   const sync = useCallback(async () => {
+    if (syncingRef.current) return
+    syncingRef.current = true
     setSyncing(true)
+    setSyncError(null)
+    setProgress({ got: 0, remaining: null })
+    const until = Date.now() + SYNC_TOTAL_MS
+    let got = 0
     try {
-      const res = await fetch(apiUrl("/api/mail/sync"), { method: "POST" })
-      if (!res.ok) toast.error(((await res.json().catch(() => ({}))) as { error?: string }).error ?? "메일을 가져오지 못했습니다")
-      await loadThreads()
+      for (;;) {
+        const ctrl = new AbortController()
+        const timer = window.setTimeout(() => ctrl.abort(), SYNC_REQUEST_MS)
+        let res: Response
+        try {
+          res = await fetch(apiUrl("/api/mail/sync"), { method: "POST", signal: ctrl.signal })
+        } catch (e) {
+          throw new Error(ctrl.signal.aborted ? "웍스 메일 서버가 오래 답하지 않습니다" : "인터넷 연결을 확인해 주세요", { cause: e })
+        } finally {
+          window.clearTimeout(timer)
+        }
+        const data = (await res.json().catch(() => ({}))) as { added?: number; remaining?: number; error?: string }
+        if (!res.ok) throw new Error(data.error ?? "메일을 가져오지 못했습니다")
+        got += data.added ?? 0
+        const remaining = data.remaining ?? 0
+        setProgress({ got, remaining })
+        await loadThreads()
+        if (!remaining) break
+        if (Date.now() > until) throw new Error("메일이 많아 시간이 오래 걸립니다")
+      }
+      setProgress(null)
+    } catch (e) {
+      setSyncError(e instanceof Error ? e.message : "메일을 가져오지 못했습니다")
+      setProgress(null)
+      await loadThreads().catch(() => {})
     } finally {
+      syncingRef.current = false
       setSyncing(false)
     }
   }, [loadThreads])
@@ -113,6 +153,22 @@ export function MailApp({ initial }: { initial: MailStatus }) {
                   <input value={query} onChange={(e) => setQuery(e.target.value)} aria-label="메일 검색" placeholder="제목 · 사람 · 내용" className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground" />
                 </label>
               </div>
+              {(progress || syncError) && (
+                <div data-mail-sync-status role={syncError ? "alert" : "status"} className={cn("flex shrink-0 items-center gap-2 border-b px-4 py-2 text-[12.5px]", syncError ? "text-destructive" : "text-muted-foreground")}>
+                  <span className="min-w-0 flex-1">
+                    {syncError
+                      ? syncError
+                      : progress && progress.remaining !== null
+                        ? `메일 가져오는 중 · ${progress.got}통 받음${progress.remaining ? ` · 남은 ${progress.remaining}통` : ""}`
+                        : "메일 가져오는 중"}
+                  </span>
+                  {syncError && (
+                    <button type="button" data-mail-sync-retry onClick={() => void sync()} className="-my-2 flex h-[44px] shrink-0 items-center px-2 font-semibold text-primary">
+                      다시 시도
+                    </button>
+                  )}
+                </div>
+              )}
               <nav aria-label="메일 스레드" className="min-h-0 flex-1 overflow-y-auto pb-24">
                 {shown === null ? (
                   <div aria-busy className="flex flex-col">
@@ -124,7 +180,7 @@ export function MailApp({ initial }: { initial: MailStatus }) {
                     ))}
                   </div>
                 ) : shown.length === 0 ? (
-                  <p className="px-4 py-16 text-center text-[14px] text-muted-foreground">{syncing ? "가져오는 중" : "메일이 없습니다"}</p>
+                  <p className="px-4 py-16 text-center text-[14px] text-muted-foreground">{syncing ? "가져오는 중" : syncError ? "아직 가져온 메일이 없습니다" : "메일이 없습니다"}</p>
                 ) : (
                   shown.map((t) => (
                     <a

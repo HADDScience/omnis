@@ -1,5 +1,6 @@
 // 목 메일 서버 — 메모리 안의 받은함 · 보낸함. MAIL_TRANSPORT=mock 일 때 transport.ts 가 고른다. 실제 웍스에 닿지 않는다.
 //   비밀번호 "mock-ok" → 성공, "mock-imap-off" → IMAP 꺼짐, "mock-down" → 연결 실패, 그 밖 → 비밀번호 틀림
+//   주소가 "sync-down" 으로 시작하면 연결은 되고 가져오기(list)만 연결 실패 — 화면의 실패 이유 · 다시 시도를 본다
 // 주소마다 처음 열 때 견본 메일 몇 통(스레드 둘 · 헤더 없는 회신 · HTML · 첨부)을 넣는다. 보낸 메일은 globalThis 에 남아 시험이 읽는다.
 import nodemailer from "nodemailer"
 import type { Creds, FetchedMessage, Folder, MailTransport } from "./transport"
@@ -81,11 +82,17 @@ export const mockTransport: MailTransport = {
       return classifyError(e)
     }
   },
-  async fetch(c, folder, opts) {
+  async list(c, folder, q) {
     check(c)
+    if (c.address.toLowerCase().startsWith("sync-down")) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })
     const b = (await boxesOf(c.address))[folder]
-    const after = opts.uidValidity === b.uidValidity && opts.lastUid ? opts.lastUid : 0
-    return { uidValidity: b.uidValidity, messages: b.items.filter((m) => m.uid > after).slice(-opts.limit) }
+    const after = q.afterUid ?? 0
+    return { uidValidity: b.uidValidity, uids: b.items.map((m) => m.uid).filter((u) => u > after) }
+  },
+  async fetchUids(c, folder, uids) {
+    check(c)
+    const want = new Set(uids)
+    return { messages: (await boxesOf(c.address))[folder].items.filter((m) => want.has(m.uid)), tried: uids }
   },
   async source(c, folder, uid) {
     check(c)

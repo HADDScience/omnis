@@ -26,8 +26,13 @@ export interface FetchedMessage {
 export interface MailTransport {
   /** IMAP 로그인 + SMTP 로그인을 시험한다 */
   verify(c: Creds): Promise<VerifyResult>
-  /** 폴더에서 lastUid 다음부터(없으면 since 이후) 가져온다. 최근 것부터 limit 개. 읽음 표시는 바꾸지 않는다 */
-  fetch(c: Creds, folder: Folder, opts: { uidValidity?: string; lastUid?: number; since: Date; limit: number }): Promise<{ uidValidity: string; messages: FetchedMessage[] }>
+  /** 폴더의 UID 목록 — afterUid 가 있으면 그 뒤만, 아니면 since 이후. 원문은 받지 않는다(가볍다) */
+  list(c: Creds, folder: Folder, q: { since?: Date; afterUid?: number }): Promise<{ uidValidity: string; uids: number[] }>
+  /**
+   * 고른 UID 의 원문을 한 통씩 받는다(한 연결). deadline 을 넘기면 그 자리에서 멈춘다 — tried 는 물어본 UID(지워져 없는 것 포함).
+   * 읽음 표시는 바꾸지 않는다
+   */
+  fetchUids(c: Creds, folder: Folder, uids: number[], deadline?: number): Promise<{ messages: FetchedMessage[]; tried: number[] }>
   /** 한 통의 원문(첨부를 열 때) */
   source(c: Creds, folder: Folder, uid: number): Promise<Buffer | null>
   /** SMTP 로 보낸다 */
@@ -72,24 +77,36 @@ export const worksTransport: MailTransport = {
     return { ok: true }
   },
 
-  async fetch(c, folder, opts) {
+  async list(c, folder, q) {
     const client = imap(c)
     await client.connect()
     try {
       const box = await client.mailboxOpen(WORKS.folders[folder], { readOnly: true })
-      const uidValidity = String(box.uidValidity)
-      const fresh = opts.uidValidity !== uidValidity || !opts.lastUid
-      const uids = fresh
-        ? ((await client.search({ since: opts.since }, { uid: true })) || [])
-        : ((await client.search({ uid: `${opts.lastUid! + 1}:*` }, { uid: true })) || []).filter((u) => u > opts.lastUid!)
-      const pick = uids.sort((a, b) => a - b).slice(-opts.limit)
-      const messages: FetchedMessage[] = []
-      if (pick.length) {
-        for await (const m of client.fetch(pick.join(","), { uid: true, source: true }, { uid: true })) {
-          if (m.source) messages.push({ uid: m.uid, source: m.source })
-        }
+      const uids =
+        q.afterUid !== undefined
+          ? ((await client.search({ uid: `${q.afterUid + 1}:*` }, { uid: true })) || []).filter((u) => u > q.afterUid!)
+          : (await client.search(q.since ? { since: q.since } : { all: true }, { uid: true })) || []
+      return { uidValidity: String(box.uidValidity), uids }
+    } finally {
+      await client.logout().catch(() => {})
+    }
+  },
+
+  async fetchUids(c, folder, uids, deadline) {
+    if (!uids.length) return { messages: [], tried: [] }
+    const client = imap(c)
+    await client.connect()
+    const messages: FetchedMessage[] = []
+    const tried: number[] = []
+    try {
+      await client.mailboxOpen(WORKS.folders[folder], { readOnly: true })
+      for (const uid of uids) {
+        if (deadline && tried.length && Date.now() > deadline) break
+        const m = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true })
+        tried.push(uid)
+        if (m && m.source) messages.push({ uid, source: m.source })
       }
-      return { uidValidity, messages }
+      return { messages, tried }
     } finally {
       await client.logout().catch(() => {})
     }
