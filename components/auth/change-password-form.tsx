@@ -3,11 +3,9 @@
 import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { PasswordInput } from "@/components/ui/password-input"
 import { Spinner } from "@/components/ui/spinner"
-import { HugeiconsIcon } from "@hugeicons/react"
-import { ViewIcon, ViewOffIcon } from "@hugeicons/core-free-icons"
 import { apiUrl } from "@/lib/base-path"
 import { PASSWORD_MIN, passwordProblem } from "@/lib/password-policy"
 
@@ -74,7 +72,7 @@ export function ChangePasswordForm({ required, mustSet = false }: { required: bo
   )
 }
 
-/** 눈 아이콘으로 글자를 보이거나 숨기는 비밀번호 칸. 칸마다 따로 켠다 */
+/** 라벨 + 비밀번호 칸(눈 아이콘 토글은 PasswordInput). 칸마다 따로 켠다 */
 function PasswordField({ id, label, autoComplete, value, onChange, minLength, hint }: {
   id: string
   label: string
@@ -84,24 +82,11 @@ function PasswordField({ id, label, autoComplete, value, onChange, minLength, hi
   minLength?: number
   hint?: string
 }) {
-  const [visible, setVisible] = useState(false)
   return (
     <div className="flex flex-col gap-2">
       <Label htmlFor={id}>{label}</Label>
-      <div className="relative">
-        <Input id={id} type={visible ? "text" : "password"} autoComplete={autoComplete} value={value}
-          onChange={(e) => onChange(e.target.value)} required minLength={minLength} className="h-11 pr-11" />
-        <button
-          type="button"
-          aria-label={`${label} ${visible ? "숨기기" : "보기"}`}
-          aria-pressed={visible}
-          aria-controls={id}
-          onClick={() => setVisible((v) => !v)}
-          className="absolute right-1 top-1/2 grid h-9 w-9 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-none"
-        >
-          <HugeiconsIcon icon={visible ? ViewOffIcon : ViewIcon} size={17} aria-hidden />
-        </button>
-      </div>
+      <PasswordInput id={id} label={label} autoComplete={autoComplete} value={value}
+        onChange={(e) => onChange(e.target.value)} required minLength={minLength} className="h-11" />
       {hint && <p className="text-[12px] text-muted-foreground">{hint}</p>}
     </div>
   )

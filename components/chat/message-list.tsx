@@ -17,6 +17,7 @@ import {
 } from "@hugeicons/core-free-icons"
 import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS } from "@/lib/constants"
 import { layoutMessages, tidyBody } from "@/lib/chat-layout"
+import { albumRows, isChatAlbumImage, mergeAlbumRuns } from "@/lib/photo-album"
 import { arrivals, followOnAppend, unseenLabel } from "@/lib/chat-follow"
 import { isStuckToBottom } from "@/lib/agent/scroll-follow"
 import { AuthorAvatar, DayDivider, EditedMark, MessageTime } from "@/components/chat/message-parts"
@@ -32,8 +33,6 @@ import { thumbSrcSet, thumbUrl } from "@/lib/thumb"
 import { usePhotoViewer } from "@/components/photo-viewer/context"
 import { useRoomDownload } from "@/components/messenger/room-download-context"
 import { startRoomDownload } from "@/lib/room-download/client"
-import { safeInlineType } from "@/lib/file-serving"
-import { isLargeUpload } from "@/lib/large-upload/rules"
 import { ARRIVAL_FADE_MS, ARRIVAL_FLASH_MS, arrivalEffects, playArrival } from "@/lib/chat-arrival"
 import { SwipeReply } from "./swipe-reply"
 import { kakaoMissingAttachment, missingAttachmentRest } from "@/lib/kakao-placeholder"
@@ -49,6 +48,8 @@ export interface FileInfo {
   size: number
   mimeType: string
   _uploading?: boolean
+  /** 사진 묶음(lib/photo-album.ts albumRuns)으로 합쳐 그릴 때 이 사진이 실린 글 — 뷰어 · 삭제가 본다 */
+  _messageId?: string
 }
 
 interface Message {
@@ -438,7 +439,7 @@ export function MessageList({
             </div>
           )}
           {layoutMessages(
-            messages.map((m, i) => ({
+            mergeAlbumRuns(messages, currentUserId).map((m, i, all) => ({
               ...m,
               isEvent:
                 m.content.startsWith("__TASK_CREATED__:") ||
@@ -447,12 +448,14 @@ export function MessageList({
                 m.author.id === "system" ||
                 m.content.startsWith("🤖"),
               // 같은 업무 태그가 묶음 안 말풍선마다 반복되지 않게 — 다음 메시지가 다른 업무일 때만 붙인다
-              nextTaskId: messages[i + 1]?.task?.id ?? null,
+              nextTaskId: all[i + 1]?.task?.id ?? null,
             })),
           ).map((row) => {
             if (row.type === "day") return <DayDivider key={row.key} label={row.label} pillOnPhone />
             const msg = row.message
             const isMe = msg.author.id === currentUserId || msg.author.id === "me"
+            // 사진 묶음 — 연달아 보낸 사진 글 여럿을 한 말풍선으로(lib/photo-album.ts). 고르기 · 지우기 · 찾아가기는 묶인 글 전부
+            const albumIds = msg._album ?? [msg.id]
             const isSelected = selectedIds?.has(msg.id) ?? false
 
             // 업무 생성 카드 — content가 `__TASK_CREATED__:<taskId>` 형태
@@ -504,7 +507,7 @@ export function MessageList({
             const changeLine = !msg.deletedAt ? collectLine?.(msg.id) : null
             // 회의록 글은 카드 — 말풍선 바탕 · 여백을 걷고 카드만 놓는다. 고치는 중에는 글 칸이 나온다
             const meetingCard = !msg.deletedAt && editingId !== msg.id && msg.meeting ? msg.meeting : null
-            const flashing = flashId === msg.id
+            const flashing = !!flashId && albumIds.includes(flashId)
             const pending = msg.id.startsWith("temp-")
             const fresh = !msg._settled && new Date(msg.createdAt).getTime() > mountedAt
             // 첨부만 보낸 글은 「파일 N개」 로 인용한다
@@ -523,12 +526,15 @@ export function MessageList({
               <SwipeReply key={msg.id} enabled={!!onReply && !selectionMode && !pending && editingId !== msg.id} onReply={reply}>
               <div
                 data-message-id={msg.id}
-                className={`group/msg flex gap-2.5 rounded-lg transition-colors duration-700 in-data-[messenger]:gap-3 max-md:in-data-[messenger]:gap-[8px] motion-reduce:transition-none ${mine ? "flex-row-reverse" : ""} ${
+                {...(msg._album ? { "data-photo-album": msg._album.length } : {})}
+                className={`group/msg relative flex gap-2.5 rounded-lg transition-colors duration-700 in-data-[messenger]:gap-3 max-md:in-data-[messenger]:gap-[8px] motion-reduce:transition-none ${mine ? "flex-row-reverse" : ""} ${
                   row.groupStart ? "mt-3 in-data-[messenger]:mt-5 max-md:in-data-[messenger]:mt-[12px]" : "mt-0.5 in-data-[messenger]:mt-1 max-md:in-data-[messenger]:mt-[6px]"
                 } ${fresh ? MESSAGE_ENTER : ""} ${selectionMode ? "cursor-pointer" : ""} ${isSelected ? "bg-primary/5 ring-1 ring-primary/20 p-1" : ""} ${flashing ? (flashFading ? "transition-[background-color,box-shadow] duration-[1200ms] ease-out" : "bg-amber-200/50 ring-2 ring-amber-400/60 dark:bg-amber-400/15") : ""}`}
-                onClick={selectionMode ? () => onToggleSelect?.(msg.id) : undefined}
+                onClick={selectionMode ? () => albumIds.forEach((id) => onToggleSelect?.(id)) : undefined}
                 {...longPress.bind(msg.id, !selectionMode && !pending && !msg.deletedAt && editingId !== msg.id)}
               >
+                {/* 묶음에 든 나머지 글의 자리 — 검색 · 답장 인용 · 알림이 그 글로 찾아온다 */}
+                {albumIds.slice(1).map((id) => <span key={id} data-message-id={id} aria-hidden className="pointer-events-none absolute size-0" />)}
                 {selectionMode && (
                   <div className="flex items-start pt-1 shrink-0">
                     <Checkbox checked={isSelected} />
@@ -572,7 +578,7 @@ export function MessageList({
                       data-message-body
                       className={`min-w-0 rounded-2xl px-3 py-2 text-[13.5px] leading-[1.6] in-data-[messenger]:rounded-[24px] in-data-[messenger]:px-[18px] in-data-[messenger]:py-[12px] in-data-[messenger]:text-[17px] max-md:in-data-[messenger]:flex max-md:in-data-[messenger]:flex-col max-md:in-data-[messenger]:gap-[6px] max-md:in-data-[messenger]:bg-transparent! max-md:in-data-[messenger]:p-0 max-md:in-data-[messenger]:text-[15px] max-md:in-data-[messenger]:leading-[22px] ${mine ? "max-md:in-data-[messenger]:items-end" : "max-md:in-data-[messenger]:items-start"} ${
                         mine ? "bg-primary text-primary-foreground in-data-[messenger]:rounded-br-lg in-data-[messenger]:bg-primary/10 in-data-[messenger]:text-foreground max-md:in-data-[messenger]:max-w-[calc(var(--app-vw)*0.7)]" : "bg-muted max-md:in-data-[messenger]:max-w-[calc(var(--app-vw)*0.7)]"
-                      } ${mine && !row.groupStart ? "rounded-tr-md" : ""} ${!mine && !row.groupStart ? "rounded-tl-md in-data-[messenger]:rounded-tl-lg" : ""} max-md:in-data-[messenger]:rounded-[13px] max-md:in-data-[messenger]:[&_a]:max-w-full max-md:in-data-[messenger]:[&_a]:rounded-[13px] ${
+                      } ${mine && !row.groupStart ? "rounded-tr-md" : ""} ${!mine && !row.groupStart ? "rounded-tl-md in-data-[messenger]:rounded-tl-lg" : ""} max-md:in-data-[messenger]:rounded-[13px] max-md:in-data-[messenger]:[&_a]:max-w-full max-md:in-data-[messenger]:[&_a:not([data-album-tile])]:rounded-[13px] ${
                         msg.isTaskInstruction ? "ring-2 ring-primary/30" : ""
                       } ${pending && !split ? "opacity-70" : ""} ${msg.deletedAt ? "bg-muted/50 italic text-muted-foreground" : ""} ${
                         // 첨부가 든 글 — PC 도 폰처럼 글 말풍선과 카드를 따로 놓는다(한 말풍선에 글 + 파일 목록을 넣지 않는다)
@@ -713,9 +719,11 @@ export function MessageList({
                             disabled={busyId === msg.id}
                             onClick={() => {
                               longPress.closeMenu()
-                              if (!window.confirm("이 메시지를 지울까요? 자리는 남고 내용만 사라집니다.")) return
+                              if (!window.confirm(albumIds.length > 1 ? `사진 ${msg.files?.length ?? albumIds.length}장을 지울까요? 자리는 남고 내용만 사라집니다.` : "이 메시지를 지울까요? 자리는 남고 내용만 사라집니다.")) return
                               setBusyId(msg.id)
-                              void onDelete(msg.id).finally(() => setBusyId(null))
+                              void (async () => {
+                                for (const id of albumIds) await onDelete(id)
+                              })().finally(() => setBusyId(null))
                             }}
                             className="rounded p-1 text-muted-foreground in-data-[messenger]:p-2 in-data-[messenger]:[&_svg]:size-[18px] hover:bg-muted hover:text-destructive"
                           >
@@ -853,7 +861,7 @@ const IMAGE_CSS_WIDTH = 280
 
 /**
  * 메시지에 붙은 사진 한 장. 폰의 전사 · 사람 방은 말풍선 없는 카드(화면 폭 70% · 모서리 13)이고 이름을 감춘다.
- * 비율은 받은 뒤 맞추고 높이 상한을 넘으면 잘라 보인다(찌그러지지 않는다). 묶음(tile)은 정사각.
+ * 비율은 받은 뒤 맞추고 높이 상한을 넘으면 잘라 보인다(찌그러지지 않는다). 묶음(tile)은 어느 화면에서나 정사각 칸이다.
  */
 function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: boolean; onOpen?: () => void }) {
   const uploading = f._uploading
@@ -884,7 +892,13 @@ function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: bool
       rel="noopener noreferrer"
       data-attachment-image
       style={{ "--img-ratio": 1 / ratio } as React.CSSProperties}
-      className={`relative block rounded-md overflow-hidden max-w-[200px] in-data-[messenger]:max-w-[260px] border max-md:in-data-[chat-room-chrome]:rounded-[13px] max-md:in-data-[chat-room-chrome]:border-0 max-md:in-data-[chat-room-chrome]:bg-muted ${tile ? "max-md:in-data-[chat-room-chrome]:aspect-square max-md:in-data-[chat-room-chrome]:w-full max-md:in-data-[chat-room-chrome]:max-w-none" : "max-md:in-data-[chat-room-chrome]:aspect-(--img-ratio) max-md:in-data-[chat-room-chrome]:max-h-[420px] max-md:in-data-[chat-room-chrome]:min-h-[90px] max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:max-w-none"} ${uploading ? "opacity-60" : "hover:opacity-90"} transition-opacity`}
+      data-album-tile={tile || undefined}
+      className={`${
+        tile
+          ? // 묶음 칸 — 줄(flex) 안에서 같은 폭 · 정사각. 모서리는 묶음 바깥 틀이 둥글린다
+            "relative block aspect-square min-w-0 flex-1 overflow-hidden bg-muted"
+          : `relative block rounded-md overflow-hidden max-w-[200px] in-data-[messenger]:max-w-[260px] border max-md:in-data-[chat-room-chrome]:rounded-[13px] max-md:in-data-[chat-room-chrome]:border-0 max-md:in-data-[chat-room-chrome]:bg-muted max-md:in-data-[chat-room-chrome]:aspect-(--img-ratio) max-md:in-data-[chat-room-chrome]:max-h-[420px] max-md:in-data-[chat-room-chrome]:min-h-[90px] max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:max-w-none`
+      } ${uploading ? "opacity-60" : "hover:opacity-90"} transition-opacity`}
       onClick={(e) => {
         e.stopPropagation()
         // 채팅방은 뷰어로 연다. ⌘ · Ctrl · 가운데 단추는 예전처럼 새 탭
@@ -899,17 +913,28 @@ function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: bool
         srcSet={stage === "thumb" ? thumbSrcSet(f.id, IMAGE_CSS_WIDTH) : undefined}
         sizes={stage === "thumb" ? `${IMAGE_CSS_WIDTH}px` : undefined}
         alt={f.name}
-        className={`w-full h-auto max-md:in-data-[chat-room-chrome]:size-full max-md:in-data-[chat-room-chrome]:object-cover ${ratio > 1.5 ? "max-md:in-data-[chat-room-chrome]:object-top" : ""} ${failed ? "max-md:in-data-[chat-room-chrome]:hidden" : ""}`}
+        className={
+          tile
+            ? `absolute inset-0 size-full object-cover ${ratio > 1.5 ? "object-top" : ""} ${failed ? "hidden" : ""}`
+            : `w-full h-auto max-md:in-data-[chat-room-chrome]:size-full max-md:in-data-[chat-room-chrome]:object-cover ${ratio > 1.5 ? "max-md:in-data-[chat-room-chrome]:object-top" : ""} ${failed ? "max-md:in-data-[chat-room-chrome]:hidden" : ""}`
+        }
         loading="lazy"
         onLoad={(e) => measure(e.currentTarget)}
         onError={fail}
       />
       {failed && (
-        <span data-attachment-failed className="hidden items-center justify-center p-2 text-center text-[13px] leading-[18px] text-muted-foreground max-md:in-data-[chat-room-chrome]:flex max-md:in-data-[chat-room-chrome]:absolute max-md:in-data-[chat-room-chrome]:inset-0">
+        <span data-attachment-failed className={`items-center justify-center p-2 text-center text-[13px] leading-[18px] text-muted-foreground ${tile ? "absolute inset-0 flex text-[11px] leading-[15px]" : "hidden max-md:in-data-[chat-room-chrome]:flex max-md:in-data-[chat-room-chrome]:absolute max-md:in-data-[chat-room-chrome]:inset-0"}`}>
           사진을 불러오지 못했어요
         </span>
       )}
-      <div className={`relative px-1.5 py-0.5 text-[10px] in-data-[messenger]:text-[12.5px] text-muted-foreground bg-background/80 truncate overflow-hidden ${uploading ? "max-md:in-data-[chat-room-chrome]:absolute max-md:in-data-[chat-room-chrome]:inset-x-0 max-md:in-data-[chat-room-chrome]:bottom-0" : "max-md:in-data-[chat-room-chrome]:hidden"}`}>
+      {/* 이름 줄 — 묶음 칸은 이름을 감추고, 올리는 중에만 칸 아래에 「업로드 중」 을 겹쳐 둔다 */}
+      <div
+        className={`relative px-1.5 py-0.5 text-[10px] in-data-[messenger]:text-[12.5px] text-muted-foreground bg-background/80 truncate overflow-hidden ${
+          tile
+            ? uploading ? "absolute! inset-x-0 bottom-0 text-[10px]! leading-[14px]" : "hidden"
+            : uploading ? "max-md:in-data-[chat-room-chrome]:absolute max-md:in-data-[chat-room-chrome]:inset-x-0 max-md:in-data-[chat-room-chrome]:bottom-0" : "max-md:in-data-[chat-room-chrome]:hidden"
+        }`}
+      >
         {uploading && (
           <div className="absolute inset-0 bg-primary/20 animate-[gauge_1.5s_ease-in-out_infinite]" />
         )}
@@ -919,8 +944,30 @@ function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: bool
   )
 }
 
-/** 연달아 붙은 사진 묶음의 칸 수 — 둘 · 넷은 두 칸, 나머지는 세 칸 */
-const imageGridCols = (n: number) => (n === 2 || n === 4 ? "max-md:in-data-[chat-room-chrome]:grid-cols-2" : "max-md:in-data-[chat-room-chrome]:grid-cols-3")
+/**
+ * 연달아 붙은 사진 묶음 — 카톡 「묶어 보내기」 처럼 정사각 칸 한 덩어리. 줄 나누기는 옴니스 답의 사진 묶음과 같다(lib/photo-album.ts albumRows: 3장 줄 기본, 1장만 남는 줄 없음).
+ * 폭은 사진 한 장과 맞춘다 — 폰 전사 · 사람 방은 화면 폭 70%, 메신저 말풍선 260, 그 밖(업무 스레드 옆 칸 등) 240.
+ */
+function PhotoAlbumGrid({ files, openOf }: { files: FileInfo[]; openOf: (f: FileInfo) => (() => void) | undefined }) {
+  const sizes = albumRows(files.length)
+  const rows = sizes.map((n, r) => {
+    const start = sizes.slice(0, r).reduce((a, b) => a + b, 0)
+    return files.slice(start, start + n)
+  })
+  return (
+    <div
+      data-attachment-grid
+      aria-label={`사진 ${files.length}장`}
+      className="flex w-[240px] max-w-full flex-col gap-[2px] overflow-hidden rounded-lg in-data-[messenger]:w-[260px] max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:rounded-[13px]"
+    >
+      {rows.map((row) => (
+        <div key={row[0].id} className="flex gap-[2px]">
+          {row.map((g) => <ImageAttachment key={g.id} file={g} tile onOpen={openOf(g)} />)}
+        </div>
+      ))}
+    </div>
+  )
+}
 
 /** 메시지에 붙은 파일 — 이미지는 미리보기, 나머지는 형식 아이콘 · 이름 · 크기 카드. 채팅과 업무 스레드가 같이 쓴다. */
 export function MessageFiles({
@@ -941,11 +988,15 @@ export function MessageFiles({
   const download = useRoomDownload()
   // 한 글에 여러 사진 · 파일 — 「모두 저장」(서랍이 있는 방만). 폰의 사진은 공유 시트, 나머지는 zip(lib/room-download/client.ts)
   const saveAll = download && files.length >= 2 && !files.some((f) => f._uploading)
-  const openOf = (f: FileInfo) => (viewer && messageId ? () => viewer.open(messageId, f.id) : undefined)
+  // 묶음으로 합친 사진은 실린 글로 연다 — 뷰어는 묶음 전체를 넘겨 본다(chat-photo-viewer)
+  const openOf = (f: FileInfo) => {
+    const id = f._messageId ?? messageId
+    return viewer && id ? () => viewer.open(id, f.id) : undefined
+  }
   // 그 자리에서 열리는 형식만 미리보기를 그린다 — 나머지(SVG 등)는 내려받기로 나가 이미지가 깨진다
   // 큰 첨부 사진은 카드로 — 말풍선이 원본 수백 MB 를 부르지 않게
-  const isImage = (f: FileInfo) => safeInlineType(f.mimeType)?.startsWith("image/") && !isLargeUpload(f.size)
-  // 연달아 붙은 사진은 한 묶음 — 폰의 전사 · 사람 방에서만 격자가 되고, 나머지 화면은 display: contents 라 예전처럼 한 줄씩이다
+  const isImage = isChatAlbumImage
+  // 연달아 붙은 사진은 한 묶음 — PC · 폰, 모든 방에서 정사각 격자 한 덩어리(2026-12-14). 올리는 중인 칸도 격자 안에 있다
   const groups: FileInfo[][] = []
   for (const f of files) {
     const last = groups.at(-1)
@@ -958,11 +1009,7 @@ export function MessageFiles({
         const f = group[0]
         if (isImage(f)) {
           if (group.length === 1) return <ImageAttachment key={f.id} file={f} tile={false} onOpen={openOf(f)} />
-          return (
-            <div key={f.id} data-attachment-grid className={`contents max-md:in-data-[chat-room-chrome]:grid max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:gap-[2px] ${imageGridCols(group.length)}`}>
-              {group.map((g) => <ImageAttachment key={g.id} file={g} tile onOpen={openOf(g)} />)}
-            </div>
-          )
+          return <PhotoAlbumGrid key={f.id} files={group} openOf={openOf} />
         }
         // 파일은 카톡처럼 한 장씩 — 받기 · 진행률 · 열기 · 공유(components/chat/file-card.tsx). 폰 · PC 가 같은 카드다
         return <FileCard key={f.id} file={f} uploading={f._uploading} mine={onPrimary} failed={failed} onRetry={onRetry} />
@@ -1150,3 +1197,4 @@ function TaskCreatedCard({
     </div>
   )
 }
+

@@ -3,11 +3,14 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
+import fs from "node:fs"
+import path from "node:path"
 import {
   accessExpired,
   internAgentToolAllowed,
   internApiAllowed,
   internPageAllowed,
+  internPageGated,
   internToolAllowed,
   nasPathAllowed,
   pathMatches,
@@ -43,10 +46,19 @@ test("API — 열린 것과 닫힌 것, 메서드로 나뉜 것", () => {
 })
 
 test("화면 — 채팅 · 업무 · 캘린더 · 내 설정 · 연 카드만", () => {
-  for (const open of ["/chat", "/chat/task/abc", "/tasks", "/tasks/abc", "/calendar", "/settings", "/settings/profile", `/omnis/${ID}`])
+  for (const open of ["/chat", "/chat/task/abc", "/tasks", `/tasks/${ID}`, "/calendar", "/settings", "/settings/profile", `/omnis/${ID}`])
     assert.equal(internPageAllowed(open), true, open)
-  for (const closed of ["/", "/home", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas"])
+  for (const closed of ["/", "/home", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas", "/tasks/projects", "/tasks/overview", "/tasks/abc", `/tasks/${ID}/x`])
     assert.equal(internPageAllowed(closed), false, closed)
+})
+
+test("화면 차단 — app/(main) 아래 연 화면이 아닌 것은 전부 proxy 가 돌려보낸다(새 폴더도), 로그인 · 비밀번호 · 초대는 아니다", () => {
+  const dirs = fs.readdirSync(path.join(process.cwd(), "app/(main)"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
+  for (const d of dirs) if (!["chat", "tasks", "calendar", "settings"].includes(d)) assert.equal(internPageGated(`/${d}`), true, d)
+  for (const closed of ["/crm/orgs", "/crm/quotes", "/crm/invoices", "/crm/samples", "/crm/inventory", "/omnis/records", "/omnis/grants", "/omnis/market", "/omnis/certs", "/tasks/projects", "/settings/ai-budget"])
+    assert.equal(internPageGated(closed), true, closed)
+  for (const open of ["/chat", "/tasks", `/tasks/${ID}`, "/calendar", "/settings/profile", `/omnis/${ID}`, "/account/password", "/login", "/invite/abc", "/sso/authorize", "/"])
+    assert.equal(internPageGated(open), false, open)
 })
 
 test("NAS — 연 폴더 아래만, 마디 단위, .. 는 막는다", () => {

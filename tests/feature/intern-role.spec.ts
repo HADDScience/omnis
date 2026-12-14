@@ -5,10 +5,13 @@
  * 설계: omnis-reports/intern-role-design-261209.md
  */
 import { createHash, randomBytes } from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
 import { expect, test, type Page } from "@playwright/test"
 import { hashSync } from "bcryptjs"
 import { PrismaClient } from "../../generated/prisma/client"
 import { ONBOARDING_VERSION } from "../../lib/onboarding-version"
+import { internPageGated } from "../../lib/access/intern-policy"
 import { DEMO_PASSWORD, hideSurveyBanner } from "./_setup"
 
 const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "")
@@ -124,6 +127,66 @@ test("인턴은 맡은 업무와 그 아래만 보고, 위 · 옆 · 프로젝�
   expect(await (await page.request.get("/api/omnis")).json()).toEqual([])
 })
 
+/** app/(main) 의 화면 주소 전부 — 화면이 새로 생겨도 이 시험에 저절로 든다. [동적] 마디는 주어진 값(없으면 없는 uuid) */
+function mainPagePaths(fill: Record<string, string>): string[] {
+  const root = path.join(process.cwd(), "app/(main)")
+  const out: string[] = []
+  const walk = (dir: string, segs: string[]) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (e.isFile() && e.name === "page.tsx") out.push(`/${segs.join("/")}`)
+      if (!e.isDirectory()) continue
+      const name = /^\(.*\)$/.test(e.name) ? null : e.name
+      const seg = name && /^\[.*\]$/.test(name) ? (fill[name.slice(1, -1)] ?? "00000000-0000-4000-8000-000000000000") : name
+      walk(path.join(dir, e.name), seg ? [...segs, seg] : segs)
+    }
+  }
+  walk(root, [])
+  return out
+}
+
+test("닫힌 화면은 그리기 전에 돌려보낸다 — 응답(HTML · RSC)에 회사 자료 이름이 없고, 직원에게는 같은 주소에 그 이름이 보인다", async ({ page, browser }) => {
+  test.skip(!LOCAL_DB, "로컬 시험 DB 에서만")
+  // 시드 회사 자료 이름 — 거래처 · 견적번호 · 회사 기록 · 시장기업 · 과제 결정 · 프로젝트(이 시험의 비밀 프로젝트 포함)
+  const [orgs, quotes, records, market, grants, projects] = await Promise.all([
+    prisma.crmOrg.findMany({ select: { id: true, name: true }, take: 30 }),
+    prisma.crmQuote.findMany({ select: { id: true, code: true }, take: 30 }),
+    prisma.companyRecord.findMany({ select: { title: true }, take: 30 }),
+    prisma.marketCompany.findMany({ select: { name: true }, take: 30 }),
+    prisma.grantDecision.findMany({ select: { title: true }, take: 30 }),
+    prisma.project.findMany({ select: { name: true }, take: 30 }),
+  ])
+  const secrets = [...orgs.map((o) => o.name), ...quotes.map((q) => q.code), ...records.map((r) => r.title), ...market.map((m) => m.name), ...grants.map((g) => g.title), ...projects.map((p) => p.name)]
+    .filter((n) => n && n.trim().length >= 4)
+  expect(orgs.length, "시드 거래처").toBeGreaterThan(0)
+  expect(records.length + market.length, "시드 회사 기록 · 시장기업").toBeGreaterThan(0)
+
+  const paths = mainPagePaths({ orgId: orgs[0].id, quoteId: quotes[0]?.id ?? "" }).filter((p) => internPageGated(p))
+  for (const must of ["/crm/orgs", "/crm/quotes", "/crm/invoices", "/crm/samples", "/crm/inventory", "/omnis/records", "/omnis/grants", "/omnis/market", "/omnis/certs", "/tasks/projects"])
+    expect(paths, must).toContain(must)
+
+  await loginAs(page, INTERN)
+  const leaks: string[] = []
+  for (const p of paths) {
+    for (const rsc of [false, true]) {
+      const res = await page.request.get(p, { maxRedirects: 0, headers: rsc ? { RSC: "1" } : {} })
+      const kind = rsc ? "RSC" : "HTML"
+      expect([307, 308], `${kind} ${p} 상태`).toContain(res.status())
+      expect(res.headers()["location"] ?? "", `${kind} ${p} 이동`).toMatch(/\/chat$/)
+      const body = await res.text()
+      for (const n of secrets) if (body.includes(n)) leaks.push(`${kind} ${p}: ${n}`)
+    }
+  }
+  expect(leaks).toEqual([])
+
+  // 대조 — 직원(팀장)은 같은 주소에서 그 이름을 본다(이름을 제대로 찾고 있다는 증거)
+  const ctx = await browser.newContext()
+  const staff = await ctx.newPage()
+  await loginAs(staff, "팀장")
+  const shown = await (await staff.request.get("/crm/orgs")).text()
+  expect(orgs.some((o) => shown.includes(o.name)), "직원 거래처 화면에 거래처 이름").toBe(true)
+  await ctx.close()
+})
+
 test("하위 업무를 만들면 바로 범위에 들고, 자기 하위 아래로는 옮기지 못한다", async ({ page }) => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
   await loginAs(page, INTERN)
@@ -222,7 +285,7 @@ test("초대 링크로 비밀번호를 정하면 바로 채팅으로 들어가�
   await page.goto(`/invite/${token}`)
   await expect(page.getByText(`${name} 님, 반갑습니다`)).toBeVisible({ timeout: 20_000 })
   await page.getByLabel("비밀번호", { exact: true }).fill("intern-pass-2026")
-  await page.getByLabel("비밀번호 확인").fill("intern-pass-2026")
+  await page.getByLabel("비밀번호 확인", { exact: true }).fill("intern-pass-2026")
   await page.getByRole("button", { name: "시작하기" }).click()
   await page.waitForURL("**/chat", { timeout: 20_000 })
   expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).isActive).toBe(true)
@@ -247,7 +310,7 @@ test("초대 가입 뒤 사용 안내를 끝까지 넘겨도 로그인 화면으
   await page.goto(`/invite/${token}`)
   await expect(page.getByText(`${name} 님, 반갑습니다`)).toBeVisible({ timeout: 20_000 })
   await page.getByLabel("비밀번호", { exact: true }).fill("intern-pass-2026")
-  await page.getByLabel("비밀번호 확인").fill("intern-pass-2026")
+  await page.getByLabel("비밀번호 확인", { exact: true }).fill("intern-pass-2026")
   await page.getByRole("button", { name: "시작하기" }).click()
   await page.waitForURL("**/chat", { timeout: 20_000 })
 
