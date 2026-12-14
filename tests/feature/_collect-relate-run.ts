@@ -1,9 +1,11 @@
 // e2e 도우미 — 글마다 처리 + 관계 가리기(C3)를 가짜 모델로 on 모드로 돌린다(Gemini 를 부르지 않는다). 결과는 JSON 한 줄.
 // 분류 코드는 next/server 를 부르는 모듈을 거쳐 Playwright 안에서 바로 불러올 수 없어, 시험이 tsx 로 따로 띄운다.
-//   npx tsx tests/feature/_collect-relate-run.ts --id <글> --tag <표시>
+//   npx tsx tests/feature/_collect-relate-run.ts --id <글> --tag <표시> [--relate gemini|jev] [--jev ok|fail] [--mode on|dry]
+// --relate jev 면 Jev 도 가짜로 바꿔 끼운다(Gateway 를 부르지 않는다). ok: Gemini 가짜와 같은 규칙으로 고른다 · fail: 시간 초과
 import { prisma } from "../../lib/db"
 import { collectMessage } from "../../lib/objects/collect"
 import type { Caller } from "../../lib/objects/classify/pipeline"
+import { JevError, type JevCall } from "../../lib/objects/collect/jev"
 
 const arg = (k: string) => {
   const i = process.argv.indexOf(k)
@@ -42,10 +44,21 @@ const fake =
     }
   }
 
+/** 가짜 Jev — 1번 후보에 표시가 있으면 F1(1번을 고침), 없으면 N(새 일). 비용 0.00001달러 */
+const fakeJev =
+  (tag: string, how: string): JevCall =>
+  async (q) => {
+    if (how === "fail") throw new JevError("시간 초과")
+    const choice = q.criteria.F1?.includes(tag) ? "F1" : "N"
+    return { choice, probabilities: { [choice]: 0.9 }, confidence: 0.9, inputTokens: 300, outputTokens: 0, costUsd: 0.00001, costKrw: 0.0138, model: "typesafe-ai/jev-1.14.0", ms: 5 }
+  }
+
 async function main() {
   if (/neon\.tech/.test(process.env.DATABASE_URL ?? "")) throw new Error("운영 DB 에는 돌리지 않는다")
-  const env = { ...process.env, OMNIS_COLLECT: "on", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT_RELATE: "gemini" }
-  const o = await collectMessage(arg("--id")!, { caller: fake(arg("--tag")!), env, skipBudget: true })
+  const relate = arg("--relate") ?? "gemini"
+  const env = { ...process.env, OMNIS_COLLECT: arg("--mode") ?? "on", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT_RELATE: relate }
+  const tag = arg("--tag")!
+  const o = await collectMessage(arg("--id")!, { caller: fake(tag), jev: fakeJev(tag, arg("--jev") ?? "ok"), env, skipBudget: true })
   console.log(JSON.stringify(o))
   await prisma.$disconnect()
 }

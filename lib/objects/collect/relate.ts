@@ -7,11 +7,15 @@
 import { isResultNotice } from "../classify/prompts"
 import { titleSimilarity } from "@/lib/record-proposals"
 
-export type RelateSwitch = "off" | "gemini"
+export type RelateSwitch = "off" | "gemini" | "jev"
 
-/** OMNIS_COLLECT_RELATE — gemini(기본) | off. off 면 C2 처럼 규칙(isSameEvent)만 쓴다 */
+/**
+ * OMNIS_COLLECT_RELATE — jev(기본, 2026-12-14 정우창 「제브로 바꿔줘」) | gemini | off. off 면 C2 처럼 규칙(isSameEvent)만 쓴다.
+ * jev: Vercel AI Gateway 의 typesafe-ai/jev-1.14.0(ZDR). 실패 · 시간 초과면 그 건만 Gemini 로 되돌아간다. 모르는 값은 jev
+ */
 export function relateSwitch(v: string | undefined = process.env.OMNIS_COLLECT_RELATE): RelateSwitch {
-  return (v ?? "").trim().toLowerCase() === "off" ? "off" : "gemini"
+  const s = (v ?? "").trim().toLowerCase()
+  return s === "off" || s === "gemini" ? s : "jev"
 }
 
 export type Relation = "same" | "fix" | "new"
@@ -83,6 +87,45 @@ export function relatePrompt(fact: { at: Date; task: string | null; text: string
     cands.map((c, i) => `${i + 1}. ${candidateLine(c)}`).join("\n")
   )
 }
+
+// ─── Jev(TypeSafe System One) — 한 번에 묻기를 고르기 하나로 ───
+// SAME · FIX · NEW + 번호를 선택지 2n+1 개로 편다: S1…Sn(i번과 같은 일) · F1…Fn(i번을 고침) · N(새 일).
+// 지시문은 Gemini 와 같은 RELATE_INSTRUCTIONS(결과 규칙 포함). 새 일은 마지막에 둔다(12/3 실험 — 첫 선택지 쏠림 회피).
+// 키를 「0」 으로 하면 JS 객체가 정수 키를 맨 앞으로 올려 마지막에 둘 수 없다 — 그래서 N
+
+export interface JevQuestion {
+  state: string
+  instructions: string
+  criteria: Record<string, string>
+}
+
+export function jevRelateQuestion(fact: { at: Date; task: string | null; text: string; title: string }, cands: readonly RelateCandidate[]): JevQuestion {
+  const when = new Date(fact.at.getTime() + 9 * 3600_000).toISOString().slice(0, 10)
+  const state = `새 정보: (${when}${fact.task ? `, 업무 「${fact.task}」` : ""}) ${fact.text.replace(/\s+/g, " ").slice(0, 600)} — 뽑은 사실: ${fact.title}`
+  const criteria: Record<string, string> = {}
+  cands.forEach((c, i) => {
+    criteria[`S${i + 1}`] = `SAME as existing item ${i + 1} (same event/fact, nothing contradicts it): ${candidateLine(c)}`
+  })
+  cands.forEach((c, i) => {
+    criteria[`F${i + 1}`] = `FIX of existing item ${i + 1} (same event/fact, but changes a value or cancels it): ${candidateLine(c)}`
+  })
+  criteria.N = "NEW: a different event/fact from every existing item (or a result announcement of an earlier one)."
+  return { state, instructions: RELATE_INSTRUCTIONS + " Pick exactly one option.", criteria }
+}
+
+/** Jev 의 고른 값 → 관계. 모르는 값 · 범위 밖 번호면 null(새 일로 다룬다 — parseRelate 와 같다) */
+export function parseJevRelate(choice: string, n: number): { rel: Relation; item: number | null } | null {
+  if (choice === "N") return { rel: "new", item: null }
+  const m = /^([SF])(\d+)$/.exec(choice)
+  if (!m) return null
+  const item = Number(m[2])
+  if (item < 1 || item > n) return null
+  return { rel: m[1] === "S" ? "same" : "fix", item }
+}
+
+/** 두 판정이 같은가 — dry 비교용. 새 일끼리는 번호를 보지 않는다 */
+export const sameVerdict = (a: { rel: Relation; item: number | null } | null, b: { rel: Relation; item: number | null } | null): boolean =>
+  (a?.rel ?? "new") === (b?.rel ?? "new") && ((a?.rel ?? "new") === "new" || a?.item === b?.item)
 
 /** 응답 해석 — 번호가 범위 밖이거나 모양이 틀리면 null(새 일로 다룬다) */
 export function parseRelate(text: string, n: number): { rel: Relation; item: number | null } | null {

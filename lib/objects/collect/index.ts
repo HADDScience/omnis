@@ -21,6 +21,7 @@ import { applyActions, writeRunLog } from "../classify/store"
 import { COLLECT_LIMIT_MS, CONTEXT, collectMode } from "./config"
 import { pickContext } from "./context"
 import { relateSwitch, type RelateCandidate } from "./relate"
+import { gatewayJev, JEV_MODEL, type JevCall } from "./jev"
 
 export { collectMode } from "./config"
 
@@ -123,7 +124,7 @@ async function loadRelatePool(now: Date): Promise<RelateCandidate[]> {
  */
 export async function collectMessage(
   messageId: string,
-  deps: { caller?: Caller; now?: Date; env?: Record<string, string | undefined>; skipBudget?: boolean } = {}
+  deps: { caller?: Caller; jev?: JevCall; now?: Date; env?: Record<string, string | undefined>; skipBudget?: boolean } = {}
 ): Promise<CollectOut> {
   const env = deps.env ?? (await flagEnv())
   const mode = collectMode(env.OMNIS_COLLECT)
@@ -167,11 +168,39 @@ export async function collectMessage(
   }
 
   // 관계 가리기(C3) — 켜져 있으면(기본 gemini) 규칙(isSameEvent) 대신 이미 있는 것과 견준다
-  const relatePool = relateSwitch(env.OMNIS_COLLECT_RELATE) === "gemini" ? await loadRelatePool(now) : undefined
-  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode, now, deadline, relatePool })
+  // 관계 가리기(C3) — 켜져 있으면(기본 jev) 규칙(isSameEvent) 대신 이미 있는 것과 견준다. jev 는 실패한 건만 Gemini 로
+  const relate = relateSwitch(env.OMNIS_COLLECT_RELATE)
+  const relatePool = relate !== "off" ? await loadRelatePool(now) : undefined
+  const relateJev = relate === "jev" ? recordedJev(deps.jev ?? gatewayJev()) : undefined
+  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode, now, deadline, relatePool, relateJev })
   const applied = mode === "on" ? await applyActions(res, runId) : null
   await writeRunLog(runId, res, applied, "collect", undefined, { label: "글마다", meta: { messageId: msg.id, context: context.map((m) => m.id) } })
   return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: res.seen }
+}
+
+/**
+ * Jev 비용도 시스템 몫으로 남긴다 — AiUsage feature classify.collect · userId 없음(글분류 시스템 월 상한 · 회사 월 누적에 들어간다).
+ * 기록이 실패해도 판정은 그대로 쓴다
+ */
+function recordedJev(call: JevCall): JevCall {
+  return async (q) => {
+    const out = await call(q)
+    await prisma.aiUsage
+      .create({
+        data: {
+          vendor: "typesafe",
+          model: JEV_MODEL,
+          feature: COLLECT_FEATURE,
+          inputTokens: out.inputTokens,
+          outputTokens: out.outputTokens,
+          costUsd: out.costUsd,
+          costKrw: out.costKrw,
+          userId: null,
+        },
+      })
+      .catch((err) => console.error("[collect] Jev 사용량 기록 실패", err))
+    return out
+  }
 }
 
 /** 라우트용 — off 면 아무것도 하지 않고, 오류는 기록만 한다 */
