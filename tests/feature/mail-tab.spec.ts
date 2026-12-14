@@ -111,7 +111,7 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
         const tab = await newPage
         await expect.poll(() => tab.url()).toBe("https://common.worksmobile.com/security-settings/app-password")
         await tab.close()
-        // 같은 클릭에서 동영상 PiP 로 웍스에서 할 1~4단계를 띄웠다(public/mail-steps/works-steps.mp4 반복 재생)
+        // 같은 클릭에서 동영상 PiP 로 웍스에서 할 단계(로그인~복사)를 띄웠다(public/mail-steps/works-steps.mp4 반복 재생)
         await expect
           .poll(() => page.evaluate(() => (document.pictureInPictureElement as HTMLElement | null)?.dataset.mailVideoPip ?? null))
           .toBe("standard")
@@ -122,11 +122,11 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
             return { src: v.currentSrc.endsWith("/mail-steps/works-steps.mp4"), playing: !v.paused && v.readyState >= 2, loop: v.loop, t: v.currentTime }
           })
         await expect.poll(async () => { const v = await video(); return v.src && v.playing && v.loop }).toBe(true)
-        // 손대지 않아도 단계가 넘어간다 — 1단계(0~3초) 뒤 2단계(3~6초, 앱 이름 「옴니스」)
-        await expect.poll(async () => (await video()).t, { timeout: 15_000 }).toBeLessThan(2.5)
-        await pipFrame(page, `${kind}-pip-1-create`)
-        await expect.poll(async () => { const t = (await video()).t; return t >= 3.5 && t < 6 }, { timeout: 15_000 }).toBe(true)
-        await pipFrame(page, `${kind}-pip-2-name`)
+        // 손대지 않아도 단계가 넘어간다 — 1단계 웍스 로그인(0~3초) … 3단계 앱 이름 「옴니스」(6~9초)
+        await expect.poll(async () => (await video()).t, { timeout: 20_000 }).toBeLessThan(2.5)
+        await pipFrame(page, `${kind}-pip-1-login`)
+        await expect.poll(async () => { const t = (await video()).t; return t >= 6.5 && t < 9 }, { timeout: 20_000 }).toBe(true)
+        await pipFrame(page, `${kind}-pip-3-name`)
         await expect(card.locator("[data-mail-guide] [data-mail-open-issuer]")).toHaveAttribute("target", "_blank")
       }
       const pip = pipOpened ? await pipOpened : null
@@ -141,8 +141,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
         await expect(card.locator("[data-mail-guide]")).toHaveCount(0)
       }
 
-      // 웍스에서 할 일 네 줄을 한눈에 — 「했어요」 로 넘기지 않는다. 앱 이름은 크게, 붙여넣기 칸은 처음부터 아래에
-      await expect(guide.locator("[data-mail-works-steps] li")).toHaveCount(4)
+      // 웍스에서 할 일(로그인~복사)을 한눈에 — 「했어요」 로 넘기지 않는다. 앱 이름은 크게, 붙여넣기 칸은 처음부터 아래에
+      await expect(guide.locator("[data-mail-works-steps] li")).toHaveCount(5)
       await expect(guide.locator("[data-mail-step-done]")).toHaveCount(0)
       await expect(guide.locator("[data-mail-app-name]")).toHaveText("옴니스")
       await expect(guide.locator("[data-mail-paste-form]")).toBeVisible()
@@ -156,7 +156,7 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
         await expect(guide).toHaveAttribute("data-returned", "", { timeout: 30_000 })
         await expect(guide.locator("[data-mail-works-steps]")).toHaveCount(0)
         await guide.locator("[data-mail-show-steps]").click()
-        await expect(guide.locator("[data-mail-works-steps] li")).toHaveCount(4)
+        await expect(guide.locator("[data-mail-works-steps] li")).toHaveCount(5)
       }
 
       // 돌아왔을 때 클립보드에 비밀번호 꼴의 값이 있으면 채워서 바로 연결 시험
@@ -299,7 +299,7 @@ test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safar
   expect(opened[0][2]).toContain("popup=yes")
   expect(Number(/width=(\d+)/.exec(opened[0][2])?.[1])).toBeGreaterThanOrEqual(1000)
   const guide = card.locator("[data-mail-guide]")
-  await expect(guide.locator("[data-mail-works-steps] li")).toHaveCount(4)
+  await expect(guide.locator("[data-mail-works-steps] li")).toHaveCount(5)
   await expect(card.locator("[data-mail-pip-note]")).toHaveCount(0)
   expect(pages).toBe(0)
   await shot(page, "pc-fallback-guide")

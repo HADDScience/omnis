@@ -92,7 +92,7 @@ interface GuideProps {
 }
 
 /**
- * 안내 카드 하나 — 웍스에서 할 일(1~4)을 한눈에, 그 아래 붙여 넣고 연결(5).
+ * 안내 카드 하나 — 웍스에서 할 일(로그인~복사)을 한눈에, 그 아래 붙여 넣고 연결.
  * 「했어요」 로 단계를 넘기지 않는다: 웍스에서 복사까지 끝내고 한 번만 돌아오면 된다.
  */
 function GuideCard(p: GuideProps) {
@@ -120,6 +120,7 @@ function GuideCard(p: GuideProps) {
                 <span className="w-4 shrink-0 font-bold text-primary">{i + 1}</span>
                 <span className={cn(s.id !== "name" && "font-medium")}>{s.id === "name" ? "앱 이름에" : s.title}</span>
               </span>
+              {s.id === "login" && <span className="ml-6 text-[12px] text-muted-foreground">이미 로그인돼 있으면 건너뜁니다</span>}
               {s.id === "name" && (
                 // 웍스에 직접 쳐야 해서 크게 보여 준다
                 <span className="ml-6 flex items-center gap-2">
@@ -164,7 +165,7 @@ function GuideCard(p: GuideProps) {
         }}
       >
         <h3 data-mail-step-title className="text-[15px] leading-snug font-bold">
-          <span className="mr-1.5 text-primary">5</span>
+          <span className="mr-1.5 text-primary">{WORKS_STEPS.length + 1}</span>
           돌아와서 붙여 넣고 연결
         </h3>
         <div className="flex flex-col gap-1">

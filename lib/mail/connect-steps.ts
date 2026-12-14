@@ -13,8 +13,11 @@ export const ISSUER_MIN_WIDTH = 1000
 export const PIP_SIZE = { width: 380, height: 600 } as const
 export const STATE_KEY = "omnis:mail-connect"
 
-export type StepId = "create" | "name" | "generate" | "copy" | "paste"
+export type StepId = "login" | "create" | "name" | "generate" | "copy" | "paste"
 export const STEPS: readonly { id: StepId; title: string }[] = [
+  // 폰 사파리는 웍스 앱과 로그인을 나눠 쓰지 않아 처음엔 웍스 로그인이 나온다. 웍스가 로그인 주소에
+  // accessUrl=외부 앱 비밀번호 화면을 스스로 붙여 보낸다(2026-12-14 실측: auth.worksmobile.com/login/login?accessUrl=…)
+  { id: "login", title: "웍스 로그인(처음 한 번)" },
   { id: "create", title: "「새 비밀번호 생성」 누르기" },
   { id: "name", title: `앱 이름에 「${MAIL_APP_NAME}」 넣기` },
   { id: "generate", title: "「비밀번호 생성」 누르기" },
@@ -22,7 +25,7 @@ export const STEPS: readonly { id: StepId; title: string }[] = [
   { id: "paste", title: "여기 붙여 넣고 연결" },
 ]
 export const LAST_STEP = STEPS.length - 1
-/** 웍스에서 하는 단계(1~4) — 사용자는 웍스에서 이것을 끝까지 하고 옴니스로 한 번만 돌아온다 */
+/** 웍스에서 하는 단계(로그인~복사) — 사용자는 웍스에서 이것을 끝까지 하고 옴니스로 한 번만 돌아온다 */
 export const WORKS_STEPS = STEPS.slice(0, LAST_STEP)
 
 /**
@@ -84,7 +87,7 @@ export function parseSaved(raw: string | null): Saved | null {
 }
 
 /**
- * 폰 PiP 안내 영상 — 웍스에서 할 1~4단계 그림을 perStep 초씩 이어 붙인 무음 mp4(scripts/mail-step-videos.ts 가 만든다).
+ * 폰 PiP 안내 영상 — 웍스에서 할 단계(로그인~복사) 그림을 perStep 초씩 이어 붙인 무음 mp4(scripts/mail-step-videos.ts 가 만든다).
  * 반복 재생해 사용자가 손대지 않아도 단계가 넘어간다.
  */
 export const STEP_VIDEO = { src: "/mail-steps/works-steps.mp4", perStep: 3 } as const

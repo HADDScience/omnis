@@ -1,7 +1,7 @@
 "use client"
 
 /**
- * 폰용 동영상 PiP 안내 — Document PiP 가 없는 폰에서, 웍스에서 할 1~4단계 그림을 담은 무음 mp4
+ * 폰용 동영상 PiP 안내 — Document PiP 가 없는 폰에서, 웍스에서 할 단계(로그인~복사) 그림을 담은 무음 mp4
  * (public/mail-steps/works-steps.mp4)를 <video> 로 반복 재생해 두고 PiP 로 띄운다.
  * 사용자는 웍스에서 이 작은 창을 보며 복사까지 끝내고 옴니스로 한 번만 돌아온다 — 단계는 영상이 저절로 넘긴다.
  * - canvas.captureStream 을 PiP 에 넣으면 아이폰에서 빈 창이 떠서(2026-12-14 정우창 실기기) 진짜 영상 파일로 바꿨다

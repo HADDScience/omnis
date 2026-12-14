@@ -1,5 +1,5 @@
 /**
- * 웍스에서 할 단계(1~4) 한 장을 canvas 에 그린다(640×360) — 폰 PiP 안내 영상(public/mail-steps/works-steps.mp4)의 그림.
+ * 웍스에서 할 단계(로그인~복사) 한 장을 canvas 에 그린다(640×360) — 폰 PiP 안내 영상(public/mail-steps/works-steps.mp4)의 그림.
  * scripts/mail-step-videos.ts 가 브라우저에서 이 함수를 그대로 돌려 PNG 를 만들고 ffmpeg 로 영상을 만든다.
  * 그래서 바깥 변수를 쓰지 않는다(함수 하나만 문자열로 옮겨도 돌아가게) — 단계 목록 · 앱 이름도 인자로 받는다.
  * 웍스 로고 · 화면 캡처는 쓰지 않고 버튼 모양만 흉내 낸다.
@@ -62,7 +62,15 @@ export function drawStepFrame(ctx: CanvasRenderingContext2D, step: number, steps
   ctx.fill()
   const cx = W / 2
   const cy = 207
-  if (cur.id === "create") {
+  if (cur.id === "login") {
+    // 웍스 로그인 화면을 흉내 — 이미 로그인돼 있으면 이 화면은 나오지 않는다
+    box(cx - 170, cy - 62, 340, 36, "#fff", "#c9ccd3")
+    text("아이디", cx - 150, cy - 43, "19px", "#9ca3af", "left")
+    box(cx - 170, cy - 18, 340, 36, "#fff", "#c9ccd3")
+    text("비밀번호", cx - 150, cy + 1, "19px", "#9ca3af", "left")
+    box(cx - 170, cy + 26, 340, 36, BLUE)
+    text("로그인", cx, cy + 45, "bold 21px", "#fff")
+  } else if (cur.id === "create") {
     box(cx - 160, cy - 34, 320, 68, "#fff", "#c9ccd3")
     text("+ 새 비밀번호 생성", cx, cy + 1, "bold 30px", "#111")
   } else if (cur.id === "name") {
@@ -78,5 +86,6 @@ export function drawStepFrame(ctx: CanvasRenderingContext2D, step: number, steps
     text("●●●● ●●●● ●●●●", cx - 30, cy + 1, "28px", "#6b7280")
     text("복사", cx + 140, cy + 1, "bold 26px", BLUE)
   }
-  text(step === last ? "복사했으면 옴니스로 돌아가 붙여 넣기" : "복사까지 하고 옴니스로 돌아가기", cx, 318, "bold 24px", "#374151")
+  const foot = cur.id === "login" ? "이미 로그인돼 있으면 건너뛰기" : step === last ? "복사했으면 옴니스로 돌아가 붙여 넣기" : "복사까지 하고 옴니스로 돌아가기"
+  text(foot, cx, 318, "bold 24px", "#374151")
 }
