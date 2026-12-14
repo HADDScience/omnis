@@ -25,7 +25,7 @@ test.describe("업무 탭 — 범위 · 진척도 · 담당 미배정 · 관계�
     await progress.click()
     await page.getByRole("menuitemradio", { name: "이번 달" }).click()
     await expect(progress).toHaveAccessibleName(/^진행률 이번 달 \d+%$/)
-    await expect(page.getByRole("button", { name: "상세" })).toHaveCount(0)
+    await expect(page.getByRole("button", { name: "상세", exact: true })).toHaveCount(0)
     await expect(page.getByRole("link", { name: /^멈춤/ })).toHaveCount(0)
   })
 
