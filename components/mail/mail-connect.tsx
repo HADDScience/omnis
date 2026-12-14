@@ -6,6 +6,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { Mail01Icon, LinkSquare02Icon, Copy01Icon, Tick02Icon, Add01Icon, ArrowLeft01Icon } from "@hugeicons/core-free-icons"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { PasswordInput } from "@/components/ui/password-input"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
@@ -205,9 +206,9 @@ function GuideCard(p: GuideProps) {
           <div className="flex flex-col gap-1">
             <Label htmlFor="mail-app-password" className="text-[12px] text-muted-foreground">외부 앱 비밀번호</Label>
             <div className="relative">
-              <Input
+              <PasswordInput
                 id="mail-app-password"
-                type="password"
+                label="외부 앱 비밀번호"
                 autoComplete="off"
                 value={p.password}
                 onChange={(e) => p.onPassword(e.target.value)}
@@ -222,7 +223,7 @@ function GuideCard(p: GuideProps) {
                 }}
                 aria-invalid={p.error ? true : undefined}
                 aria-describedby={p.error ? "mail-connect-error" : undefined}
-                className="h-[44px] rounded-xl pr-[100px] text-[14px]"
+                className="h-[44px] rounded-xl pr-[146px] text-[14px]"
               />
               <button
                 type="button"
@@ -231,7 +232,8 @@ function GuideCard(p: GuideProps) {
                 onPointerDown={(e) => e.preventDefault()}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => p.onPaste(p.win)}
-                className="absolute top-1/2 right-0.5 flex h-[44px] -translate-y-1/2 items-center px-1 disabled:opacity-50"
+                // 오른쪽 끝은 「비밀번호 보기」 눈 토글(44px) 자리
+                className="absolute top-1/2 right-[46px] flex h-[44px] -translate-y-1/2 items-center px-1 disabled:opacity-50"
               >
                 <span className="glass flex h-8 items-center rounded-full px-3.5 text-[13px] font-semibold text-primary">붙여넣기</span>
               </button>

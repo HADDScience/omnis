@@ -27,7 +27,7 @@ async function connect(scope: Locator, address: string, password: string) {
   const saved = guide.locator("[data-mail-address-saved]")
   if (await saved.isVisible()) await saved.getByRole("button", { name: "바꾸기" }).click()
   await guide.getByLabel("메일 주소").fill(address)
-  await guide.getByLabel("외부 앱 비밀번호").fill(password)
+  await guide.getByLabel("외부 앱 비밀번호", { exact: true }).fill(password)
   await guide.getByRole("button", { name: "연결", exact: true }).click()
 }
 
@@ -132,7 +132,20 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await page.evaluate(() => navigator.clipboard.writeText("Wr0ngPassw0rd"))
       await view.evaluate(() => window.dispatchEvent(new Event("focus")))
       await expect(guide).toHaveAttribute("data-step", "paste")
-      await expect(guide.getByLabel("외부 앱 비밀번호")).toHaveValue("Wr0ngPassw0rd")
+      await expect(guide.getByLabel("외부 앱 비밀번호", { exact: true })).toHaveValue("Wr0ngPassw0rd")
+      // 「비밀번호 보기」 — 공용 PasswordInput 의 눈 토글(붙여넣기 단추와 겹치지 않는다)
+      const pw = guide.getByLabel("외부 앱 비밀번호", { exact: true })
+      const eye = guide.locator('button[aria-controls="mail-app-password"]')
+      await expect(eye).toHaveAttribute("aria-pressed", "false")
+      await expect(pw).toHaveAttribute("type", "password")
+      await eye.click()
+      await expect(pw).toHaveAttribute("type", "text")
+      await expect(eye).toHaveAttribute("aria-label", "외부 앱 비밀번호 숨기기")
+      const [eb, pb] = [await eye.boundingBox(), await guide.locator("[data-mail-paste]").boundingBox()]
+      expect(eb!.width).toBeGreaterThanOrEqual(44)
+      expect(pb!.x + pb!.width).toBeLessThanOrEqual(eb!.x + 1)
+      await eye.click()
+      await expect(pw).toHaveAttribute("type", "password")
       await shot(view, `${kind}-1d-step-paste`)
 
       // 실패 이유 — 비밀번호 틀림 · IMAP 꺼짐 · 연결 실패
@@ -143,7 +156,7 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await connect(scope, LEAD, "mock-down")
       await expect(guide.getByRole("alert")).toHaveText("웍스 메일 서버에 연결하지 못했습니다")
       expect(await prisma.mailAccount.count({ where: { address: LEAD } })).toBe(0)
-      await guide.getByLabel("외부 앱 비밀번호").fill("")
+      await guide.getByLabel("외부 앱 비밀번호", { exact: true }).fill("")
 
       // 붙여넣기 단추 — 클립보드를 읽어 바로 연결 시험. 연결되면 안내 창은 닫히고 원래 창은 메일 목록
       await page.evaluate(() => navigator.clipboard.writeText("mock-ok"))
