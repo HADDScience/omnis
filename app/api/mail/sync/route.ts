@@ -1,0 +1,29 @@
+import { NextResponse } from "next/server"
+import { apiError } from "@/lib/api"
+import { mailUser } from "@/lib/mail/guard"
+import { syncMail } from "@/lib/mail/service"
+import { classifyError } from "@/lib/mail/transport"
+
+export const runtime = "nodejs"
+export const maxDuration = 60
+
+/**
+ * 받은함 · 보낸함에서 새 메일을 가져온다(읽음 표시는 그대로). 한 번에 다 받지 않는다 —
+ * { added, remaining } 를 돌려주고, 화면은 remaining 이 0 이 될 때까지 다시 부른다.
+ */
+export async function POST() {
+  const me = await mailUser()
+  if (!me) return apiError(404, "찾을 수 없습니다")
+  try {
+    return NextResponse.json(await syncMail(me.id))
+  } catch (e) {
+    const r = classifyError(e)
+    const message =
+      r.reason === "auth"
+        ? "웍스 앱 비밀번호가 바뀌었거나 지워졌습니다. 연결을 끊고 다시 연결해 주세요"
+        : r.reason === "imap-off"
+          ? "웍스 메일의 IMAP/SMTP 사용이 꺼져 있습니다"
+          : "웍스 메일 서버에 연결하지 못했습니다"
+    return apiError(502, message, r.detail)
+  }
+}

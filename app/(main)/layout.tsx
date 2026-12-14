@@ -1,4 +1,5 @@
 import { Suspense } from "react"
+import { mailAllowed } from "@/lib/mail/access-server"
 import { authWithIntern } from "@/lib/auth"
 import { headers } from "next/headers"
 import { BASE_PATH } from "@/lib/base-path"
@@ -72,6 +73,8 @@ async function MainShell({
   // 관리자가 정해 준 비밀번호를 쓰는 동안에는 바꾸라고 권한다. 막지는 않는다(2026-11-06 핫픽스).
   // 「나중에」 7일 동안은 안내만 숨기고 마이 진입점의 경고 점은 남긴다(2026-11-11, lib/password-notice.ts)
   const password = await passwordNoticeFor(session.user.id as string)
+  // 메일 탭 대상(mail.users) — 아니면 nav 의 「채팅」 칸이 메일로 바뀌지 않는다
+  const mail = await mailAllowed(session.user.id as string)
   // 로그인 코드로 들어왔으면 새 비밀번호부터 — 건너뛰기 없음(lib/login-code.ts)
   if (password.mustSet) redirect("/account/password")
 
@@ -82,7 +85,7 @@ async function MainShell({
       <PwaRegister />
       <PushPresence />
       <SessionExpiryWatch />
-      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern}>
+      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern} userId={session.user.id as string} mail={mail}>
         <RightPanelProvider userId={session.user.id as string}>
         <OnboardingProvider key={session.user.id} survey={await surveyAllowedNow(session.user.id)} currentVersion={onboardingCurrent} initialState={{
           onboardingVideoSeenAt: onboarding.onboardingVideoSeenAt?.toISOString() ?? null,

@@ -7,6 +7,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import {
   Archive02Icon,
   ArrowLeft01Icon,
+  ArrowDown01Icon,
   ArrowLeftDoubleIcon,
   ArrowRightDoubleIcon,
   BubbleChatIcon,
@@ -33,6 +34,11 @@ import { activeArchiveKey } from "@/lib/archive-tabs"
 import { useArchiveEntry, useArchiveSlots } from "@/hooks/use-archive-slots"
 import { ArchiveTabs, NavPill } from "./archive-tab-bar"
 import { useNavCollapse } from "./nav-collapse"
+import { ChatMailMenu, SIDE_HREF, SIDE_ICON, SIDE_LABEL, UnreadDot, useChatMailSide, type ChatMailSide } from "./chat-mail-nav"
+import { atSideRoot } from "@/lib/chat-mail-side"
+
+/** 폰에서 이만큼 누르고 있으면 채팅 · 메일 메뉴 */
+const LONG_PRESS_MS = 450
 
 /**
  * 채팅 화면(홈)이 들어오기 전에는 채팅 탭이 오른쪽 채팅 패널을 열었다 — 「전체」 팀 채팅이 거기 있다.
@@ -57,7 +63,7 @@ type Tab = {
 const TABS: readonly Tab[] = [
   // `/` 는 /chat 으로 보내기만 한다(app/page.tsx 는 셸 밖 랜딩) — 누를 때마다 한 번 더 돌지 않게 /chat 으로 바로 간다.
   // 방 주소(/chat/[roomId] · /chat/task/[taskId] · /chat/new)는 접두사 /chat 이 켠다
-  { key: "chat", href: "/chat", label: "채팅", match: ["/chat"], onboarding: "ai" },
+  { key: "chat", href: "/chat", label: "채팅", match: ["/chat", "/mail"], onboarding: "ai" },
   { key: "tasks", href: "/tasks", label: "업무", match: ["/tasks"], onboarding: "tasks" },
   { key: "calendar", href: "/calendar", label: "캘린더", match: ["/calendar"], onboarding: "calendar" },
   // 아카이브 = 회사가 가진 것: 지식 카드 · 국가과제 · 인증 · 시놀로지 NAS · 지식재산권 · 고객·견적 · 회의록(lib/archive-tabs.ts)
@@ -110,6 +116,8 @@ export function FloatingNav() {
   const scrolled = useMainScrolled()
   // 알림 종은 PC 에서는 nav, 폰에서는 페이지 헤더에 하나만 둔다 — 둘 다 그리면 알림을 두 번씩 불러온다
   const isMdUp = useMediaQuery(NAV_DESKTOP_QUERY)
+  // 「채팅」 칸이 채팅 · 메일 중 어느 쪽인가 — 두 막대(PC · 폰)가 같은 값을 쓴다(점 확인도 한 번만)
+  const chatSide = useChatMailSide()
 
   // 누른 탭을 바로 켠다. 주소(pathname)는 새 화면이 다 그려진 뒤에야 바뀌어서, 그것만 보면 업무 보드처럼
   // 무거운 화면으로 갈 때 알약이 옛 탭에 한참 머물렀다. 주소가 바뀌면(도착하면) 누른 표시는 내려놓는다
@@ -229,7 +237,7 @@ export function FloatingNav() {
         aria-label="주 메뉴"
         className="fixed left-1/2 top-[calc(var(--demo-banner-height,0px)+0.25rem)] z-[var(--z-nav)] hidden w-[var(--nav-w)] -translate-x-1/2 items-center gap-1.5 md:flex"
       >
-        <TabCapsule variant="top" activeKey={activeKey} onSelect={select} archiveHref={archiveHref} />
+        <TabCapsule variant="top" activeKey={activeKey} onSelect={select} archiveHref={archiveHref} chatSide={chatSide} />
         <div className={cn(CIRCLE, "[&_button]:size-10 [&_button]:rounded-full")}>
           {isMdUp && <NotificationBell />}
         </div>
@@ -297,6 +305,7 @@ export function FloatingNav() {
           activeKey={activeKey}
           onSelect={select}
           archiveHref={archiveHref}
+          chatSide={chatSide}
           archive={
             archiveMode ? (
               <ArchiveTabs slots={archiveSlots} active={activeArchiveKey(pathname)} onSave={(next) => void saveArchiveSlots(next)} />
@@ -389,6 +398,7 @@ function TabCapsule({
   onSelect,
   archive = null,
   archiveHref,
+  chatSide,
 }: {
   variant: "top" | "bottom"
   activeKey: string | null
@@ -401,6 +411,8 @@ function TabCapsule({
   archive?: React.ReactNode
   /** 아카이브 탭이 갈 곳(useArchiveEntry) — TABS 의 /omnis 대신 */
   archiveHref?: string
+  /** 「채팅」 칸이 가리키는 쪽(채팅 · 메일) */
+  chatSide: ChatMailSide
 }) {
   const rightPanel = useRightPanel()
   const { intern } = useCurrentUser()
@@ -410,6 +422,45 @@ function TabCapsule({
   const capsule = useRef<HTMLDivElement>(null)
   const tabs = useRef(new Map<string, HTMLElement>())
   const [pill, setPill] = useState<{ x: number; w: number } | null>(null)
+
+  // 채팅 · 메일 메뉴. 열기: 폰은 길게 누르기 · 목록 맨 위에서 한 번 더 누르기, PC 는 ▾ · 우클릭(길게 누르기도)
+  // 메뉴가 붙을 자리(누른 칸 · ▾). null 이면 닫힘
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null)
+  const menuOpen = !!menuAt
+  const closeMenu = useCallback(() => setMenuAt(null), [])
+  const longPress = useRef<{ timer: ReturnType<typeof setTimeout> | null; x: number; y: number; fired: boolean }>({ timer: null, x: 0, y: 0, fired: false })
+  const pathnameNow = usePathname()
+  useEffect(() => setMenuAt(null), [pathnameNow])
+  const cancelPress = () => {
+    if (longPress.current.timer) clearTimeout(longPress.current.timer)
+    longPress.current.timer = null
+  }
+  const sideHandlers = chatSide.enabled
+    ? {
+        onContextMenu: (e: React.MouseEvent<HTMLElement>) => {
+          e.preventDefault()
+          cancelPress()
+          setMenuAt(e.currentTarget)
+        },
+        onPointerDown: (e: React.PointerEvent<HTMLElement>) => {
+          if (e.button !== 0) return
+          const el = e.currentTarget
+          longPress.current = { timer: null, x: e.clientX, y: e.clientY, fired: false }
+          longPress.current.timer = setTimeout(() => {
+            longPress.current.fired = true
+            longPress.current.timer = null
+            tapHaptic()
+            setMenuAt(el)
+          }, LONG_PRESS_MS)
+        },
+        onPointerMove: (e: React.PointerEvent) => {
+          if (Math.abs(e.clientX - longPress.current.x) + Math.abs(e.clientY - longPress.current.y) > 10) cancelPress()
+        },
+        onPointerUp: cancelPress,
+        onPointerCancel: cancelPress,
+        onPointerLeave: cancelPress,
+      }
+    : null
 
   const archiveOn = !!archive
   // 폰 막대는 재지 않는다 — 알약이 Motion layoutId(nav-pill)로 탭 사이를 스프링으로 옮겨 간다
@@ -437,9 +488,15 @@ function TabCapsule({
         const active = tab.key === activeKey
         // 채팅 화면이 없는 동안의 채팅 탭은 이동이 아니라 패널 여닫기다
         const panelTab = tab.key === "chat" && !CHAT_HOME_READY
+        const sideTab = tab.key === "chat" && chatSide.enabled
+        const other = chatSide.side === "chat" ? "mail" : "chat"
         const icon = (
-          <HugeiconsIcon icon={ICONS[tab.key as keyof typeof ICONS]} size={variant === "top" ? 16 : 20} aria-hidden />
+          <span className="relative flex">
+            <HugeiconsIcon icon={sideTab ? SIDE_ICON[chatSide.side] : ICONS[tab.key as keyof typeof ICONS]} size={variant === "top" ? 16 : 20} aria-hidden />
+            {sideTab && chatSide.unread[other] && <UnreadDot />}
+          </span>
         )
+        const tabLabel = sideTab ? SIDE_LABEL[chatSide.side] : tab.label
         const className = cn(
           "relative z-[1] flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
           // PC 는 CSS 눌림, 폰은 Motion 눌림(whileTap · 스프링)
@@ -450,6 +507,8 @@ function TabCapsule({
               cn("h-8 w-10 shrink-0 gap-1.5 text-[12.5px]", !folded && "lg:w-[5.75rem]")
             : "touch-target min-w-0 flex-1 flex-col gap-0.5 rounded-[20px] py-1.5 text-[10.5px]",
           active ? "font-semibold text-foreground" : "text-muted-foreground hover:text-foreground",
+          // 길게 누르기가 iOS 링크 미리보기 · 글자 선택으로 새지 않게
+          sideTab && "select-none [-webkit-touch-callout:none]",
           // 재기 전에는 현재 탭이 직접 알약을 입는다
           !bottom && active && !pill && "glass-pill"
         )
@@ -460,9 +519,20 @@ function TabCapsule({
               variant === "top" ? (folded ? "sr-only" : "sr-only lg:not-sr-only") : "max-[319px]:sr-only"
             )}
           >
-            {tab.label}
+            {tabLabel}
           </span>
         )
+        const tabHref = sideTab
+          ? chatSide.side === "mail"
+            ? SIDE_HREF.mail
+            : variant === "top"
+              ? chatTabHref(rightPanel.open, rightPanel.lastRoom)
+              : SIDE_HREF.chat
+          : tab.key === "chat" && variant === "top"
+            ? chatTabHref(rightPanel.open, rightPanel.lastRoom)
+            : tab.key === "archive" && archiveHref
+              ? archiveHref
+              : tab.href
         const ref = (el: HTMLElement | null) => {
           if (el) tabs.current.set(tab.key, el)
           else tabs.current.delete(tab.key)
@@ -487,24 +557,41 @@ function TabCapsule({
             </motion.button>
           )
         }
-        return (
+        const link = (
           <MotionLink
             key={tab.key}
             ref={ref}
             whileTap={bottom ? { scale: PRESS_SCALE } : undefined}
             // PC 에서 오른쪽 패널을 연 채 「채팅」 을 누르면 패널에서 보던 방을 본문에 연다 — 패널은 채팅 화면에 들어가며 닫힌다(right-panel.tsx).
             // 아래 nav(폰)에는 패널이 없다
-            href={tab.key === "chat" && variant === "top" ? chatTabHref(rightPanel.open, rightPanel.lastRoom) : tab.key === "archive" && archiveHref ? archiveHref : tab.href}
+            href={tabHref}
             data-onboarding={tab.onboarding}
+            data-nav-side={sideTab ? chatSide.side : undefined}
             aria-current={active ? "page" : undefined}
+            aria-haspopup={sideTab ? "menu" : undefined}
+            aria-expanded={sideTab ? menuOpen : undefined}
+            {...(sideTab ? sideHandlers : {})}
             onClick={(e) => {
+              // 길게 눌러 메뉴를 띄운 손가락이 떨어질 때의 클릭은 이동이 아니다
+              if (sideTab && longPress.current.fired) {
+                longPress.current.fired = false
+                e.preventDefault()
+                return
+              }
               // 새 탭·새 창으로 여는 클릭은 이 화면을 떠나지 않는다
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
+              // 폰: 목록 맨 위에서 이 칸을 다시 누르면 — 지금은 아무 일도 없는 자리다 — 채팅 · 메일 메뉴.
+              // 방 · 스레드 안에서 다시 누르면 지금처럼 목록으로 돌아간다
+              if (sideTab && bottom && active && atSideRoot(pathnameNow, window.location.search)) {
+                e.preventDefault()
+                setMenuAt(menuAt ? null : e.currentTarget)
+                return
+              }
               // 탭을 옮길 때만 — 켜진 탭을 다시 누르는 것은 전환이 아니다
               if (variant === "bottom" && !active) tapHaptic()
-              onSelect(tab.key, tab.key === "archive" && archiveHref ? archiveHref : tab.href)
+              onSelect(tab.key, tabHref)
             }}
-            title={variant === "top" ? tab.label : undefined}
+            title={variant === "top" ? tabLabel : undefined}
             className={className}
           >
             {bottom && active && <NavPill />}
@@ -512,6 +599,24 @@ function TabCapsule({
             {label}
             <LinkPendingMark />
           </MotionLink>
+        )
+        if (!sideTab || bottom) return link
+        // PC: 칸 옆의 작은 ▾ — 칸은 이동, ▾ 는 채팅 · 메일 고르기
+        return (
+          <span key={tab.key} className="contents">
+            {link}
+            <button
+              type="button"
+              data-nav-side-menu
+              aria-label="채팅 · 메일 고르기"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              onClick={(e) => setMenuAt(menuAt ? null : e.currentTarget)}
+              className="relative z-[1] -ml-1 flex h-8 w-4 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            >
+              <HugeiconsIcon icon={ArrowDown01Icon} size={12} aria-hidden />
+            </button>
+          </span>
         )
       })
 
@@ -526,6 +631,7 @@ function TabCapsule({
           />
         )}
         {mainTabs}
+        {menuAt && <ChatMailMenu anchor={menuAt} placement="below" state={chatSide} onClose={closeMenu} onPick={(_, href) => onSelect("chat", href)} />}
         {/* 접기 · 펼치기 — lg 부터(그 아래는 원래 아이콘만이라 접을 것이 없다). 캡슐 안 끝의 작은 칸이라 유리는 그대로다 */}
         <button
           type="button"
@@ -571,6 +677,7 @@ function TabCapsule({
           </motion.div>
         )}
       </AnimatePresence>
+      {menuAt && !archive && <ChatMailMenu anchor={menuAt} placement="above" state={chatSide} onClose={closeMenu} onPick={(_, href) => onSelect("chat", href)} />}
     </motion.div>
   )
 }

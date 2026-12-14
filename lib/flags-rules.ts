@@ -56,6 +56,8 @@ export const FLAG_DEFS: readonly FlagDef[] = [
 export const PEOPLE_DEFS: readonly PeopleDef[] = [
   { key: "proactive.users", label: "옴니스가 먼저 묻는 사람", env: null, allowAll: false },
   { key: "ai_survey.users", label: "AI 활용 설문 대상", env: "AI_SURVEY_ALLOW_USER_IDS", allowAll: true },
+  // 메일 탭(웍스 메일) — 처음엔 정우창만(운영 env 에 그 id). 전원 공개는 "*"
+  { key: "mail.users", label: "메일 탭을 쓰는 사람", env: "MAIL_ALLOW_USER_IDS", allowAll: true },
 ]
 
 /** Global Config 항목 이름(키 규칙 ^[\w-]+$) */

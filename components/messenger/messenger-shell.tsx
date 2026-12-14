@@ -33,7 +33,7 @@ export { useChatUserId, useRoomListReload, useRoomSurfaceReady, useStartRoomEntr
  * 폰의 제목 줄(「채팅」)은 목록(RoomList)이 그린다(2026-11-05). PC 는 제목줄을 두지 않는다(2026-10-29 작업지시자). 다만 PC 의 떠 있는 nav 는 화면 위 가운데에 겹쳐 뜨므로
  * (--nav-offset-top 이 PC 에서 0) 그 높이만큼은 위를 비운다 — 안 비우면 nav 가 목록 칩 줄과 대화 머리를 덮는다.
  */
-export function MessengerShell({ children, userId }: { children: ReactNode; userId: string }) {
+export function MessengerShell({ children, userId, mail = false }: { children: ReactNode; userId: string; mail?: boolean }) {
   const pathname = usePathname()
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((v) => v + 1), [])
@@ -86,7 +86,7 @@ export function MessengerShell({ children, userId }: { children: ReactNode; user
               atList ? "flex" : "hidden",
             )}
           >
-            <RoomList version={version} userId={userId} />
+            <RoomList version={version} userId={userId} mailSwitch={mail} />
             {/* PC 의 새 대화 — 폰은 제목 줄 아이콘이 같은 메뉴를 연다. 모양은 nav 의 리퀴드 글래스(.glass) */}
             <NewChatMenu
               data-new-chat-fab
