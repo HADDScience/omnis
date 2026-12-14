@@ -1,0 +1,52 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { canUsePip, issuerTarget, looksLikeAppPassword, parseSaved, LAST_STEP, STEPS } from "./connect-steps"
+
+const media = (matches: boolean) => () => ({ matches })
+
+test("안내 창 — Chrome · Edge 데스크톱(넓은 화면 · documentPictureInPicture)만", () => {
+  const pip = {}
+  assert.equal(canUsePip({ documentPictureInPicture: pip, isSecureContext: true, matchMedia: media(true) }), true)
+  // Safari · Firefox — API 없음
+  assert.equal(canUsePip({ isSecureContext: true, matchMedia: media(true) }), false)
+  // 폰 · 좁은 화면
+  assert.equal(canUsePip({ documentPictureInPicture: pip, isSecureContext: true, matchMedia: media(false) }), false)
+  // http 운영 주소 같은 보안 컨텍스트 밖
+  assert.equal(canUsePip({ documentPictureInPicture: pip, isSecureContext: false, matchMedia: media(true) }), false)
+  assert.equal(canUsePip({ documentPictureInPicture: pip }), false)
+})
+
+test("웍스 화면 — 폰 · 좁은 화면은 새 탭, PC 는 오른쪽에 1000px 이상 팝업", () => {
+  assert.deepEqual(issuerTarget(false, { availWidth: 1920, availHeight: 1080 }), { kind: "tab" })
+  assert.deepEqual(issuerTarget(true, { availWidth: 900, availHeight: 700 }), { kind: "tab" })
+  const pc = issuerTarget(true, { availWidth: 1440, availHeight: 900, availLeft: 0, availTop: 25 })
+  assert.equal(pc.kind, "popup")
+  const f = pc.kind === "popup" ? pc.features : ""
+  const n = (k: string) => Number(new RegExp(`${k}=(\\d+)`).exec(f)?.[1])
+  assert.ok(n("width") >= 1000)
+  assert.equal(n("left") + n("width"), 1440) // 오른쪽 끝에 붙인다
+  assert.equal(n("top"), 45)
+  // 큰 화면에서도 1100 을 넘지 않는다
+  const big = issuerTarget(true, { availWidth: 2560, availHeight: 1400 })
+  assert.match(big.kind === "popup" ? big.features : "", /width=1100/)
+  // 두 번째 모니터(availLeft) 기준
+  const second = issuerTarget(true, { availWidth: 1920, availHeight: 1080, availLeft: 1440 })
+  assert.match(second.kind === "popup" ? second.features : "", /left=2260/)
+})
+
+test("클립보드 값이 외부 앱 비밀번호처럼 보이는가", () => {
+  for (const ok of ["Ab12Cd34Ef56", "abcdEFGHijkl", "x7#k9!qz", "A".repeat(64)]) assert.equal(looksLikeAppPassword(ok), true, ok)
+  for (const no of [null, undefined, "", "옴니스", "short", "has space here", "me@haddscience.com", "https://common.worksmobile.com", "비밀번호비밀번호12", "A".repeat(65)]) {
+    assert.equal(looksLikeAppPassword(no), false, String(no))
+  }
+  assert.equal(looksLikeAppPassword("  Ab12Cd34Ef56\n"), true) // 앞뒤 공백은 지운다
+})
+
+test("이어하기 저장값 — 범위 밖 · 깨진 값은 버린다", () => {
+  assert.equal(STEPS.length, 5)
+  assert.deepEqual(parseSaved(JSON.stringify({ step: 2, address: "a@b.c", copied: true })), { step: 2, address: "a@b.c", copied: true })
+  assert.deepEqual(parseSaved(JSON.stringify({ step: LAST_STEP })), { step: LAST_STEP, address: "", copied: false })
+  for (const bad of [null, "", "{", JSON.stringify({ step: -1 }), JSON.stringify({ step: LAST_STEP + 1 }), JSON.stringify({ step: 1.5 }), JSON.stringify({ step: "2" })]) {
+    assert.equal(parseSaved(bad), null, String(bad))
+  }
+})

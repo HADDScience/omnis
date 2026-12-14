@@ -3,7 +3,7 @@
  * 실제 웍스에는 접속 · 발송하지 않는다. SHOT_DIR 을 주면 화면을 PC · 폰으로 찍는다.
  */
 import path from "node:path"
-import { expect, test, type Page } from "@playwright/test"
+import { expect, test, type Locator, type Page } from "@playwright/test"
 import { PrismaClient } from "../../generated/prisma/client"
 import { login } from "./_setup"
 
@@ -20,11 +20,22 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: path.join(shots, `${name}.png`) })
 }
 
-async function connect(page: Page, address: string, password: string) {
-  const card = page.locator("[data-mail-connect]")
-  await card.getByLabel("메일 주소").fill(address)
-  await card.getByLabel("외부 앱 비밀번호").fill(password)
-  await card.getByRole("button", { name: "연결" }).click()
+/** 마지막 단계 카드에서 주소 · 비밀번호를 넣고 연결 */
+async function connect(scope: Locator, address: string, password: string) {
+  const guide = scope.locator("[data-mail-guide]")
+  await guide.getByLabel("메일 주소").fill(address)
+  await guide.getByLabel("외부 앱 비밀번호").fill(password)
+  await guide.getByRole("button", { name: "연결", exact: true }).click()
+}
+
+/** 웍스 화면은 실제로 열지 않는다 — window.open 인자만 남기고 팝업 손잡이 흉내를 돌려준다 */
+function stubWorksOpen() {
+  const w = window as unknown as { __opened: unknown[][] }
+  w.__opened = []
+  window.open = (...args: unknown[]) => {
+    w.__opened.push(args)
+    return { close() {}, opener: null } as unknown as Window
+  }
 }
 
 test.describe.configure({ mode: "serial" })
@@ -49,27 +60,18 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(sw.getByRole("link", { name: "메일" })).toHaveAttribute("href", "/mail")
       // dev 서버는 메일 API · 화면을 처음 열 때 컴파일한다 — 먼저 데워 둔다
       expect((await page.request.get("/api/mail", { timeout: 90_000 })).status()).toBe(200)
-      // 웍스 화면은 실제로 열지 않는다 — window.open 인자만 남긴다
-      await page.addInitScript(() => {
-        const w = window as unknown as { __opened: unknown[][] }
-        w.__opened = []
-        window.open = (...args: unknown[]) => {
-          w.__opened.push(args)
-          return null
-        }
-      })
+      await page.addInitScript(stubWorksOpen)
       await page.context().grantPermissions(["clipboard-read", "clipboard-write"])
       await page.goto("/mail")
       const card = page.locator("[data-mail-connect]")
-      const steps = card.locator("[data-mail-steps] li")
-      const current = card.locator('[data-mail-steps] li[aria-current="step"]')
-      await expect(card.getByRole("button", { name: "웍스 비밀번호 화면 열기" })).toBeVisible({ timeout: 30_000 })
-      await expect(steps).toHaveCount(5)
-      await expect(current).toHaveAttribute("data-mail-step", "1")
+      // 처음엔 「웍스 메일 연결」 단추 하나 — 단계 안내는 누른 뒤부터
+      await expect(card.locator("[data-mail-start]")).toBeVisible({ timeout: 30_000 })
+      await expect(card.locator("[data-mail-guide]")).toHaveCount(0)
       await shot(page, `${kind}-1-connect`)
 
-      // 1 웍스 화면 열기 — PC 는 잘리지 않는 폭(1000 이상)의 팝업, 폰은 새 탭
-      await card.getByRole("button", { name: "웍스 비밀번호 화면 열기" }).click()
+      // 안내 창(Document PiP)은 Chrome · Edge 데스크톱만 — PC 는 안내 창, 폰은 이 창 안의 단계 카드
+      const pipOpened = kind === "pc" ? page.context().waitForEvent("page") : null
+      await card.locator("[data-mail-start]").click()
       const opened = await page.evaluate(() => (window as unknown as { __opened: string[][] }).__opened)
       expect(opened).toHaveLength(1)
       expect(opened[0][0]).toBe("https://common.worksmobile.com/security-settings/app-password")
@@ -79,34 +81,60 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       } else {
         expect(opened[0][1]).toBe("_blank")
       }
-      await expect(current).toHaveAttribute("data-mail-step", "2")
-      // 2 앱 이름 복사
-      await card.locator("[data-mail-copy-name]").click()
+      const pip = pipOpened ? await pipOpened : null
+      const view = pip ?? page // 단계 카드가 있는 창
+      const scope = pip ? pip.locator("body") : card
+      const guide = scope.locator("[data-mail-guide]")
+      if (pip) {
+        // 헤드리스는 안내 창 크기를 따르지 않는다 — 실제 크기(360×420)로 맞춰 찍는다
+        await pip.setViewportSize({ width: 360, height: 420 })
+        await expect(card.locator("[data-mail-pip-note]")).toBeVisible()
+        await shot(page, `${kind}-1a-pip-note`)
+        await expect(card.locator("[data-mail-guide]")).toHaveCount(0)
+      }
+
+      // 한 번에 한 단계 — 진행 점 · 「했어요」 · 끝낸 단계는 체크만
+      await expect(guide).toHaveAttribute("data-step", "create")
+      await expect(guide.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "1")
+      await expect(guide.locator("[data-mail-step-picture]")).toBeVisible()
+      await shot(view, `${kind}-1b-step-create`)
+      await guide.locator("[data-mail-step-done]").click()
+      await expect(guide).toHaveAttribute("data-step", "name")
+      await guide.locator("[data-mail-copy-name]").click()
       expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("옴니스")
-      await expect(current.first()).toHaveAttribute("data-mail-step", "3")
-      // 웍스에서 돌아오면 5단계 · 붙여넣기 단추
-      await page.evaluate(() => window.dispatchEvent(new Event("focus")))
-      await expect(current).toHaveAttribute("data-mail-step", "5")
-      await expect(card.locator("[data-mail-paste]")).toBeVisible()
-      // 폰은 새 탭에서 돌아올 때 페이지가 다시 읽힐 수 있다 — 같은 단계가 남는다
-      await page.reload()
-      await expect(current).toHaveAttribute("data-mail-step", "5", { timeout: 30_000 })
-      await expect(card.locator("[data-mail-paste]")).toBeVisible()
-      await shot(page, `${kind}-1b-steps`)
+      await expect(guide.locator("[data-mail-steps-done] li")).toHaveCount(1)
+      await shot(view, `${kind}-1c-step-name`)
+      await guide.locator("[data-mail-step-done]").click()
+      await expect(guide).toHaveAttribute("data-step", "generate")
+      if (!pip) {
+        // 폰은 새 탭에서 돌아올 때 페이지가 다시 읽힐 수 있다 — 같은 단계에서 잇는다
+        await page.reload()
+        await expect(guide).toHaveAttribute("data-step", "generate", { timeout: 30_000 })
+      }
+      await guide.locator("[data-mail-step-done]").click()
+      await expect(guide).toHaveAttribute("data-step", "copy")
+
+      // 돌아왔을 때 클립보드에 비밀번호 꼴의 값이 있으면 마지막 단계로 건너뛴다
+      await page.evaluate(() => navigator.clipboard.writeText("Wr0ngPassw0rd"))
+      await view.evaluate(() => window.dispatchEvent(new Event("focus")))
+      await expect(guide).toHaveAttribute("data-step", "paste")
+      await expect(guide.getByLabel("외부 앱 비밀번호")).toHaveValue("Wr0ngPassw0rd")
+      await shot(view, `${kind}-1d-step-paste`)
 
       // 실패 이유 — 비밀번호 틀림 · IMAP 꺼짐 · 연결 실패
-      await connect(page, LEAD, "틀린-비밀번호")
-      await expect(card.getByRole("alert")).toHaveText("비밀번호가 맞지 않습니다", { timeout: 60_000 }) // 메일 API 첫 컴파일
-      await connect(page, LEAD, "mock-imap-off")
-      await expect(card.getByRole("alert")).toHaveText("웍스 메일의 IMAP/SMTP 사용이 꺼져 있습니다")
-      await connect(page, LEAD, "mock-down")
-      await expect(card.getByRole("alert")).toHaveText("웍스 메일 서버에 연결하지 못했습니다")
+      await connect(scope, LEAD, "틀린-비밀번호")
+      await expect(guide.getByRole("alert")).toHaveText("비밀번호가 맞지 않습니다", { timeout: 60_000 }) // 메일 API 첫 컴파일
+      await connect(scope, LEAD, "mock-imap-off")
+      await expect(guide.getByRole("alert")).toHaveText("웍스 메일의 IMAP/SMTP 사용이 꺼져 있습니다")
+      await connect(scope, LEAD, "mock-down")
+      await expect(guide.getByRole("alert")).toHaveText("웍스 메일 서버에 연결하지 못했습니다")
       expect(await prisma.mailAccount.count({ where: { address: LEAD } })).toBe(0)
+      await guide.getByLabel("외부 앱 비밀번호").fill("")
 
-      // 붙여넣기 단추 — 클립보드를 읽어 바로 연결 시험
-      await card.getByLabel("외부 앱 비밀번호").fill("")
+      // 붙여넣기 단추 — 클립보드를 읽어 바로 연결 시험. 연결되면 안내 창은 닫히고 원래 창은 메일 목록
       await page.evaluate(() => navigator.clipboard.writeText("mock-ok"))
-      await card.locator("[data-mail-paste]").click()
+      await guide.locator("[data-mail-paste]").click()
+      if (pip) await expect.poll(() => pip.isClosed(), { timeout: 20_000 }).toBe(true)
       const rows = page.locator("[data-mail-thread-row]")
       await expect(rows).toHaveCount(2, { timeout: 20_000 })
       // 비밀번호는 암호문으로만 남는다
@@ -172,8 +200,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
 test("권한 — 남의 스레드 · 첨부는 404, 로그아웃은 404, 인턴은 메일 탭이 없다", async ({ page, browser }) => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 읽는다")
   await login(page, "팀장")
+  expect((await page.request.post("/api/mail/connect", { data: { address: LEAD, password: "mock-ok" } })).ok()).toBe(true)
   await page.goto("/mail")
-  await connect(page, LEAD, "mock-ok")
   await expect(page.locator("[data-mail-thread-row]")).toHaveCount(2, { timeout: 20_000 })
   const threadId = await page.locator("[data-mail-thread-row]").first().getAttribute("data-mail-thread-row")
   const anyMsg = await prisma.mailMessage.findFirstOrThrow({ where: { fromAddress: { not: LEAD } }, select: { id: true } })
@@ -195,4 +223,24 @@ test("권한 — 남의 스레드 · 첨부는 404, 로그아웃은 404, 인턴�
   await anon.close()
 
   await page.request.delete("/api/mail/connect")
+})
+
+test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safari · Firefox)는 이 창 안의 단계 카드", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await login(page, "팀장")
+  await page.addInitScript(stubWorksOpen)
+  await page.addInitScript(() => Object.defineProperty(window, "documentPictureInPicture", { value: undefined, configurable: true }))
+  await page.goto("/mail")
+  const card = page.locator("[data-mail-connect]")
+  await expect(card.locator("[data-mail-start]")).toBeVisible({ timeout: 30_000 })
+  let pages = 0
+  page.context().on("page", () => pages++)
+  await card.locator("[data-mail-start]").click()
+  const opened = await page.evaluate(() => (window as unknown as { __opened: string[][] }).__opened)
+  expect(opened[0][2]).toContain("popup=yes")
+  expect(Number(/width=(\d+)/.exec(opened[0][2])?.[1])).toBeGreaterThanOrEqual(1000)
+  await expect(card.locator("[data-mail-guide]")).toHaveAttribute("data-step", "create")
+  await expect(card.locator("[data-mail-pip-note]")).toHaveCount(0)
+  expect(pages).toBe(0)
+  await shot(page, "pc-fallback-step-create")
 })
