@@ -29,6 +29,7 @@ import {
   type ChatEventKind,
 } from "@/components/chat/message-parts"
 import { layoutMessages, tidyBody } from "@/lib/chat-layout"
+import { mergeAlbumRuns } from "@/lib/photo-album"
 import { useLongPressMenu } from "@/components/chat/use-long-press"
 import { isKakaoMessage } from "@/lib/message-edit"
 import { apiUrl } from "@/lib/base-path"
@@ -136,7 +137,8 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
   )
   // 재구성 결과도 스레드에 사건 줄로 남긴다 — 응답 뒤에 끝나므로 끝났다는 표시가 스레드에 있어야 한다
   const threadMessages = messages
-  const rows = layoutMessages(threadMessages.map((m) => ({ ...m, isEvent: eventKindOf(m) !== null })))
+  // 연달아 보낸 사진 글은 한 덩어리 격자로(lib/photo-album.ts) — 채팅방과 같다
+  const rows = layoutMessages(mergeAlbumRuns(threadMessages, currentUserId).map((m) => ({ ...m, isEvent: eventKindOf(m) !== null })))
   const router = useRouter()
   const refresh = useCallback(() => (onChanged ? onChanged() : router.refresh()), [onChanged, router])
 
@@ -309,6 +311,8 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                       new Date(m.createdAt).getTime() > mountedAt ? MESSAGE_ENTER : ""
                     }`}
                   >
+                    {/* 사진 묶음에 든 나머지 글의 자리 — 그 글로 찾아오는 길(알림 · 검색)이 여기 닿는다 */}
+                    {(m._album ?? []).slice(1).map((id) => <span key={id} data-message-id={id} aria-hidden className="pointer-events-none absolute size-0" />)}
                     {row.groupStart ? (
                       <AuthorAvatar name={m.author.name} lgSize={38} className="mt-0.5" />
                     ) : (
@@ -426,8 +430,11 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                               title="삭제"
                               onClick={() => {
                                 longPress.closeMenu()
-                                if (!window.confirm("이 메시지를 지울까요? 자리는 남고 내용만 사라집니다.")) return
-                                void changeMessage(m.id, { method: "DELETE" })
+                                const ids = m._album ?? [m.id]
+                                if (!window.confirm(ids.length > 1 ? `사진 ${m.files?.length ?? ids.length}장을 지울까요? 자리는 남고 내용만 사라집니다.` : "이 메시지를 지울까요? 자리는 남고 내용만 사라집니다.")) return
+                                void (async () => {
+                                  for (const id of ids) await changeMessage(id, { method: "DELETE" })
+                                })()
                               }}
                               className="rounded p-1 text-muted-foreground in-data-[messenger]:p-2 in-data-[messenger]:[&_svg]:size-[18px] hover:bg-muted hover:text-destructive"
                             >
