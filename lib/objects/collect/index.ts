@@ -167,7 +167,6 @@ export async function collectMessage(
     throw err
   }
 
-  // 관계 가리기(C3) — 켜져 있으면(기본 gemini) 규칙(isSameEvent) 대신 이미 있는 것과 견준다
   // 관계 가리기(C3) — 켜져 있으면(기본 jev) 규칙(isSameEvent) 대신 이미 있는 것과 견준다. jev 는 실패한 건만 Gemini 로
   const relate = relateSwitch(env.OMNIS_COLLECT_RELATE)
   const relatePool = relate !== "off" ? await loadRelatePool(now) : undefined
@@ -203,8 +202,12 @@ function recordedJev(call: JevCall): JevCall {
   }
 }
 
-/** 라우트용 — off 면 아무것도 하지 않고, 오류는 기록만 한다 */
-export async function collectAfterPost(messageId: string): Promise<void> {
-  if (collectMode() === "off") return
-  await collectMessage(messageId).catch((err) => console.error("[collect] 글마다 처리 실패", { messageId, err }))
+/**
+ * 라우트용 — off 면 아무것도 하지 않고, 오류는 기록만 한다.
+ * 스위치는 collectOn 과 같은 곳(Global Config → 환경변수 → 기본값)에서 읽는다. 환경변수만 보면 Global Config 의 dry 가 먹지 않는다(12/4~12/15 운영에서 한 번도 안 돈 까닭).
+ * run 은 시험용
+ */
+export async function collectAfterPost(messageId: string, run: (id: string) => Promise<unknown> = collectMessage): Promise<void> {
+  if (!(await collectOn())) return
+  await run(messageId).catch((err) => console.error("[collect] 글마다 처리 실패", { messageId, err }))
 }

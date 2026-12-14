@@ -3,6 +3,7 @@ import { test, afterEach } from "node:test"
 import assert from "node:assert/strict"
 import { flag, flagEnv, flagsWritable, loadFlags, people, setFlag, setFlagsReader } from "./flags"
 import { classifyConfig } from "./objects/classify/config"
+import { collectAfterPost } from "./objects/collect"
 
 const saved = { ...process.env }
 afterEach(() => {
@@ -65,4 +66,36 @@ test("거부: 토큰이 없으면 쓰기 불가 — 저장도 활동 기록도 �
   process.env.VERCEL_FLAGS_TOKEN = "x"
   delete process.env.GLOBAL_CONFIG
   assert.equal(flagsWritable(), false)
+})
+
+// 글마다 처리 — 운영은 OMNIS_COLLECT 를 Global Config 에만 dry 로 두고 환경변수에는 없다(12/4~12/15 한 번도 안 돈 일)
+test("글마다 처리 — Global Config 의 dry 만 있어도 글 쓰기 뒤 처리가 돈다(환경변수 없음)", async () => {
+  delete process.env.OMNIS_COLLECT
+  setFlagsReader(async () => ({ flags: { OMNIS_COLLECT: "dry" } }))
+  const ran: string[] = []
+  await collectAfterPost("m1", async (id) => ran.push(id))
+  assert.deepEqual(ran, ["m1"])
+})
+
+test("글마다 처리 — Global Config 가 off 면 환경변수가 dry 여도 돌지 않는다. 저장값이 없으면 환경변수", async () => {
+  process.env.OMNIS_COLLECT = "dry"
+  setFlagsReader(async () => ({ flags: { OMNIS_COLLECT: "off" } }))
+  const ran: string[] = []
+  await collectAfterPost("m1", async (id) => ran.push(id))
+  assert.equal(ran.length, 0)
+  setFlagsReader(async () => ({ flags: { OMNIS_COLLECT: null } }))
+  await collectAfterPost("m2", async (id) => ran.push(id))
+  assert.deepEqual(ran, ["m2"])
+})
+
+test("글마다 처리 — 둘 다 없으면 기본 off, 처리 오류는 던지지 않는다", async () => {
+  delete process.env.OMNIS_COLLECT
+  setFlagsReader(async () => ({}))
+  const ran: string[] = []
+  await collectAfterPost("m1", async (id) => ran.push(id))
+  assert.equal(ran.length, 0)
+  setFlagsReader(async () => ({ flags: { OMNIS_COLLECT: "on" } }))
+  await collectAfterPost("m2", async () => {
+    throw new Error("boom")
+  })
 })

@@ -7,6 +7,7 @@
 import { writeFileSync } from "node:fs"
 import { PrismaClient } from "../generated/prisma/client"
 import { prisma } from "../lib/db"
+import { flagEnv } from "../lib/flags"
 import { classifyConfig } from "../lib/objects/classify/config"
 import { classify } from "../lib/objects/classify/pipeline"
 import { geminiCaller } from "../lib/objects/classify"
@@ -22,7 +23,8 @@ async function main() {
   if (/neon\.tech/.test(process.env.DATABASE_URL ?? "")) throw new Error("DATABASE_URL 이 운영(neon.tech)이다 — 건식은 사용량 · 기록을 로컬에만 쓴다")
   const days = Number(arg("--days") ?? 7)
   const now = new Date()
-  const cfg = { ...classifyConfig(), mode: "dry" as const }
+  // 원천 · 모델 스위치는 운영과 같은 곳(Global Config → 환경변수)에서. GLOBAL_CONFIG 가 없으면 환경변수 그대로
+  const cfg = { ...classifyConfig(await flagEnv()), mode: "dry" as const }
   const readUrl = process.env.CLASSIFY_READ_URL
   const read = readUrl ? new PrismaClient({ datasourceUrl: readUrl }) : prisma
   const t0 = Date.now()
