@@ -1,6 +1,6 @@
 // 작업용 컴퓨터(Claude Managed Agents) 설정 — 환경변수에서만 읽는다. prisma · 서버 모듈을 들이지 않는다(시험 · 화면 어디서든 읽게).
 //
-// 계획: ~/work/omnis-reports/omnis-workbench-261116/plan-v3-261126.md(2절 구조 · 3-4 한도 · 5절 0단계)
+// 계획: ~/work/omnis-reports/omnis-workbench-261116/plan-v3-261126.md(2절 구조 · 5절 0단계). 한도는 2026-12-14 결정으로 바뀜(mydocs/manual/workbench.md)
 // 키는 지금은 정우창 개인 Anthropic 계정 것이다. 회사 계정으로 옮길 때는 WORKBENCH_ANTHROPIC_API_KEY 만 바꾼다
 // (에이전트 · 환경은 키가 속한 작업 공간의 것이라, 키를 바꾸면 scripts/workbench-setup.ts 를 한 번 다시 돌려 ID 를 새로 받는다).
 
@@ -16,11 +16,11 @@ export interface WorkbenchConfig {
   model: string
   /** 옴니스 MCP 주소 — 샌드박스가 요청자 권한의 단기 토큰으로 읽는다 */
   mcpUrl: string | null
-  /** 작업 1건 상한(원). 세션 예산(budget)으로 Anthropic 이 지킨다 */
-  taskLimitKrw: number
-  /** 사람별 · 회사 월 상한(원). 옴니스가 시작 전에 막는다 */
+  /**
+   * 사람별 월 예산(원) — 상한은 이것 하나다(2026-12-02 「상한은 사용자당만」, 2026-12-14 「작업용 컴퓨터를 도구처럼」).
+   * 닿으면 새 작업만 막고, 도는 작업은 끝까지 간다. 작업 1건 상한 · 세션 예산은 두지 않는다
+   */
   userMonthlyKrw: number
-  companyMonthlyKrw: number
   /** 원/달러 — 부가세 포함으로 넉넉히(계획 v3 표기) */
   krwPerUsd: number
   /** 한 작업을 기다리는 최대 시간 */
@@ -42,9 +42,7 @@ export function workbenchConfig(env: Record<string, string | undefined> = proces
     environmentId: env.WORKBENCH_ENVIRONMENT_ID || null,
     model: env.WORKBENCH_MODEL || "claude-sonnet-5-5",
     mcpUrl: env.WORKBENCH_MCP_URL || (base ? `${base}/api/ip-mcp` : null),
-    taskLimitKrw: num(env.WORKBENCH_TASK_LIMIT_KRW, 3_000),
     userMonthlyKrw: num(env.WORKBENCH_USER_MONTHLY_KRW, 30_000),
-    companyMonthlyKrw: num(env.WORKBENCH_COMPANY_MONTHLY_KRW, 30_000),
     krwPerUsd: num(env.WORKBENCH_KRW_PER_USD, 1468.8),
     maxMinutes: num(env.WORKBENCH_MAX_MINUTES, 60),
   }
@@ -63,5 +61,5 @@ export const WORKBENCH_ENV_NAMES = [
   "WORKBENCH_USER_IDS",
   "WORKBENCH_MCP_URL (생략하면 PUBLIC_URL + /api/ip-mcp)",
   "WORKBENCH_MODEL (생략하면 claude-sonnet-5-5)",
-  "WORKBENCH_TASK_LIMIT_KRW · WORKBENCH_USER_MONTHLY_KRW · WORKBENCH_COMPANY_MONTHLY_KRW (생략하면 3,000 · 30,000 · 30,000)",
+  "WORKBENCH_USER_MONTHLY_KRW (생략하면 30,000 — 사람별 월 예산)",
 ] as const

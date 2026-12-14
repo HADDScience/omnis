@@ -20,7 +20,7 @@ import {
 } from "../omnis-ask"
 import {
   AGENT_READ_NAMES,
-  AGENT_WRITE_NAMES,
+  AGENT_RUN_NAMES, AGENT_WRITE_NAMES,
   ASK_PREVIEW_NAMES,
   ASK_READ_NAMES,
   MCP_TOOL_NAMES,
@@ -35,12 +35,14 @@ test("MCP 서버가 여는 도구 = 레지스트리 mcp: true (양쪽 다)", () 
   assert.deepEqual(sorted(TOOLS.map((t) => t.name)), sorted(MCP_TOOL_NAMES))
 })
 
-test("앱 AI 도구 = 레지스트리 agent: read · write, 위험도도 같다", async () => {
+test("앱 AI 도구 = 레지스트리 agent: read · write · run, 위험도도 같다", async () => {
   const specs = await agentToolSpecs()
   assert.deepEqual(
     sorted(specs.map((s) => s.name)),
-    sorted([...AGENT_READ_NAMES, ...AGENT_WRITE_NAMES])
+    sorted([...AGENT_READ_NAMES, ...AGENT_WRITE_NAMES, ...AGENT_RUN_NAMES])
   )
+  // 바로 도는 일(run)은 작업용 컴퓨터뿐이다 — 확인 카드를 거치지 않는 도구가 늘면 여기서 드러난다(2026-12-14)
+  assert.deepEqual(sorted([...AGENT_RUN_NAMES]), ["start_workbench", "stop_workbench"])
   for (const s of specs) assert.equal(s.risk, toolPolicy(s.name)!.agent, s.name)
   // MCP 에 없는 앱 AI 쓰기는 결과물 도구(lib/agent/outputs.ts)로만 정의된다
   assert.deepEqual(

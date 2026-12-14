@@ -38,9 +38,6 @@ export function progressLine(e: EventLike): string | null {
     }
     case "session.error":
       return `⚠︎ 오류: ${clip(e.error?.message ?? "알 수 없음", 120)}`
-    case "session.status_idle":
-      if (e.stop_reason?.type === "budget_reached") return "⏸ 작업 1건 상한에 닿아 멈췄습니다"
-      return null
     default:
       return null
   }
@@ -54,12 +51,12 @@ export function compactLines(lines: string[], max = 8): { lines: string[]; dropp
   return { lines: [...out.slice(0, max - 1), out[out.length - 1]], dropped: out.length - max }
 }
 
-export type IdleOutcome = "done" | "needs_budget" | "needs_action" | "failed"
+export type IdleOutcome = "done" | "needs_action" | "failed"
 
 /** 멈춘 이유 → 다음 할 일 */
 export function idleOutcome(stopReason: string | undefined): IdleOutcome {
   if (stopReason === "end_turn") return "done"
-  if (stopReason === "budget_reached") return "needs_budget"
+  // budget_reached 는 세션 예산을 걸지 않아 오지 않는다(2026-12-14). 오면 실패로 끝내고 그때까지 만든 파일을 받는다
   if (stopReason === "requires_action") return "needs_action"
   return "failed"
 }

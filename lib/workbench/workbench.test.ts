@@ -2,11 +2,12 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { budgetCents, estimateKrw, sessionCost } from "./pricing"
+import { sessionCost } from "./pricing"
 import { compactLines, idleOutcome, progressLine } from "./progress"
-import { continueJob, finishJob, openJob, pumpJob, type Job, type JobStore, type WorkbenchApi } from "./runner"
+import { finishJob, openJob, pumpJob, requestHeadline, type Job, type JobFinish, type JobStore, type WorkbenchApi } from "./runner"
 import { workbenchConfig, workbenchEnabledFor } from "./config"
-import { grantBudget } from "./service"
+import { monthlyGate } from "./service"
+import { WORKBENCH_TOOLS, WORKBENCH_TOOL_SPECS } from "./agent-tools"
 import { WORKBENCH_MCP_TOOLS, agentParams, environmentParams } from "./definitions"
 import { COMPANY_GUIDELINES } from "./guidelines"
 import { toolPolicy } from "../tools/registry"
@@ -34,26 +35,37 @@ test("비용 — Anthropic 의 list_cost 가 있으면 그것(센트)을 쓴다"
   assert.equal(c.usd, 1.23)
 })
 
-test("세션 예산 — 원을 센트 정수 문자열로(내림), 3,000원 ≈ $2.04", () => {
-  assert.equal(budgetCents(3000, KRW), "204")
-  assert.equal(budgetCents(0, KRW), "1")
-  assert.match(budgetCents(1234.5, KRW), /^\d+$/)
-})
+// ─── 한도 — 사람별 월 예산 하나(2026-12-14) ───
 
-test("예상 비용 — 계획 v3 표, Opus 는 2배", () => {
-  assert.equal(estimateKrw("standard", "claude-sonnet-5-5"), 1130)
-  assert.equal(estimateKrw("standard", "claude-opus-5-5"), 2260)
-})
-
-// ─── 한도 ───
-
-test("한도 — 1건 상한 · 개인 · 회사 남은 것 중 가장 작은 것, 400원 아래면 시작하지 않는다", () => {
-  const c = { taskLimitKrw: 3000, userMonthlyKrw: 30000, companyMonthlyKrw: 30000 }
-  assert.deepEqual(grantBudget(c, { userKrw: 0, companyKrw: 0 }), { ok: true, budgetKrw: 3000 })
-  assert.deepEqual(grantBudget(c, { userKrw: 28000, companyKrw: 28000 }), { ok: true, budgetKrw: 2000 })
-  const r = grantBudget(c, { userKrw: 1000, companyKrw: 29800 })
+test("한도 — 이번 달 쓴 것이 월 예산 아래면 새 작업을 받고, 닿으면 새 작업만 막는다(작업 1건 상한은 없다)", () => {
+  const c = { userMonthlyKrw: 30000 }
+  assert.deepEqual(monthlyGate(c, 0), { ok: true })
+  assert.deepEqual(monthlyGate(c, 29999), { ok: true })
+  const r = monthlyGate(c, 30000)
   assert.equal(r.ok, false)
-  if (!r.ok) assert.match(r.reason, /회사 한도/)
+  if (!r.ok) assert.match(r.reason, /이번 달 작업용 컴퓨터 예산\(30,000원\)/)
+  const cfg = workbenchConfig({})
+  assert.equal("taskLimitKrw" in cfg, false)
+  assert.equal("companyMonthlyKrw" in cfg, false)
+  assert.equal(cfg.userMonthlyKrw, 30000)
+})
+
+test("도구 — 시작 · 멈춤 둘, 확인 카드 없이 바로 도는 도구(run). 「계속」 은 없다", () => {
+  assert.deepEqual([...WORKBENCH_TOOLS], ["start_workbench", "stop_workbench"])
+  for (const s of WORKBENCH_TOOL_SPECS) {
+    assert.equal(s.risk, "run", s.name)
+    assert.equal(toolPolicy(s.name)?.agent, "run", s.name)
+    assert.equal(toolPolicy(s.name)?.confirm, undefined, s.name)
+    assert.doesNotMatch(s.description, /확인 카드가 뜬다|상한/, s.name)
+  }
+  assert.equal(toolPolicy("continue_workbench"), undefined)
+  const start = WORKBENCH_TOOL_SPECS.find((s) => s.name === "start_workbench")!
+  assert.deepEqual((start.schema as { required: string[] }).required, ["title", "request"])
+})
+
+test("요청 첫 줄 — 제목(# …)이면 그 제목, 아니면 첫 줄", () => {
+  assert.equal(requestHeadline("# 12/1 면접 묶음 PDF\n\n자세한 지시"), "12/1 면접 묶음 PDF")
+  assert.equal(requestHeadline("\n  PDF 만들어줘\n둘째 줄"), "PDF 만들어줘")
 })
 
 test("스위치 — 사람 · 키 · 에이전트 · 환경이 다 있어야 켜진다", () => {
@@ -74,7 +86,7 @@ test("진행 줄 — 명령 · 파일 · 옴니스 조회 · 답 · 오류, 생�
   assert.equal(progressLine({ type: "agent.mcp_tool_use", name: "list_tasks" }), "🔎 옴니스 조회: list_tasks")
   assert.equal(progressLine({ type: "agent.thinking" }), null)
   assert.match(progressLine({ type: "session.error", error: { message: "Package installation failed" } })!, /오류/)
-  assert.equal(progressLine({ type: "session.status_idle", stop_reason: { type: "budget_reached" } }), "⏸ 작업 1건 상한에 닿아 멈췄습니다")
+  assert.equal(progressLine({ type: "session.status_idle", stop_reason: { type: "end_turn" } }), null)
 })
 
 test("진행 줄 — 같은 줄 연속은 하나로, 넘치면 처음 몇 줄 + 마지막 줄", () => {
@@ -84,7 +96,7 @@ test("진행 줄 — 같은 줄 연속은 하나로, 넘치면 처음 몇 줄 + 
   assert.deepEqual(c.lines, ["l0", "l1", "l2", "l3", "l19"])
   assert.equal(c.dropped, 15)
   assert.equal(idleOutcome("end_turn"), "done")
-  assert.equal(idleOutcome("budget_reached"), "needs_budget")
+  assert.equal(idleOutcome("budget_reached"), "failed")
   assert.equal(idleOutcome("retries_exhausted"), "failed")
 })
 
@@ -139,6 +151,7 @@ function fakes(opts: { idleReason?: string; outputs?: number; failSession?: bool
   const calls: string[] = []
   const posts: string[] = []
   const saved: string[] = []
+  const finishes: JobFinish[] = []
   const jobs = new Map<string, Job>()
   let sessionStatus = "running"
   let eventsQueue: Record<string, unknown>[] = [
@@ -151,7 +164,7 @@ function fakes(opts: { idleReason?: string; outputs?: number; failSession?: bool
     async addBearer(_v, url, token) { calls.push(`addBearer ${url} ${token.length}`) },
     async deleteVault(v) { calls.push(`deleteVault ${v}`) },
     async createSession(p) {
-      calls.push(`createSession budget=${p.budgetCents} vaults=${p.vaultIds.join(",")}`)
+      calls.push(`createSession vaults=${p.vaultIds.join(",")}${"budget" in p ? " budget" : ""}`)
       if (opts.failSession) throw new Error("400 blocked host")
       return { id: "sesn_1" }
     },
@@ -162,7 +175,6 @@ function fakes(opts: { idleReason?: string; outputs?: number; failSession?: bool
       return out as never
     },
     async getSession() { return { status: sessionStatus, usage: { input_tokens: 100, output_tokens: 1000, cache_read_input_tokens: 5000, active_seconds: 60 } } },
-    async setBudget(_s, c) { calls.push(`setBudget ${c}`) },
     async interrupt() { calls.push("interrupt") },
     async listOutputs() { return Array.from({ length: opts.outputs ?? 1 }, (_, i) => ({ id: `file_${i}`, filename: `out${i}.pdf`, size: 10 })) },
     async download(id) { return Buffer.from(`pdf ${id}`) },
@@ -174,11 +186,12 @@ function fakes(opts: { idleReason?: string; outputs?: number; failSession?: bool
     async post(_j, t) { posts.push(t) },
     async saveOutput(_j, f) { saved.push(f.name); return { ok: true, fileId: `F-${f.name}` } },
     async recordUsage() { calls.push("recordUsage") },
+    async recordFinish(_j, fin) { finishes.push(fin) },
     async mintToken() { calls.push("mintToken"); return { token: "secret-token-value", tokenId: "tok_1" } },
     async revokeToken(t) { calls.push(`revokeToken ${t}`) },
   }
   const job: Job = {
-    id: "job1", userId: "u1", roomId: "r1", request: "PDF 만들어줘", model: "claude-sonnet-5-5", status: "QUEUED", budgetKrw: 3000,
+    id: "job1", userId: "u1", roomId: "r1", request: "PDF 만들어줘", model: "claude-sonnet-5-5", status: "QUEUED",
     sessionId: null, vaultId: null, tokenId: null, cursor: null, lastMessage: null, startedAt: null, costKrw: 0,
   }
   jobs.set(job.id, job)
@@ -187,7 +200,7 @@ function fakes(opts: { idleReason?: string; outputs?: number; failSession?: bool
     wait: async () => {},
   }
   return {
-    calls, posts, saved, jobs, deps,
+    calls, posts, saved, jobs, deps, finishes,
     idle(reason = opts.idleReason ?? "end_turn") {
       sessionStatus = "idle"
       eventsQueue = [{ type: "session.status_idle", stop_reason: { type: reason }, processed_at: "2026-11-26T00:01:00Z" }]
@@ -195,10 +208,11 @@ function fakes(opts: { idleReason?: string; outputs?: number; failSession?: bool
   }
 }
 
-test("열기 — 단기 토큰을 vault 로만 넘기고, 예산을 건 세션을 연다. 토큰 원문은 글 · 작업 기록에 없다", async () => {
+test("열기 — 단기 토큰을 vault 로만 넘기고, 예산 없이 세션을 연다. 토큰 원문은 글 · 작업 기록에 없다", async () => {
   const f = fakes()
   assert.deepEqual(await openJob("job1", f.deps), { ok: true })
-  assert.deepEqual(f.calls.slice(0, 4), ["mintToken", "createVault", "addBearer https://o.example/api/ip-mcp 18", "createSession budget=204 vaults=vlt_1"])
+  assert.deepEqual(f.calls.slice(0, 4), ["mintToken", "createVault", "addBearer https://o.example/api/ip-mcp 18", "createSession vaults=vlt_1"])
+  assert.equal(f.posts[0], "🖥 작업용 컴퓨터를 켰습니다. 진행을 여기에 한 줄씩 남깁니다.")
   const j = f.jobs.get("job1")!
   assert.equal(j.status, "RUNNING")
   assert.equal(j.sessionId, "sesn_1")
@@ -219,6 +233,7 @@ test("진행 → 끝 — 진행 줄을 남기고, 결과 파일을 받고, 비�
   await openJob("job1", f.deps)
   assert.deepEqual(await pumpJob("job1", f.deps), { state: "running" })
   assert.match(f.posts.join("\n"), /⚙︎ 명령: python3 make.py/)
+  assert.ok(f.jobs.get("job1")!.costKrw > 0, "도는 동안의 비용도 작업에 남는다(월 예산 판정이 센다)")
   assert.equal(f.jobs.get("job1")!.cursor, "2026-11-26T00:00:03Z")
   f.idle()
   const r = await pumpJob("job1", f.deps)
@@ -233,22 +248,27 @@ test("진행 → 끝 — 진행 줄을 남기고, 결과 파일을 받고, 비�
   assert.match(last, /PDF 를 만들었습니다/)
   assert.match(last, /파일 1개 · 비용/)
   assert.equal(f.jobs.get("job1")!.sessionId, null)
+  // 작업마다 기록 — 비용 · 시간 · 토큰 · 끝난 까닭 · 파일 수
+  assert.equal(f.finishes.length, 1)
+  const fin = f.finishes[0]
+  assert.equal(fin.status, "DONE")
+  assert.equal(fin.how, "done")
+  assert.equal(fin.files, 1)
+  assert.ok(fin.cost.krw > 0 && fin.cost.outputTokens === 1000)
+  assert.ok(fin.ms >= 0)
 })
 
-test("상한 — 세션을 남기고 NEEDS_BUDGET, 「계속」 이면 쓴 것 위에 상한을 더한다", async () => {
+test("비용 때문에 멈추지 않는다 — 진행 줄에 상한 · 계속 이야기가 없고, budget_reached 가 와도 「계속할까요」 를 묻지 않고 끝낸다", async () => {
+  assert.equal(progressLine({ type: "session.status_idle", stop_reason: { type: "budget_reached" } }), null)
+  assert.equal(idleOutcome("budget_reached"), "failed")
   const f = fakes({ idleReason: "budget_reached" })
   await openJob("job1", f.deps)
   f.idle()
   const r = await pumpJob("job1", f.deps)
-  assert.deepEqual(r, { state: "idle", outcome: "needs_budget" })
-  assert.equal(await finishJob("job1", "needs_budget", f.deps), "NEEDS_BUDGET")
-  assert.ok(!f.calls.some((c) => c.startsWith("deleteSession")), "상한에서는 세션을 지우지 않는다")
-  assert.match(f.posts.at(-1)!, /작업 계속/)
-  const c = await continueJob("job1", 3000, f.deps)
-  assert.equal(c.ok, true)
-  const set = f.calls.find((x) => x.startsWith("setBudget"))!
-  assert.ok(Number(set.split(" ")[1]) > 204, "쓴 것 + 3,000원")
-  assert.equal(f.jobs.get("job1")!.status, "RUNNING")
+  assert.deepEqual(r, { state: "idle", outcome: "failed" })
+  assert.equal(await finishJob("job1", "failed", f.deps), "FAILED")
+  assert.ok(f.calls.includes("deleteSession sesn_1"), "세션을 치운다")
+  assert.doesNotMatch(f.posts.join("\n"), /작업 계속|상한/)
 })
 
 test("시간 초과 · 멈춤 — interrupt 를 보내고 그때까지 만든 파일을 받는다", async () => {

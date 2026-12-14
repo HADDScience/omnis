@@ -31,7 +31,7 @@ import { RUN_STOPPED_RESULT } from "./stop-stream"
 import { dispatchAgentPushSafe } from "@/lib/chat-push"
 import { noticeRunEnd } from "@/lib/omnis-mention-notice"
 import { seoulDayLabel } from "@/lib/calendar/time"
-import { modeInstructions, parseAgentPermissionMode, routeWrites, toolsForMode } from "./permission-mode"
+import { READ_ONLY_BLOCK_REASON, modeInstructions, parseAgentPermissionMode, routeWrites, toolsForMode } from "./permission-mode"
 
 
 /** 실행이 끝났다 — 사람 방 안내(@옴니스) + 큰 실행이면 기록(lib/agent/big-run.ts) */
@@ -103,6 +103,28 @@ export async function readTool(runId: string, name: string, input: Record<string
     await prisma.agentRun.update({ where: { id: runId }, data: { sources: r.sources as unknown as Prisma.InputJsonValue } })
   }
   return r.text
+}
+
+/**
+ * 확인 없이 바로 도는 일 하나 — 작업용 컴퓨터(lib/workbench/agent-tools.ts). 카드를 만들지 않는다(2026-12-14).
+ * 켜진 사람 · 인턴 · 읽기만 모드는 실행 때 다시 본다(모델에게 준 목록이 바뀌었어도).
+ */
+export async function runTool(runId: string, name: string, input: Record<string, unknown>): Promise<string> {
+  const run = await prisma.agentRun.findUniqueOrThrow({ where: { id: runId }, select: { userId: true, roomId: true, status: true } })
+  if (run.status === "STOPPED") return RUN_STOPPED_RESULT
+  const { isWorkbenchTool, executeWorkbench } = await import("@/lib/workbench/agent-tools")
+  const { workbenchEnabledFor } = await import("@/lib/workbench/config")
+  if (!isWorkbenchTool(name) || !workbenchEnabledFor(run.userId)) return `실행하지 않았습니다: 열려 있지 않은 도구입니다 (${name})`
+  if (!internAgentToolAllowed(name) && (await isIntern(run.userId))) return `실행하지 않았습니다: 열려 있지 않은 도구입니다 (${name})`
+  const user = await prisma.user.findUnique({ where: { id: run.userId }, select: { agentPermissionMode: true } })
+  if (parseAgentPermissionMode(user?.agentPermissionMode) === "READ_ONLY") return `실행하지 않았습니다: ${READ_ONLY_BLOCK_REASON}`
+  try {
+    const r = await executeWorkbench(name, input, { userId: run.userId, roomId: run.roomId, runId })
+    return r.ok ? r.text : `실행하지 못했습니다: ${r.text}`
+  } catch (err) {
+    // 던지지 않는다 — 던지면 Workflow 가 단계를 다시 돌린다(시작은 같은 실행 · 같은 요청이면 새 작업을 만들지 않는다)
+    return `실행하지 못했습니다: ${err instanceof Error ? err.message : String(err)}`
+  }
 }
 
 /**

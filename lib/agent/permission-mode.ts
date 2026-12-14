@@ -49,9 +49,9 @@ export function routeWrites(mode: AgentPermissionMode, calls: { toolName: string
   return calls.map(() => ({ kind: "run" }))
 }
 
-/** 모델에게 줄 도구 — 읽기만이면 쓰기 도구를 뺀다 */
+/** 모델에게 줄 도구 — 읽기만이면 읽기 도구만(쓰기 · 바로 도는 일(작업용 컴퓨터)을 뺀다) */
 export function toolsForMode<T extends { risk: string }>(specs: T[], mode: AgentPermissionMode): T[] {
-  return mode === "READ_ONLY" ? specs.filter((s) => s.risk !== "write") : specs
+  return mode === "READ_ONLY" ? specs.filter((s) => s.risk === "read") : specs
 }
 
 /** 지시문 끝에 붙는 한 단락 — 매번 묻기는 지금 지시문 그대로라 붙이지 않는다 */

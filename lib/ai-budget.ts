@@ -153,9 +153,9 @@ export const BIG_RUN_ENTITY = "AI_RUN"
 export const BIG_RUN_ACTION = "ai.big_run"
 
 export interface BigRun {
-  /** agent(앱 AI 실행) · ask(질문하기 · MCP ask_omnis · 옴니스 방 읽기) · classify(옴니스 코어 분류, 사람 없음) */
-  kind: "agent" | "ask" | "classify"
-  /** AgentRun.id · OmnisQuery.id(없으면 null) */
+  /** agent(앱 AI 실행) · ask(질문하기 · MCP ask_omnis · 옴니스 방 읽기) · classify(옴니스 코어 분류, 사람 없음) · workbench(작업용 컴퓨터 작업) */
+  kind: "agent" | "ask" | "classify" | "workbench"
+  /** AgentRun.id · OmnisQuery.id · WorkbenchJob.id(없으면 null) */
   refId: string | null
   /** 분류처럼 사람 없이 도는 실행은 null */
   userId: string | null

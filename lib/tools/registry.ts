@@ -4,7 +4,7 @@
 // 한 번만 있고, 여기에는 그 도구를 누구에게 어떻게 여는지(노출 · 위험 · 확인 · 권한)를 적는다.
 // 노출 목록은 전부 여기서 나온다 — 손으로 따로 적던 세 목록을 없앴다:
 //   MCP 서버            → mcp: true            (lib/omnis-mcp.ts TOOLS 와 시험이 맞춰 본다)
-//   앱 AI(옴니스 대화방) → agent: "read" | "write"   (lib/agent/tools.ts AGENT_READ_TOOLS · AGENT_WRITE_TOOLS)
+//   앱 AI(옴니스 대화방) → agent: "read" | "write" | "run"   (lib/agent/tools.ts AGENT_READ_TOOLS · AGENT_WRITE_TOOLS · 작업용 컴퓨터)
 //   질문 경로(앱 「질문하기」 · MCP ask_omnis) → ask: "read" | "preview"   (lib/omnis-ask.ts ROUTE_READ_TOOLS · ROUTE_PREVIEW_TOOLS)
 //
 // 새 도구를 MCP 에 더하면 여기 한 줄을 더해야 tsc 가 지나간다(lib/omnis-mcp.ts 의 TOOL_POLICY 검사).
@@ -14,7 +14,8 @@
 // 이 파일은 데이터만 둔다(prisma · 서버 모듈을 들이지 않는다) — 시험 · 화면 어디서든 읽을 수 있게.
 
 /** 앱 AI 에서의 모양 — 읽기는 바로 돌고, 쓰기는 확인 카드를 띄우고 사용자가 확인한 뒤에 돈다 */
-export type AgentExposure = "read" | "write" | false
+/** run — 확인 카드 없이 바로 도는 일(작업용 컴퓨터). 쓰기 확인 절차(confirm)를 두지 않는다 */
+export type AgentExposure = "read" | "write" | "run" | false
 
 /**
  * 질문 경로(확인 단계가 없다)에서의 모양.
@@ -288,10 +289,9 @@ export const TOOL_POLICY = {
   create_file: { mcp: false, agent: "write", ask: false, confirm: "card", why: "결과물(파일) 카드 — 앱 화면에서만. MCP 는 upload_file. lib/agent/outputs.ts" },
   propose_records: { mcp: false, agent: "write", ask: false, confirm: "card", why: "기록 제안 카드 — 앱 화면에서만. MCP 는 save_company_record. lib/agent/outputs.ts" },
   request_feature: { mcp: false, agent: "write", ask: false, confirm: "card", why: "앱 AI 가 못 하는 일을 개발자에게 넘기는 카드 — MCP 클라이언트에는 자기 경로가 있다. lib/agent/outputs.ts" },
-  // 작업용 컴퓨터 0단계(2026-11-26) — 켜진 사람(WORKBENCH_USER_IDS)에게만 보인다. lib/workbench/cards.ts
-  start_workbench: { mcp: false, agent: "write", ask: false, confirm: "card", why: "작업용 컴퓨터(Claude Managed Agents)로 넘기는 카드 — 결과가 이 방에 붙어 앱 화면에서만. MCP 클라이언트는 그 자체가 작업용 컴퓨터다" },
-  continue_workbench: { mcp: false, agent: "write", ask: false, confirm: "card", why: "작업용 컴퓨터 상한 뒤 이어 가기 카드 — start_workbench 와 같은 까닭" },
-  stop_workbench: { mcp: false, agent: "write", ask: false, confirm: "card", why: "작업용 컴퓨터 멈춤 카드 — start_workbench 와 같은 까닭" },
+  // 작업용 컴퓨터(2026-11-26 0단계, 2026-12-14 도구처럼) — 켜진 사람(WORKBENCH_USER_IDS)에게만, 확인 카드 없이 바로 돈다. lib/workbench/agent-tools.ts
+  start_workbench: { mcp: false, agent: "run", ask: false, why: "작업용 컴퓨터(Claude Managed Agents)를 켜는 도구 — 결과가 이 방에 붙어 앱 화면에서만. MCP 클라이언트는 그 자체가 작업용 컴퓨터다" },
+  stop_workbench: { mcp: false, agent: "run", ask: false, why: "작업용 컴퓨터 멈춤 — start_workbench 와 같은 까닭" },
 } as const satisfies Record<string, ToolPolicy>
 
 export type ToolName = keyof typeof TOOL_POLICY
@@ -304,6 +304,8 @@ export const MCP_TOOL_NAMES: readonly string[] = names((p) => p.mcp)
 /** 앱 AI 읽기 · 쓰기 */
 export const AGENT_READ_NAMES: readonly string[] = names((p) => p.agent === "read")
 export const AGENT_WRITE_NAMES: readonly string[] = names((p) => p.agent === "write")
+/** 확인 없이 바로 도는 일 — lib/workbench/agent-tools.ts */
+export const AGENT_RUN_NAMES: readonly string[] = names((p) => p.agent === "run")
 /** 질문 경로 — 읽기 · 미리보기 */
 export const ASK_READ_NAMES: readonly string[] = names((p) => p.ask === "read")
 export const ASK_PREVIEW_NAMES: readonly string[] = names((p) => p.ask === "preview")
