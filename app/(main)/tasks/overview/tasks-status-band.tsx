@@ -51,6 +51,8 @@ interface TasksStatusBandProps extends TasksOverviewSheetProps {
   stalledCount: number
   unassignedCount: number
   members: MemberChip[]
+  /** 인턴 화면 — 회사 현황 「상세」 시트(팀원별 · 과제 · 가점)를 두지 않는다 */
+  scoped?: boolean
 }
 
 const CHIP =
@@ -68,6 +70,7 @@ export function TasksStatusBand({
   stalledCount,
   unassignedCount,
   members,
+  scoped = false,
   ...sheet
 }: TasksStatusBandProps) {
   // 지금 걸린 목록 필터 — 같은 칩을 다시 누르면 풀린다. 칩은 서버에 다시 묻지 않고 주소만 바꾼다(filter-link.tsx)
@@ -213,6 +216,7 @@ export function TasksStatusBand({
         })}
       </div>
 
+      {!scoped && (
       <Sheet>
         <SheetTrigger
           render={
@@ -239,6 +243,7 @@ export function TasksStatusBand({
           <TasksOverviewSheet {...sheet} />
         </SheetContent>
       </Sheet>
+      )}
     </div>
   )
 }

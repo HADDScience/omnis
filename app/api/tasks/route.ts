@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db"
 import { createNotification } from "@/lib/notifications"
 import { authWithIntern as auth } from "@/lib/auth"
 import { principalFor, internMessageWhere } from "@/lib/access/principal"
+import { internCreateParentError } from "@/lib/task-tree"
 import { syncEmbeddingsSafe } from "@/lib/embeddings"
 import { apiError, parseJson, writeActivity } from "@/lib/api"
 import { normalizeName } from "@/lib/name-match"
@@ -152,8 +153,12 @@ export async function POST(req: NextRequest) {
   }
   const parentTaskId = typeof body.parentTaskId === "string" && body.parentTaskId ? body.parentTaskId : null
   let parentProjectId: string | null = null
+  // 인턴은 범위 안 업무의 하위로만 만든다 — 상위 없이 만들면 범위 밖 뿌리가 생긴다(lib/task-tree.ts)
+  if (intern) {
+    const err = internCreateParentError(intern, parentTaskId)
+    if (err) return apiError(400, err)
+  }
   if (parentTaskId) {
-    if (intern && !intern.taskIds.has(parentTaskId)) return apiError(400, "상위 업무를 찾을 수 없습니다")
     const parent = await prisma.task.findUnique({ where: { id: parentTaskId }, select: { projectId: true } })
     if (!parent) return apiError(400, "상위 업무를 찾을 수 없습니다")
     parentProjectId = parent.projectId

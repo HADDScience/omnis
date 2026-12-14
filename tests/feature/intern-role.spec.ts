@@ -8,6 +8,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { expect, test, type Page } from "@playwright/test"
 import { hashSync } from "bcryptjs"
 import { PrismaClient } from "../../generated/prisma/client"
+import { ONBOARDING_VERSION } from "../../lib/onboarding-version"
 import { DEMO_PASSWORD, hideSurveyBanner } from "./_setup"
 
 const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "")
@@ -137,6 +138,58 @@ test("하위 업무를 만들면 바로 범위에 들고, 자기 하위 아래�
   expect(cycle.status()).toBe(400)
 })
 
+test("업무 탭 — 직원과 같은 화면을 범위 안 업무로만 받고, 상위 없이 · 범위 밖 상위로는 만들지 못한다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  // 사용 안내가 화면을 덮으면 「새 업무」 를 누를 수 없다 — 안내는 다른 시험이 본다
+  await prisma.user.update({ where: { id: ids.intern }, data: { onboardingCompletedAt: new Date(), onboardingVersion: ONBOARDING_VERSION } })
+  await loginAs(page, INTERN)
+
+  // 서버가 보내는 문서(HTML + RSC 데이터) 전체에 범위 밖 업무 id · 이름 · 프로젝트가 한 건도 없다
+  const doc = await page.request.get("/tasks")
+  expect(doc.status()).toBe(200)
+  const raw = await doc.text()
+  const leaked = ["a", "b", "x"].filter((k) => raw.includes(ids[k]))
+  expect(leaked, leaked.map((k) => raw.slice(Math.max(0, raw.indexOf(ids[k]) - 300), raw.indexOf(ids[k]) + 100)).join("\n----\n")).toEqual([])
+  for (const hidden of ["상위A", "상위B", "옆X", "비밀 프로젝트"]) expect(raw).not.toContain(hidden)
+  expect(raw).toContain(ids.d)
+  expect(raw).toContain(ids.e)
+  // 화면을 그리는 동안 오간 응답에도 범위 밖 id 가 없다
+  const bodies: string[] = []
+  page.on("response", async (r) => {
+    if (r.request().resourceType() === "fetch" || r.request().resourceType() === "document") bodies.push(await r.text().catch(() => ""))
+  })
+
+  // 직원과 같은 화면 — 현황 띠 · 필터 · 보드. 사람별 칩 · 회사 현황 「상세」 · 프로젝트 정리는 없다
+  await page.goto("/tasks")
+  const root = page.locator("[data-intern-tasks]")
+  await expect(root.getByText(`${tag} 맡은D`).first()).toBeVisible({ timeout: 20_000 })
+  await expect(root.getByRole("button", { name: "필터" })).toBeVisible()
+  await expect(root.getByText("멈춤").first()).toBeVisible()
+  await expect(root.getByRole("button", { name: "상세" })).toHaveCount(0)
+  await expect(root.getByRole("link", { name: "프로젝트 정리" })).toHaveCount(0)
+  await expect(root.locator('a[href*="assignee="]')).toHaveCount(0)
+  // 위계 — 하위 E 카드에 상위 D 가 상세 빵부스러기와 같은 꼴로 보인다
+  await expect(root.locator("[data-task-path]", { hasText: `${tag} 맡은D` }).first()).toBeVisible()
+  expect(bodies.filter((b) => ["a", "b", "x"].some((k) => b.includes(ids[k])))).toEqual([])
+
+  // 만들기 — 서버가 상위 없음 · 범위 밖 상위를 거절한다
+  const noParent = await page.request.post("/api/tasks", { data: { name: "뿌리로", ownerIds: [ids.intern] } })
+  expect(noParent.status()).toBe(400)
+  expect(await noParent.text()).toContain("상위 업무를 골라야")
+  expect((await page.request.post("/api/tasks", { data: { name: "몰래", parentTaskId: ids.a, ownerIds: [ids.intern] } })).status()).toBe(400)
+  expect(await prisma.task.count({ where: { name: { in: ["뿌리로", "몰래"] }, instructorId: ids.intern } })).toBe(0)
+
+  // 화면 「새 업무」 — 상위를 고르고 만들면 그 하위로 생긴다
+  await root.getByRole("button", { name: "새 업무" }).click()
+  const dialog = page.getByRole("dialog")
+  await dialog.getByLabel("상위 업무").selectOption(ids.e)
+  await dialog.getByLabel("업무 이름").fill(`${tag} 화면에서G`)
+  await dialog.getByRole("button", { name: "만들기" }).click()
+  await expect(dialog).toBeHidden({ timeout: 15_000 })
+  await expect.poll(async () => (await prisma.task.findFirst({ where: { name: `${tag} 화면에서G` }, select: { parentTaskId: true } }))?.parentTaskId, { timeout: 10_000 }).toBe(ids.e)
+  await expect(root.getByText(`${tag} 화면에서G`).first()).toBeVisible({ timeout: 15_000 })
+})
+
 test("grant 를 주고 거두면 다음 요청부터 바로 바뀌고, 기간이 끝나면 끊긴다", async ({ page }) => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
   await loginAs(page, INTERN)
@@ -149,6 +202,9 @@ test("grant 를 주고 거두면 다음 요청부터 바로 바뀌고, 기간이
   // 마지막 날이 지나면 — jwt 가 요청마다 다시 읽어 세션째 끊는다
   await prisma.user.update({ where: { id: ids.intern }, data: { accessUntil: new Date(Date.now() - 60_000) } })
   expect((await page.request.get("/api/tasks")).status()).toBe(401)
+  // 기간이 끝난 인턴의 업무 탭 응답에도 회사 업무가 실리지 않는다(범위 밖 id 0건)
+  const expired = await (await page.request.get("/tasks")).text()
+  expect(["a", "b", "x", "d"].filter((k) => expired.includes(ids[k]))).toEqual([])
   await prisma.user.update({ where: { id: ids.intern }, data: { accessUntil: null } })
 })
 

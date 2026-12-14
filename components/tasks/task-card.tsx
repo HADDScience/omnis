@@ -31,6 +31,8 @@ export interface TaskCardData {
   /** 미완료인데 담당자가 없다 — lib/task-unassigned.ts */
   unassigned?: boolean
   projectName: string | null
+  /** 범위 안 상위 업무 이름(A › B) — 상세 빵부스러기와 같은 꼴. 인턴 화면만 채운다 */
+  parentPath?: string | null
   productName: string | null
   productColor: string | null
   deadline: string | null
@@ -127,6 +129,11 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
           >
             {task.name}
           </span>
+          {task.parentPath && (
+            <span data-task-path className="truncate text-[10.5px] text-muted-foreground" title={task.parentPath}>
+              {task.parentPath} ›
+            </span>
+          )}
           {task.projectName && (
             <span
               className="truncate text-[10.5px] text-muted-foreground"
@@ -191,6 +198,11 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
           </Badge>
         )}
       </div>
+      {task.parentPath && (
+        <span data-task-path className="truncate text-[10.5px] text-muted-foreground" title={task.parentPath}>
+          {task.parentPath} ›
+        </span>
+      )}
       <span className={cn("text-[12.5px] font-medium leading-snug", isDone && "line-through text-muted-foreground")}>
         {task.name}
       </span>

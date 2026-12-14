@@ -21,7 +21,7 @@ const QUICK_FILTERS = [
   { key: "unassigned", label: UNASSIGNED_LABEL },
 ] as const
 
-export function TasksFilterMenu({ active }: { active: string | null }) {
+export function TasksFilterMenu({ active, scoped = false }: { active: string | null; scoped?: boolean }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -50,10 +50,15 @@ export function TasksFilterMenu({ active }: { active: string | null }) {
           </DropdownMenuItem>
         ))}
         {/* 폰 툴바에는 「프로젝트 정리」 를 둘 자리가 없어 여기로 옮긴다 */}
-        <DropdownMenuSeparator className="sm:hidden" />
-        <DropdownMenuItem render={<Link href="/tasks/projects" />} className="sm:hidden">
-          프로젝트 정리
-        </DropdownMenuItem>
+        {/* 인턴은 프로젝트를 보지 않는다 */}
+        {!scoped && (
+          <>
+            <DropdownMenuSeparator className="sm:hidden" />
+            <DropdownMenuItem render={<Link href="/tasks/projects" />} className="sm:hidden">
+              프로젝트 정리
+            </DropdownMenuItem>
+          </>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

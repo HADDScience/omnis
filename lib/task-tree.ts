@@ -138,3 +138,31 @@ export async function setParent(taskId: string, parentId: string | null): Promis
     { isolationLevel: "Serializable" },
   )
 }
+
+/**
+ * 목록 카드의 위치 줄 — 업무마다 범위 안 상위들의 이름을 위에서부터 「›」 로 잇는다(상세 빵부스러기와 같은 꼴).
+ * 상위가 범위 밖(또는 받은 줄에 없음)이면 거기서 끊는다 — 그 위 이름은 만들지 않는다. 뿌리는 null.
+ */
+export function scopedPathLabels(rows: readonly { id: string; name: string; parentTaskId: string | null }[]): Map<string, string | null> {
+  const byId = new Map(rows.map((r) => [r.id, r]))
+  const out = new Map<string, string | null>()
+  for (const r of rows) {
+    const names: string[] = []
+    const seen = new Set([r.id])
+    let p = r.parentTaskId ? byId.get(r.parentTaskId) : undefined
+    while (p && !seen.has(p.id)) {
+      seen.add(p.id)
+      names.unshift(p.name)
+      p = p.parentTaskId ? byId.get(p.parentTaskId) : undefined
+    }
+    out.set(r.id, names.length ? names.join(" › ") : null)
+  }
+  return out
+}
+
+/** 인턴이 업무를 만들 때 — 상위는 반드시 범위 안 업무. 상위 없이 만들면 범위 밖 뿌리가 생긴다 */
+export function internCreateParentError(scope: { taskIds: ReadonlySet<string> }, parentTaskId: string | null): string | null {
+  if (!parentTaskId) return "상위 업무를 골라야 합니다 — 맡은 업무의 하위로만 만들 수 있습니다"
+  if (!scope.taskIds.has(parentTaskId)) return "상위 업무를 찾을 수 없습니다"
+  return null
+}

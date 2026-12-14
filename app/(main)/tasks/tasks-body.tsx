@@ -33,19 +33,21 @@ interface TasksBodyProps {
   products: WorkspaceViewProps["products"]
   projects: WorkspaceViewProps["projects"]
   toolbarEnd: ReactNode
+  /** 인턴 화면 — 범위 안 업무만 받는다. 담당자 거르기 · 담당 바꾸기 · 프로젝트 정리 링크를 두지 않는다 */
+  scoped?: boolean
 }
 
 /**
  * 업무 목록 · 보드 · 관계도 — 필터(?filter= · ?assignee=)를 브라우저에서 건다.
  * 서버는 업무 전체를 한 번 내려 주고, 칩을 누를 때마다 다시 묻지 않는다(filter-link.tsx).
  */
-export function TasksBody({ tasks, members, currentUserId, products, projects, toolbarEnd }: TasksBodyProps) {
+export function TasksBody({ tasks, members, currentUserId, products, projects, toolbarEnd, scoped = false }: TasksBodyProps) {
   // 칩의 켜짐 표시는 바로 바꾸고, 업무 682장을 다시 그리는 일은 뒤로 미룬다 — 필터를 풀 때 0.3초쯤 걸렸다
   const current = useTasksFilter()
   const filter = useDeferredValue(current.filter)
   const assigneeId = useDeferredValue(current.assignee)
   // 모르는 사람 ID 는 무시한다 — 빈 목록보다 전체 목록이 덜 헷갈린다
-  const assignee = members.find((m) => m.id === assigneeId) ?? null
+  const assignee = scoped ? null : (members.find((m) => m.id === assigneeId) ?? null)
 
   // 보드는 받은 배열이 바뀌면 끌어 옮긴 상태를 버리고 새로 받는다 — 필터가 바뀔 때만 새 배열을 만든다
   const filtered = useMemo(
@@ -92,6 +94,7 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
         projectName: t.projectName,
         productName: t.productName,
         productColor: t.productColor,
+        parentPath: t.parentPath ?? null,
         deadline: t.deadline,
       })),
     [cards]
@@ -106,9 +109,16 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
   return (
     <TasksViews
       boardTasks={boardTasks}
-      members={members}
-      onAssign={quick.assign}
-      listSlot={<TaskRowsView tasks={cards} members={members} onAssign={quick.assign} keepOrder={unassignedView} />}
+      members={scoped ? undefined : members}
+      onAssign={scoped ? undefined : quick.assign}
+      listSlot={
+        <TaskRowsView
+          tasks={cards}
+          members={scoped ? undefined : members}
+          onAssign={scoped ? undefined : quick.assign}
+          keepOrder={unassignedView}
+        />
+      }
       workspace={{ products, projects, tasks: workspaceTasks }}
       toolbarStart={
         <>
@@ -127,7 +137,7 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
               전체
             </Badge>
           )}
-          <TasksFilterMenu active={filter} />
+          <TasksFilterMenu active={filter} scoped={scoped} />
         </>
       }
       toolbarEnd={toolbarEnd}

@@ -45,3 +45,27 @@ test("인턴은 범위 안에서만 옮기고, 맨 위로는 자기 업무만", 
   assert.equal(internMoveError({ scope, taskId: "E", parentId: null, ownsTask: true }), null)
   assert.match(internMoveError({ scope, taskId: "E", parentId: null, ownsTask: false }) ?? "", /맨 위로/)
 })
+
+test("scopedPathLabels — 범위 안 상위만 위에서부터 잇고, 받은 줄에 없는 상위에서 끊는다", async () => {
+  const { scopedPathLabels } = await import("./task-tree")
+  const rows = [
+    { id: "D", name: "맡은D", parentTaskId: "B" }, // B 는 범위 밖이라 줄에 없다
+    { id: "E", name: "하위E", parentTaskId: "D" },
+    { id: "F", name: "손자F", parentTaskId: "E" },
+  ]
+  const m = scopedPathLabels(rows)
+  assert.equal(m.get("D"), null)
+  assert.equal(m.get("E"), "맡은D")
+  assert.equal(m.get("F"), "맡은D › 하위E")
+  // 고리가 있어도 멈춘다
+  const loop = scopedPathLabels([{ id: "a", name: "A", parentTaskId: "b" }, { id: "b", name: "B", parentTaskId: "a" }])
+  assert.equal(loop.get("a"), "B")
+})
+
+test("internCreateParentError — 상위 없음 · 범위 밖은 거절, 범위 안만 통과", async () => {
+  const { internCreateParentError } = await import("./task-tree")
+  const scope = { taskIds: new Set(["D", "E"]) }
+  assert.match(internCreateParentError(scope, null) ?? "", /상위 업무를 골라야/)
+  assert.equal(internCreateParentError(scope, "X"), "상위 업무를 찾을 수 없습니다")
+  assert.equal(internCreateParentError(scope, "E"), null)
+})
