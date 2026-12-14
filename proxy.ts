@@ -31,19 +31,28 @@ function passOrLogin(request: NextRequest, event: NextFetchEvent): NextResponse 
   return pass()
 }
 
+/**
+ * 감싸개로 역할만 읽고, 감싸개가 만든 응답은 쓰지 않는다.
+ * 감싸개는 응답에 세션 쿠키를 다시 써 준다(만료 연장 · 못 푸는 쿠키 지우기). 닫힌 화면의 미리 받기(/omnis · /tasks/projects)는
+ * 화면을 쓰는 동안 계속 나가는데, 쿠키가 바뀌기 전에 떠난 요청의 답이 예전 쿠키를 다시 심어 로그아웃 · 세션 만료를 되돌렸다
+ * (2026-12-14 session-expired.spec 이 CI 에서 흔들림 — 끝난 세션이 되살아나 「로그인이 만료됐습니다」 가 안 떴다).
+ * 세션 쿠키는 /api/auth 가 맡는다. 여기서는 응답을 새로 만든다.
+ */
 async function internGate(request: NextRequest, event: NextFetchEvent, pass: () => NextResponse): Promise<NextResponse> {
+  let intern = false
   const run = authProxy((req) => {
-    const role = (req.auth?.user as { role?: string } | undefined)?.role
-    if (role !== "INTERN") return pass()
-    // 감싸개가 넘기는 req 는 AUTH_URL 기준으로 다시 만든 것이라 basePath 를 모른다 — 원래 요청의 주소로 만든다
-    const home = request.nextUrl.clone()
-    home.pathname = INTERN_HOME
-    home.search = ""
-    const res = NextResponse.redirect(home, 307)
-    res.headers.set("Cache-Control", "no-store")
-    return res
+    intern = (req.auth?.user as { role?: string } | undefined)?.role === "INTERN"
+    return NextResponse.next()
   }) as unknown as NextMiddleware // 감싸개는 미들웨어 · 라우트 양쪽 모양이라 타입이 라우트 쪽으로 잡힌다
-  return (await run(request, event)) as NextResponse
+  await run(request, event)
+  if (!intern) return pass()
+  // 감싸개가 넘기는 req 는 AUTH_URL 기준으로 다시 만든 것이라 basePath 를 모른다 — 원래 요청의 주소로 만든다
+  const home = request.nextUrl.clone()
+  home.pathname = INTERN_HOME
+  home.search = ""
+  const res = NextResponse.redirect(home, 307)
+  res.headers.set("Cache-Control", "no-store")
+  return res
 }
 
 /**
