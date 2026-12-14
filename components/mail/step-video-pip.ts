@@ -30,6 +30,10 @@ export function readVideoPipEnv(): VideoPipEnv {
     pictureInPictureEnabled: (document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled === true,
     hasWebkitPresentation: typeof v.webkitSetPresentationMode === "function",
     webkitSupportsPip,
+    standalone:
+      (navigator as Navigator & { standalone?: boolean }).standalone === true ||
+      window.matchMedia("(display-mode: standalone)").matches ||
+      window.matchMedia("(display-mode: fullscreen)").matches,
   }
 }
 

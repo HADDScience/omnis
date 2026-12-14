@@ -99,6 +99,26 @@ export function videoStepAt(t: number): number {
   return Math.min(WORKS_STEPS.length - 1, Math.floor(r / STEP_VIDEO.perStep))
 }
 
+/**
+ * iOS 홈 화면 앱에서 웍스를 진짜 Safari 로 여는가 — 링크(target=_blank)는 앱 안 시트(SFSafariViewController)로 떠서
+ * 앱 전환으로 오갈 수 없다(2026-12-14 정우창 실기기). x-safari-https:// 는 문서에 없는 스킴이라 안 열리면 원래 링크로 되돌린다.
+ * webkit 프레젠테이션 API 는 iOS WebKit 에만 있어 안드로이드 홈 화면 앱은 여기 걸리지 않는다.
+ */
+export function opensInSafari(e: Pick<VideoPipEnv, "wide" | "standalone" | "hasWebkitPresentation">): boolean {
+  return !e.wide && !!e.standalone && e.hasWebkitPresentation
+}
+
+/**
+ * Safari 에서 여는 웍스 안내 페이지 — 로그인 없이 열리고, 단추 한 번에 단계 영상 PiP + 웍스 새 탭(components/mail/works-guide.tsx).
+ * 홈 화면 앱은 PiP 를 못 띄우니 Safari 쪽에서 띄운다.
+ */
+export const WORKS_GUIDE_PATH = "/works-guide"
+
+/** https 주소를 Safari 앱으로 여는 스킴으로 — https 가 아니면 그대로 */
+export function safariUrl(url: string): string {
+  return url.startsWith("https://") ? `x-safari-https://${url.slice("https://".length)}` : url
+}
+
 /** 동영상 PiP 로 안내를 띄울 수 있는지 판단하는 재료 — 화면(components/mail/step-video-pip.ts)이 브라우저에서 읽어 넘긴다 */
 export type VideoPipEnv = {
   /** 768px 이상 — 데스크톱은 Document PiP · 화면 안 카드를 그대로 쓴다 */
@@ -109,6 +129,11 @@ export type VideoPipEnv = {
   pictureInPictureEnabled: boolean
   hasWebkitPresentation: boolean
   webkitSupportsPip: boolean
+  /**
+   * 홈 화면에 설치한 앱(standalone · fullscreen)으로 열었는가. iOS 홈 화면 앱은 PiP API 가 다 있다고 답하지만
+   * (pictureInPictureEnabled true) 실제로는 창이 뜨지 않는다 — WebKit 버그 280627 · 303885, 2026-12-14 정우창 실기기
+   */
+  standalone?: boolean
 }
 
 /**
@@ -118,6 +143,8 @@ export type VideoPipEnv = {
  */
 export function videoPipMode(e: VideoPipEnv): "webkit" | "standard" | null {
   if (e.wide || !e.canPlayMp4) return null
+  // iOS 홈 화면 앱 — 지원한다고 답해도 PiP 가 뜨지 않는다(webkit API 가 있는 건 iOS 뿐이라 안드로이드 앱은 그대로 쓴다)
+  if (e.standalone && e.hasWebkitPresentation) return null
   if (e.hasWebkitPresentation && e.webkitSupportsPip) return "webkit"
   if (e.hasRequestPip && e.pictureInPictureEnabled) return "standard"
   return null

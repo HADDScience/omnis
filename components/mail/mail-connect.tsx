@@ -7,7 +7,7 @@ import { Mail01Icon, LinkSquare02Icon, Copy01Icon, Tick02Icon } from "@hugeicons
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { PasswordInput } from "@/components/ui/password-input"
-import { prepareVideoPip, type VideoPip } from "./step-video-pip"
+import { prepareVideoPip, readVideoPipEnv, type VideoPip } from "./step-video-pip"
 import { Label } from "@/components/ui/label"
 import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
@@ -22,6 +22,9 @@ import {
   issuerTarget,
   looksLikeAppPassword,
   parseSaved,
+  opensInSafari,
+  safariUrl,
+  WORKS_GUIDE_PATH,
 } from "@/lib/mail/connect-steps"
 
 type PipApi = { requestWindow: (o: { width: number; height: number }) => Promise<Window>; window: Window | null }
@@ -63,6 +66,8 @@ function copyStyles(pip: Window) {
 }
 
 /** 클립보드를 스크립트로 읽을 수 있는가 — http(보안 컨텍스트가 아님)에서는 navigator.clipboard 가 없다 */
+/** Safari 스킴으로 연 뒤 이 화면이 숨겨지기를 기다리는 시간 — 넘으면 안 열린 것으로 본다 */
+const SAFARI_WAIT_MS = 1500
 const canReadClipboard = (win: Window) => win.isSecureContext && typeof win.navigator.clipboard?.readText === "function"
 
 interface GuideProps {
@@ -72,6 +77,8 @@ interface GuideProps {
   onShowSteps: () => void
   copied: boolean
   issuerBlocked: boolean
+  /** 폰에서 작은 안내 창을 못 띄우면 — 할 일을 먼저 보여 주고 이 단추로 웍스에 간다 */
+  goWorks?: boolean
   address: string
   /** 전에 연결에 성공한 주소 — 칸 대신 한 줄로 보여 주고 「바꾸기」 로만 고친다 */
   addressLocked: boolean
@@ -149,6 +156,15 @@ function GuideCard(p: GuideProps) {
         <p data-mail-video-pip-on className="mt-1 text-center text-[12px] text-muted-foreground">작은 안내 창에서 단계가 저절로 넘어갑니다</p>
       )}
 
+      {p.goWorks && !p.issuerBlocked && !p.returned && !p.inPip && (
+        <>
+          <p data-mail-go-works-note className="mt-3 text-[12.5px] text-muted-foreground">이 할 일을 기억해 두고 웍스로 가세요. 복사하고 돌아오면 바로 붙여 넣을 수 있습니다</p>
+          <a {...issuerLink} data-mail-go-works className={cn(buttonVariants(), "mt-2 h-[44px] w-full justify-between rounded-xl text-[14px]")} onClick={(e) => p.onOpenWorks(e, p.win)}>
+            웍스로 가기
+            <HugeiconsIcon icon={LinkSquare02Icon} size={16} aria-hidden />
+          </a>
+        </>
+      )}
       {p.issuerBlocked && (
         <a {...issuerLink} data-mail-issuer-blocked className={cn(buttonVariants(), "mt-3 h-[44px] w-full justify-between rounded-xl text-[14px]")} onClick={(e) => p.onOpenWorks(e, p.win)}>
           웍스 열기
@@ -259,6 +275,9 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [issuerBlocked, setIssuerBlocked] = useState(false)
+  const [goWorks, setGoWorks] = useState(false)
+  // iOS 홈 화면 앱에서 Safari 스킴이 안 열렸으면 그 뒤로는 원래 링크로
+  const safariFailed = useRef(false)
   const [pip, setPip] = useState<{ win: Window; root: HTMLElement } | null>(null)
   const busyRef = useRef(false)
   const issuer = useRef<Window | null>(null)
@@ -409,6 +428,38 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     const target = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen)
     if (target.kind === "tab") {
       setIssuerBlocked(false)
+      if (from === window && opensInSafari(readVideoPipEnv())) {
+        // iOS 홈 화면 앱 — 링크는 앱 안 시트로 떠서 앱 전환으로 오갈 수 없고 PiP 도 못 띄운다. 먼저 Safari 앱으로 안내 페이지를 열어 본다
+        if (!safariFailed.current) {
+          e.preventDefault()
+          let away = false
+          const gone = () => {
+            if (document.visibilityState === "hidden") away = true
+          }
+          // blur 는 보지 않는다 — 스킴을 열지 못해도 blur 가 오는 브라우저가 있다(CI Chromium). 앱이 바뀌면 화면이 숨겨진다
+          document.addEventListener("visibilitychange", gone)
+          window.addEventListener("pagehide", gone)
+          // 웍스 대신 Safari 의 안내 페이지 — 거기서 PiP 를 띄우고 웍스를 연다. https 가 아니면(로컬 · 시험) 스킴을 못 만드니 원래 링크로
+          const guideUrl = safariUrl(`${window.location.origin}${apiUrl(WORKS_GUIDE_PATH)}`)
+          if (!guideUrl.startsWith("x-safari-")) {
+            safariFailed.current = true
+            setIssuerBlocked(true)
+            return
+          }
+          window.location.href = guideUrl
+          window.setTimeout(() => {
+            document.removeEventListener("visibilitychange", gone)
+            window.removeEventListener("pagehide", gone)
+            if (away || document.visibilityState === "hidden") return
+            // Safari 가 열리지 않았다 — 원래 링크(앱 안 시트)로
+            safariFailed.current = true
+            setIssuerBlocked(true)
+          }, SAFARI_WAIT_MS)
+          return
+        }
+        // 앱 안 시트 — 시트가 이 화면을 덮을 뿐 화면이 숨겨지지 않아 돌아옴을 못 알아챈다. 「완료」 로 닫으면 붙여넣기부터
+        window.setTimeout(() => setReturned(true), 600)
+      }
       return
     }
     let popup = openWorksPopup(window, target.features)
@@ -445,6 +496,13 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     try {
       sessionStorage.setItem(STATE_KEY, JSON.stringify({ address, left: false }))
     } catch {}
+    // 폰인데 작은 안내 창을 못 띄우면(iOS 홈 화면 앱 등) 바로 웍스로 보내지 않는다 — 할 일을 먼저 보여 주고 「웍스로 가기」
+    const phone = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen).kind === "tab"
+    if (phone && !videoPip.current) {
+      e.preventDefault()
+      setGoWorks(true)
+      return
+    }
     // requestWindow 는 사용자 동작이 살아 있을 때 먼저 부른다(동기 구간에서 호출된다)
     if (canUsePip(window)) void openPip()
     openIssuer(e, window)
@@ -479,6 +537,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
         onShowSteps={() => setReturned(false)}
         copied={copied}
         issuerBlocked={issuerBlocked}
+        goWorks={goWorks}
         address={address}
         addressLocked={addressSaved && !editAddress && !!address.trim()}
         onUnlockAddress={() => setEditAddress(true)}
