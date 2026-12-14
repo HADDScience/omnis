@@ -11,12 +11,15 @@ import { cn } from "@/lib/utils"
 import { ChatMailSwitch, ChatMailTitle } from "@/components/messenger/chat-mail-switch"
 import type { ThreadSummary } from "@/lib/mail/service"
 import { MailConnect } from "./mail-connect"
+import type { AddressSource } from "@/lib/mail/address"
 import { MailThread } from "./mail-thread"
 import { MailCompose } from "./mail-compose"
 
 export interface MailStatus {
   connected: boolean
   address: string
+  /** 연결 전 주소 칸의 출처 — saved(전에 연결한 주소, 다시 묻지 않음) · account(계정 이메일) · none(빈칸) */
+  addressSource: AddressSource
 }
 
 /** 주소만 바꾼다 — 스레드 · 쓰기를 열고 닫을 때 서버에 다시 묻지 않는다. 뒤로 가기는 그대로 된다 */
@@ -74,7 +77,8 @@ export function MailApp({ initial }: { initial: MailStatus }) {
   async function disconnect() {
     await fetch(apiUrl("/api/mail/connect"), { method: "DELETE" })
     setThreads(null)
-    setStatus((s) => ({ ...s, connected: false }))
+    // 주소는 서버에 남아 있다 — 다음 연결에서 다시 묻지 않는다
+    setStatus((s) => ({ ...s, connected: false, addressSource: "saved" }))
     go({})
   }
 
@@ -163,7 +167,11 @@ export function MailApp({ initial }: { initial: MailStatus }) {
               </button>
             </>
           ) : (
-            <MailConnect defaultAddress={status.address} onConnected={() => setStatus((s) => ({ ...s, connected: true }))} />
+            <MailConnect
+              defaultAddress={status.address}
+              addressSaved={status.addressSource === "saved"}
+              onConnected={(address) => setStatus({ connected: true, address, addressSource: "saved" })}
+            />
           )}
         </aside>
 

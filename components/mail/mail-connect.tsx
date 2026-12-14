@@ -103,6 +103,9 @@ interface GuideProps {
   copied: boolean
   issuerBlocked: boolean
   address: string
+  /** 전에 연결에 성공한 주소 — 칸 대신 한 줄로 보여 주고 「바꾸기」 로만 고친다 */
+  addressLocked: boolean
+  onUnlockAddress: () => void
   password: string
   busy: boolean
   error: string | null
@@ -184,8 +187,22 @@ function GuideCard(p: GuideProps) {
           }}
         >
           <div className="flex flex-col gap-1">
-            <Label htmlFor="mail-address" className="text-[12px] text-muted-foreground">메일 주소</Label>
-            <Input id="mail-address" type="email" autoComplete="email" value={p.address} onChange={(e) => p.onAddress(e.target.value)} className="h-[44px] rounded-xl text-[14px]" />
+            {p.addressLocked ? (
+              <div data-mail-address-saved className="flex min-h-[44px] items-center justify-between gap-2 rounded-xl bg-foreground/[0.04] pl-3">
+                <span className="min-w-0">
+                  <span className="block text-[11.5px] text-muted-foreground">메일 주소</span>
+                  <span className="block truncate text-[14px]">{p.address}</span>
+                </span>
+                <button type="button" onClick={p.onUnlockAddress} className="flex h-[44px] shrink-0 items-center px-3 text-[13px] font-semibold text-primary">
+                  바꾸기
+                </button>
+              </div>
+            ) : (
+              <>
+                <Label htmlFor="mail-address" className="text-[12px] text-muted-foreground">메일 주소</Label>
+                <Input id="mail-address" type="email" autoComplete="email" placeholder="이름@haddscience.com" value={p.address} onChange={(e) => p.onAddress(e.target.value)} className="h-[44px] rounded-xl text-[14px]" />
+              </>
+            )}
           </div>
           <div className="flex flex-col gap-1">
             <Label htmlFor="mail-app-password" className="text-[12px] text-muted-foreground">외부 앱 비밀번호</Label>
@@ -251,9 +268,15 @@ function GuideCard(p: GuideProps) {
  * Chrome · Edge 데스크톱은 웍스 팝업 위에 항상 떠 있는 작은 안내 창(Document Picture-in-Picture)에서 끝내고,
  * 그 밖(Safari · Firefox · 폰)은 이 창 안의 같은 단계 카드로 한다.
  */
-export function MailConnect({ defaultAddress, onConnected }: { defaultAddress: string; onConnected: () => void }) {
+/**
+ * 주소 칸: defaultAddress 는 서버가 고른 값(lib/mail/address.ts) — 저장한 주소 · 계정 이메일 · 빈칸.
+ * addressSaved 면 전에 연결한 주소라 묻지 않고 한 줄로 보여 준다.
+ */
+export function MailConnect({ defaultAddress, addressSaved = false, onConnected }: { defaultAddress: string; addressSaved?: boolean; onConnected: (address: string) => void }) {
   const [step, setStep] = useState<number | null>(null)
   const [address, setAddress] = useState(defaultAddress)
+  const [editAddress, setEditAddress] = useState(false)
+  const savedAtMount = useRef(addressSaved)
   const [password, setPassword] = useState("")
   const [copied, setCopied] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -274,7 +297,8 @@ export function MailConnect({ defaultAddress, onConnected }: { defaultAddress: s
     if (!s) return
     setStep(s.step)
     setCopied(s.copied)
-    if (s.address) setAddress(s.address)
+    // 저장한 주소가 있으면 그게 앞선다
+    if (s.address && !savedAtMount.current) setAddress(s.address)
   }, [])
 
   useEffect(() => {
@@ -314,7 +338,7 @@ export function MailConnect({ defaultAddress, onConnected }: { defaultAddress: s
         try {
           issuer.current?.close()
         } catch {}
-        onConnected()
+        onConnected(address.trim())
       } finally {
         busyRef.current = false
         setBusy(false)
@@ -414,6 +438,8 @@ export function MailConnect({ defaultAddress, onConnected }: { defaultAddress: s
         copied={copied}
         issuerBlocked={issuerBlocked}
         address={address}
+        addressLocked={addressSaved && !editAddress && !!address.trim()}
+        onUnlockAddress={() => setEditAddress(true)}
         password={password}
         busy={busy}
         error={error}

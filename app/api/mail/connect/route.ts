@@ -18,10 +18,11 @@ export async function POST(req: NextRequest) {
   if (!parsed.success) return apiError(400, parsed.error.issues[0]?.message ?? "잘못된 요청입니다")
   const r = await connectMail(me.id, parsed.data.address, parsed.data.password)
   if (!r.ok) return NextResponse.json({ ok: false, reason: r.reason, error: REASON[r.reason] }, { status: 400 })
-  return NextResponse.json({ ok: true })
+  // 연결한 주소는 메일 연결에 남고, 계정 이메일이 비었으면 거기에도(lib/mail/service.ts rememberAccountEmail)
+  return NextResponse.json({ ok: true, address: parsed.data.address })
 }
 
-/** 연결 해제 — 비밀번호와 가져온 메일을 지운다 */
+/** 연결 해제 — 비밀번호와 가져온 메일을 지운다. 주소는 남긴다 */
 export async function DELETE() {
   const me = await mailUser()
   if (!me) return apiError(404, "찾을 수 없습니다")

@@ -16,5 +16,5 @@ export default async function MailPage() {
   if ((await principalFor(userId)).kind !== "staff") notFound()
   const me = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } })
   const s = await mailStatus(userId, me?.email ?? null)
-  return <MailApp initial={{ connected: s.connected, address: s.address }} />
+  return <MailApp initial={{ connected: s.connected, address: s.address, addressSource: s.addressSource }} />
 }

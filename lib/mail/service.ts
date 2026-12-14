@@ -9,6 +9,7 @@ import { buildThreads } from "./thread"
 import { mailTransport, type Creds, type Folder, type VerifyResult } from "./transport"
 import { quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
+import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
 
 /** 처음 가져오는 범위와 한 번에 가져오는 수 — 서버리스 한 요청이 너무 길지 않게 */
 export const FIRST_SYNC_DAYS = 90
@@ -17,36 +18,68 @@ export const ATTACH_LIMIT = 25 * 1024 * 1024
 
 type SyncState = Partial<Record<Folder, { uidValidity: string; lastUid: number }>>
 
-export async function mailStatus(userId: string, fallbackAddress: string | null) {
-  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, lastSyncAt: true } })
-  return acc ? { connected: true as const, address: acc.address, lastSyncAt: acc.lastSyncAt } : { connected: false as const, address: fallbackAddress ?? "" }
+/**
+ * 연결 상태. 연결 해제 뒤에도 MailAccount 행은 주소만 남는다(secretEnc 가 빈 값) — 다음 연결에서 주소를 다시 묻지 않는다.
+ * 연결 전 주소 칸: 저장한 주소 > 계정 이메일(시험용 @example.com 은 빼고) > 빈칸
+ */
+export async function mailStatus(userId: string, accountEmail: string | null) {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true, lastSyncAt: true } })
+  if (acc?.secretEnc) return { connected: true as const, address: acc.address, addressSource: "saved" as AddressSource, lastSyncAt: acc.lastSyncAt }
+  const d = defaultMailAddress(acc?.address, accountEmail)
+  return { connected: false as const, address: d.address, addressSource: d.source }
 }
 
 async function credsOf(userId: string): Promise<Creds | null> {
   const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true } })
-  return acc ? { address: acc.address, password: openSecret(acc.secretEnc) } : null
+  return acc?.secretEnc ? { address: acc.address, password: openSecret(acc.secretEnc) } : null
 }
 
-/** 붙여 넣은 외부 앱 비밀번호로 IMAP · SMTP 를 시험하고, 되면 암호화해 저장한다 */
-export async function connectMail(userId: string, address: string, password: string): Promise<VerifyResult> {
+export type AccountEmailResult = "filled" | "kept" | "taken"
+
+/**
+ * 연결에 성공한 주소를 계정 이메일에도 — 계정 이메일이 비어 있을 때만. 이미 다른 이메일이 있으면 그대로 두고,
+ * 같은 이메일을 다른 계정이 쓰고 있으면 건너뛴다(User.email 은 DB 유니크가 아니라 직접 본다. 유니크 오류도 건너뛴다).
+ * 이 저장이 실패해도 메일 연결은 그대로 진행한다.
+ */
+export async function rememberAccountEmail(userId: string, address: string): Promise<AccountEmailResult> {
+  try {
+    const me = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } })
+    if (!me || !shouldFillAccountEmail(me.email)) return "kept"
+    const taken = await prisma.user.findFirst({ where: { id: { not: userId }, email: { equals: address, mode: "insensitive" } }, select: { id: true } })
+    if (taken) return "taken"
+    const r = await prisma.user.updateMany({ where: { id: userId, OR: [{ email: null }, { email: "" }] }, data: { email: address } })
+    return r.count ? "filled" : "kept"
+  } catch (e) {
+    if ((e as { code?: string }).code === "P2002") return "taken"
+    console.error("[mail] 계정 이메일 저장 건너뜀", e)
+    return "kept"
+  }
+}
+
+/** 붙여 넣은 외부 앱 비밀번호로 IMAP · SMTP 를 시험하고, 되면 암호화해 저장한다. 실패한 주소는 아무 데도 남기지 않는다 */
+export async function connectMail(userId: string, address: string, password: string): Promise<VerifyResult & { accountEmail?: AccountEmailResult }> {
   const t = await mailTransport()
   const r = await t.verify({ address, password })
   if (!r.ok) return r
   const secretEnc = sealSecret(password)
   const prev = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true } })
+  const changed = !!prev && prev.address.toLowerCase() !== address.toLowerCase()
   // 주소를 바꿔 다시 연결하면 앞 주소의 캐시는 버린다
-  if (prev && prev.address.toLowerCase() !== address.toLowerCase()) await prisma.mailMessage.deleteMany({ where: { userId } })
+  if (changed) await prisma.mailMessage.deleteMany({ where: { userId } })
   await prisma.mailAccount.upsert({
     where: { userId },
     create: { userId, address, secretEnc },
-    update: { address, secretEnc, connectedAt: new Date(), ...(prev && prev.address.toLowerCase() !== address.toLowerCase() ? { syncState: {}, lastSyncAt: null } : {}) },
+    update: { address, secretEnc, connectedAt: new Date(), ...(changed ? { syncState: {}, lastSyncAt: null } : {}) },
   })
-  return r
+  return { ...r, accountEmail: await rememberAccountEmail(userId, address) }
 }
 
-/** 연결 해제 — 비밀번호와 가져온 메일 캐시를 모두 지운다 */
+/** 연결 해제 — 비밀번호와 가져온 메일 캐시를 지운다. 주소는 남겨 다음 연결에서 다시 묻지 않는다 */
 export async function disconnectMail(userId: string) {
-  await prisma.$transaction([prisma.mailMessage.deleteMany({ where: { userId } }), prisma.mailAccount.deleteMany({ where: { userId } })])
+  await prisma.$transaction([
+    prisma.mailMessage.deleteMany({ where: { userId } }),
+    prisma.mailAccount.updateMany({ where: { userId }, data: { secretEnc: "", syncState: {}, lastSyncAt: null } }),
+  ])
 }
 
 const list = (a: AddressObject | AddressObject[] | undefined): Addr[] =>
@@ -82,7 +115,7 @@ function toRow(userId: string, folder: Folder, uidValidity: string, uid: number,
 /** 받은함 · 보낸함에서 새 메일을 가져와 캐시에 넣는다. 읽음 표시는 바꾸지 않는다(IMAP readonly) */
 export async function syncMail(userId: string): Promise<{ added: number }> {
   const acc = await prisma.mailAccount.findUnique({ where: { userId } })
-  if (!acc) return { added: 0 }
+  if (!acc?.secretEnc) return { added: 0 }
   const creds = { address: acc.address, password: openSecret(acc.secretEnc) }
   const t = await mailTransport()
   const state = (acc.syncState ?? {}) as SyncState
@@ -106,8 +139,8 @@ export async function syncMail(userId: string): Promise<{ added: number }> {
 const HEAD = { id: true, folder: true, messageId: true, inReplyTo: true, references: true, subject: true, fromAddress: true, fromName: true, to: true, cc: true, date: true } as const
 
 async function threadIndex(userId: string) {
-  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true } })
-  if (!acc) return null
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true } })
+  if (!acc?.secretEnc) return null
   const rows = await prisma.mailMessage.findMany({ where: { userId }, select: HEAD, orderBy: { date: "asc" } })
   const msgs = rows.map((r) => ({ ...r, to: r.to as unknown as Addr[], cc: r.cc as unknown as Addr[] }))
   // 보낸함 사본과 받은함 사본(나에게도 보낸 메일)은 한 통으로 — 같은 Message-ID 면 보낸함 것을 남긴다

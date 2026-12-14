@@ -23,6 +23,9 @@ async function shot(page: Page, name: string) {
 /** 마지막 단계 카드에서 주소 · 비밀번호를 넣고 연결 */
 async function connect(scope: Locator, address: string, password: string) {
   const guide = scope.locator("[data-mail-guide]")
+  // 전에 연결한 주소는 한 줄로 보인다 — 「바꾸기」 로 칸을 연다
+  const saved = guide.locator("[data-mail-address-saved]")
+  if (await saved.isVisible()) await saved.getByRole("button", { name: "바꾸기" }).click()
   await guide.getByLabel("메일 주소").fill(address)
   await guide.getByLabel("외부 앱 비밀번호").fill(password)
   await guide.getByRole("button", { name: "연결", exact: true }).click()
@@ -42,6 +45,8 @@ test.describe.configure({ mode: "serial" })
 
 test.afterAll(async () => {
   await prisma.mailMessage.deleteMany({ where: { fromAddress: { startsWith: "lead-mail" } } }).catch(() => {})
+  await prisma.mailAccount.deleteMany({ where: { address: { startsWith: "lead-mail" } } }).catch(() => {})
+  await prisma.user.updateMany({ where: { email: { startsWith: "lead-mail" } }, data: { email: null } }).catch(() => {})
   await prisma.$disconnect()
 })
 
@@ -191,7 +196,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       if (kind === "phone") await thread.getByRole("button", { name: "메일 목록" }).click()
       await page.getByRole("button", { name: "메일 연결 해제" }).click()
       await expect(card).toBeVisible()
-      expect(await prisma.mailAccount.count({ where: { address: LEAD } })).toBe(0)
+      // 비밀번호는 지우고 주소만 남긴다(다음 연결에서 다시 묻지 않는다)
+      expect((await prisma.mailAccount.findFirstOrThrow({ where: { address: LEAD } })).secretEnc).toBe("")
       expect(await prisma.mailMessage.count({ where: { fromAddress: LEAD } })).toBe(0)
     })
   })
@@ -243,4 +249,87 @@ test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safar
   await expect(card.locator("[data-mail-pip-note]")).toHaveCount(0)
   expect(pages).toBe(0)
   await shot(page, "pc-fallback-step-create")
+})
+
+test("주소 칸 — 이메일 없거나 시험용이면 빈칸 · 성공한 주소만 저장 · 계정 이메일은 비었을 때만 · 다른 계정이 쓰면 건너뜀", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 읽고 쓴다")
+  test.setTimeout(180_000)
+  const me = await prisma.user.findUniqueOrThrow({ where: { name: "사원1" }, select: { id: true, email: true } })
+  const other = await prisma.user.findUniqueOrThrow({ where: { name: "부팀장" }, select: { id: true, email: true } })
+  const [A, B, C, D] = ["addr-a", "addr-b", "addr-c", "addr-d"].map((x) => `${x}@haddscience.example`)
+  const reset = async (email: string | null) => {
+    await prisma.mailMessage.deleteMany({ where: { userId: me.id } })
+    await prisma.mailAccount.deleteMany({ where: { userId: me.id } })
+    await prisma.user.update({ where: { id: me.id }, data: { email } })
+  }
+  const emailOf = async () => (await prisma.user.findUniqueOrThrow({ where: { id: me.id }, select: { email: true } })).email
+  const accountOf = () => prisma.mailAccount.findUnique({ where: { userId: me.id }, select: { address: true, secretEnc: true } })
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await login(page, "사원1")
+    await page.addInitScript(stubWorksOpen)
+    await page.addInitScript(() => {
+      Object.defineProperty(window, "documentPictureInPicture", { value: undefined, configurable: true })
+      sessionStorage.removeItem("omnis:mail-connect")
+    })
+    const card = page.locator("[data-mail-connect]")
+    const guide = card.locator("[data-mail-guide]")
+    const toLastStep = async () => {
+      await page.goto("/mail")
+      await card.locator("[data-mail-start]").click({ timeout: 30_000 })
+      for (let i = 0; i < 4; i++) await guide.locator("[data-mail-step-done]").click()
+      await expect(guide).toHaveAttribute("data-step", "paste")
+    }
+
+    // ① 이메일이 가려진 로컬 사본(@example.com) · 이메일 없음 — 빈칸
+    await reset("user761f65@example.com")
+    await toLastStep()
+    await expect(guide.getByLabel("메일 주소")).toHaveValue("")
+    await reset(null)
+    await toLastStep()
+    await expect(guide.getByLabel("메일 주소")).toHaveValue("")
+    await shot(page, "pc-5a-address-empty")
+
+    // 실패한 주소는 아무 데도 남기지 않는다
+    await connect(card, A, "틀린-비밀번호")
+    await expect(guide.getByRole("alert")).toHaveText("비밀번호가 맞지 않습니다", { timeout: 60_000 })
+    expect(await accountOf()).toBeNull()
+    expect(await emailOf()).toBeNull()
+
+    // ② 성공하면 메일 연결에 저장 + 비어 있던 계정 이메일도 채운다
+    await connect(card, A, "mock-ok")
+    await expect(page.getByRole("button", { name: "메일 연결 해제" })).toBeVisible({ timeout: 30_000 })
+    expect((await accountOf())?.address).toBe(A)
+    expect(await emailOf()).toBe(A)
+
+    // 해제 뒤 다시 연결 — 주소는 묻지 않고 한 줄로(「바꾸기」 로 고칠 수 있다)
+    expect((await page.request.delete("/api/mail/connect")).ok()).toBe(true)
+    expect(await accountOf()).toEqual({ address: A, secretEnc: "" })
+    await toLastStep()
+    await expect(guide.locator("[data-mail-address-saved]")).toContainText(A)
+    await expect(guide.getByLabel("메일 주소")).toHaveCount(0)
+    await shot(page, "pc-5b-address-saved")
+    await guide.locator("[data-mail-address-saved]").getByRole("button", { name: "바꾸기" }).click()
+    await expect(guide.getByLabel("메일 주소")).toHaveValue(A)
+
+    // 계정에 다른 이메일이 있으면 — 칸에 채워 두되(고칠 수 있게) 계정 이메일은 덮어쓰지 않는다
+    await reset(C)
+    await toLastStep()
+    await expect(guide.getByLabel("메일 주소")).toHaveValue(C)
+    await connect(card, D, "mock-ok")
+    await expect(page.getByRole("button", { name: "메일 연결 해제" })).toBeVisible({ timeout: 30_000 })
+    expect((await accountOf())?.address).toBe(D)
+    expect(await emailOf()).toBe(C)
+
+    // ③ 같은 이메일을 다른 계정이 쓰고 있으면 계정 쪽 저장만 건너뛰고 연결은 된다
+    await reset(null)
+    await prisma.user.update({ where: { id: other.id }, data: { email: B.toUpperCase() } })
+    const res = await page.request.post("/api/mail/connect", { data: { address: B, password: "mock-ok" } })
+    expect(res.ok()).toBe(true)
+    expect((await accountOf())?.address).toBe(B)
+    expect(await emailOf()).toBeNull()
+  } finally {
+    await reset(me.email)
+    await prisma.user.update({ where: { id: other.id }, data: { email: other.email } })
+  }
 })
