@@ -2,6 +2,8 @@ import { after, NextRequest, NextResponse } from "next/server"
 import { apiError } from "@/lib/api"
 import { mailUser } from "@/lib/mail/guard"
 import { ATTACH_LIMIT, sendMail, type OutgoingFile } from "@/lib/mail/service"
+import { MAIL_ATTACH_LIMIT_ERROR, parseFileIds } from "@/lib/mail/attach"
+import { loadMailFiles } from "@/lib/mail/attach-server"
 import type { Addr } from "@/lib/mail/compose"
 
 export const runtime = "nodejs"
@@ -27,12 +29,18 @@ export async function POST(req: NextRequest) {
   const form = await req.formData().catch(() => null)
   if (!form) return apiError(400, "잘못된 요청입니다")
   const text = String(form.get("text") ?? "")
-  const files: OutgoingFile[] = []
-  let total = 0
+  // 첨부는 화면이 먼저 올린 파일의 id(fileIds) — 운영 Vercel 은 요청 본문 4.5MB 를 넘으면 막는다(lib/mail/attach.ts).
+  // 「files」(본문에 실린 파일)는 배포 전에 열어 둔 화면이 보내는 것 — 작은 첨부만 닿는다
+  const ids = parseFileIds(form.getAll("fileIds"))
+  if (!ids) return apiError(400, "잘못된 요청입니다")
+  const loaded = await loadMailFiles(me.id, ids)
+  if (!loaded.ok) return apiError(loaded.status, loaded.error)
+  const files: OutgoingFile[] = [...loaded.files]
+  let total = files.reduce((n, f) => n + f.content.length, 0)
   for (const f of form.getAll("files")) {
     if (!(f instanceof File)) continue
     total += f.size
-    if (total > ATTACH_LIMIT) return apiError(400, "첨부는 합계 25MB 까지입니다")
+    if (total > ATTACH_LIMIT) return apiError(400, MAIL_ATTACH_LIMIT_ERROR)
     files.push({ filename: f.name, contentType: f.type || "application/octet-stream", content: Buffer.from(await f.arrayBuffer()) })
   }
   // 보낸편지함 사본 · 다시 가져오기는 응답 뒤에 — 화면은 SMTP 가 받자마자 「보냈습니다」
