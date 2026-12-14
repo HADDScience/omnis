@@ -6,7 +6,8 @@ import { getSystemUserId } from "@/lib/system-user"
 import { IS_DEMO, DEMO_STORAGE_MESSAGE } from "@/lib/demo"
 import { randomToken, sha256 } from "@/lib/ip-mcp"
 import type { WorkbenchCost } from "./pricing"
-import type { Job, JobStatus, JobStore } from "./runner"
+import { requestHeadline, type Job, type JobStatus, type JobStore } from "./runner"
+import { recordBigRun } from "@/lib/ai-budget"
 
 /** 이 client 로 발급한 토큰은 옴니스 MCP 에서 읽기 도구만 연다 — 마이그레이션 20261126180000_workbench 가 행을 만든다 */
 export const WORKBENCH_CLIENT_ID = "omnis-workbench"
@@ -30,7 +31,7 @@ const MIME: Record<string, string> = {
 export const mimeOfName = (name: string) => MIME[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream"
 
 const toJob = (r: {
-  id: string; userId: string; roomId: string; request: string; model: string; status: string; budgetKrw: number
+  id: string; userId: string; roomId: string; request: string; model: string; status: string
   sessionId: string | null; vaultId: string | null; tokenId: string | null; cursor: string | null; lastMessage: string | null
   startedAt: Date | null; costKrw: unknown
 }): Job => ({ ...r, status: r.status as JobStatus, costKrw: Number(r.costKrw) })
@@ -52,7 +53,6 @@ export function prismaJobStore(opts: { tokenTtlMinutes: number }): JobStore {
           ...(rest.cursor !== undefined ? { cursor: rest.cursor } : {}),
           ...(rest.lastMessage !== undefined ? { lastMessage: rest.lastMessage } : {}),
           ...(rest.startedAt !== undefined ? { startedAt: rest.startedAt } : {}),
-          ...(rest.budgetKrw !== undefined ? { budgetKrw: rest.budgetKrw } : {}),
           ...(rest.error !== undefined ? { error: rest.error } : {}),
           ...(rest.finishedAt !== undefined ? { finishedAt: rest.finishedAt } : {}),
           ...(rest.outputFileIds !== undefined ? { outputFileIds: rest.outputFileIds } : {}),
@@ -125,6 +125,44 @@ export function prismaJobStore(opts: { tokenTtlMinutes: number }): JobStore {
           roomId: job.roomId,
           runId: job.id,
         },
+      })
+    },
+    async recordFinish(job, f) {
+      const headline = requestHeadline(job.request)
+      const tokens = {
+        inputTokens: f.cost.inputTokens + f.cost.cacheWriteTokens + f.cost.cacheReadTokens,
+        outputTokens: f.cost.outputTokens,
+        cachedTokens: f.cost.cacheReadTokens,
+      }
+      // 작업마다 한 줄 — 화면에서 비용을 묻지 않는 대신 무엇에 얼마가 들었는지 여기 남긴다(2026-12-14)
+      await prisma.activityLog.create({
+        data: {
+          userId: job.userId,
+          action: "workbench.finished",
+          entity: "WorkbenchJob",
+          entityId: job.id,
+          title: `작업용 컴퓨터 ${Math.round(f.cost.krw).toLocaleString("ko-KR")}원 · ${headline.slice(0, 80)}`,
+          metadata: {
+            status: f.status, how: f.how, model: job.model, request: headline,
+            costKrw: f.cost.krw, costUsd: f.cost.usd, costSource: f.cost.source,
+            ...tokens, cacheWriteTokens: f.cost.cacheWriteTokens, activeSeconds: Math.round(f.cost.activeSeconds),
+            ms: f.ms, files: f.files,
+          },
+        },
+      })
+      // 한 건이 크게 들었으면 그 상황을 큰 실행 목록에(기준은 앱 AI 와 같은 ai_budget.bigRunKrw)
+      await recordBigRun({
+        kind: "workbench",
+        refId: job.id,
+        userId: job.userId,
+        question: job.request,
+        model: job.model,
+        turns: 0,
+        tools: {},
+        ...tokens,
+        costKrw: f.cost.krw,
+        ms: f.ms,
+        endReason: f.how,
       })
     },
     async mintToken(job) {

@@ -1,7 +1,7 @@
 // 옴니스 에이전트 한 구간 — Vercel AI SDK 7 WorkflowAgent. 계획서 「실행 모델」.
 //
 //   사용자 글 → 실행(AgentRun) → 이 Workflow 한 번 = 한 구간
-//     모델 ↔ 읽기 도구(자동) … 쓰기 도구를 부르면 needsApproval 로 멈추고 구간이 끝난다(카드 저장)
+//     모델 ↔ 읽기 도구 · 바로 도는 일(작업용 컴퓨터, 자동) … 쓰기 도구를 부르면 needsApproval 로 멈추고 구간이 끝난다(카드 저장)
 //   [확인] → DB 의 대화에 승인 응답을 붙여 이 Workflow 를 다시 연다 → WorkflowAgent 가 승인된 도구를 실행하고 이어 간다
 //
 // 이 파일은 Workflow 문맥(결정적 · Node 없음)에서 돈다. DB · 벤더 호출은 전부 steps.ts 의 "use step" 함수다.
@@ -11,7 +11,7 @@ import { getWorkflowMetadata, getWritable } from "workflow"
 import { OmnisLanguageModel } from "./model"
 import { limitReason, spentWith, usageOf, wrapUpFor, wrapUpNote } from "./limits"
 import { RUN_STOPPED_RESULT } from "./stop-stream"
-import { closeAgentStream, drainAgentQueue, loadAgentContext, runAgentReadTool, runAgentWriteTool, saveAgentPass } from "./steps"
+import { closeAgentStream, drainAgentQueue, loadAgentContext, runAgentReadTool, runAgentRunTool, runAgentWriteTool, saveAgentPass } from "./steps"
 
 /**
  * 누를 카드 없이 곧바로 이어 가는 일(막힌 제안 · 자동 승인한 쓰기)이 끝없이 돌지 않게.
@@ -45,7 +45,10 @@ export async function omnisAgentWorkflow(runId: string) {
               execute: (input: Record<string, unknown>, { toolCallId }: { toolCallId: string }) =>
                 runAgentWriteTool(runId, spec.name, input, toolCallId),
             }
-          : { execute: (input: Record<string, unknown>) => runAgentReadTool(runId, spec.name, input) }),
+          : spec.risk === "run"
+            ? // 바로 도는 일(작업용 컴퓨터) — 카드 없이 실행하고 결과를 모델에게 돌려준다
+              { execute: (input: Record<string, unknown>) => runAgentRunTool(runId, spec.name, input) }
+            : { execute: (input: Record<string, unknown>) => runAgentReadTool(runId, spec.name, input) }),
       })
     }
 

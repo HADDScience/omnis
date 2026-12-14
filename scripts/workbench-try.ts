@@ -4,7 +4,7 @@
  *
  *   WORKBENCH_ANTHROPIC_API_KEY=… WORKBENCH_AGENT_ID=… WORKBENCH_ENVIRONMENT_ID=… OUT=/tmp/wb npx tsx scripts/workbench-try.ts
  *
- * 비용 상한은 WORKBENCH_TASK_LIMIT_KRW(기본 3,000원)이 세션 예산으로 걸린다. 키는 출력하지 않는다.
+ * 세션 예산은 걸지 않는다(2026-12-14) — 쓴 비용은 OUT 의 usage.json · finish.json 에 남는다. 키는 출력하지 않는다.
  */
 import "dotenv/config"
 import fs from "node:fs"
@@ -32,7 +32,7 @@ async function main() {
   fs.mkdirSync(out, { recursive: true })
   const jobs = new Map<string, Job & { extra?: unknown }>()
   const job: Job = {
-    id: "try-" + Date.now(), userId: "local", roomId: "local", request: FAKE_REQUEST, model: c.model, status: "QUEUED", budgetKrw: c.taskLimitKrw,
+    id: "try-" + Date.now(), userId: "local", roomId: "local", request: FAKE_REQUEST, model: c.model, status: "QUEUED",
     sessionId: null, vaultId: null, tokenId: null, cursor: null, lastMessage: null, startedAt: null, costKrw: 0,
   }
   jobs.set(job.id, job)
@@ -49,6 +49,7 @@ async function main() {
     async post(_j, text) { const l = `${stamp()} ${text}`; log.push(l); console.log(l) },
     async saveOutput(_j, f) { fs.writeFileSync(path.join(out, f.name), f.bytes); return { ok: true, fileId: f.name } },
     async recordUsage(_j, cost) { fs.writeFileSync(path.join(out, "usage.json"), JSON.stringify(cost, null, 1)) },
+    async recordFinish(_j, f) { fs.writeFileSync(path.join(out, "finish.json"), JSON.stringify(f, null, 1)) },
     async mintToken() { throw new Error("로컬 시범은 MCP 를 붙이지 않는다") },
     async revokeToken() {},
   }

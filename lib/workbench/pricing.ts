@@ -63,17 +63,3 @@ export function sessionCost(model: string, u: SessionUsageLike | null | undefine
 }
 
 const round6 = (x: number) => Math.round(x * 1e6) / 1e6
-
-/** 원 → 세션 예산(달러 센트, 정수 문자열). 0 이하는 1센트로 */
-export function budgetCents(krw: number, krwPerUsd: number): string {
-  return String(Math.max(1, Math.floor((krw / krwPerUsd) * 100)))
-}
-
-/** 시작 카드에 보이는 예상 — 계획 v3 3-2 표(스킬 없음, Sonnet). 실측 전 가정이다 */
-export const ESTIMATE_KRW = { light: 380, standard: 1_130, heavy: 2_790 } as const
-export type TaskSize = keyof typeof ESTIMATE_KRW
-
-export function estimateKrw(size: TaskSize, model: string): number {
-  const mult = model.includes("opus") ? 2 : model.includes("haiku") ? 0.1 : 1
-  return Math.round(ESTIMATE_KRW[size] * mult)
-}

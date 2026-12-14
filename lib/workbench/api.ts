@@ -31,7 +31,7 @@ export function anthropicWorkbenchApi(client: Anthropic): WorkbenchApi {
         environment_id: p.environmentId,
         title: p.title,
         ...(p.vaultIds.length ? { vault_ids: p.vaultIds } : {}),
-        budget: { type: "limit", max_list_cost: { amount: p.budgetCents, currency: "USD" } },
+        // 세션 예산(budget)은 걸지 않는다 — 작업이 비용 때문에 중간에 멈추지 않게(2026-12-14). 한도는 사람별 월 예산 하나(service.ts)
         // 세션을 만드는 같은 호출에서 일을 시작한다(initial_events) — 따로 보내다 끊길 틈이 없다
         initial_events: [{ type: "user.message", content: [{ type: "text", text: p.text }] }],
       })
@@ -48,9 +48,6 @@ export function anthropicWorkbenchApi(client: Anthropic): WorkbenchApi {
     async getSession(sessionId) {
       const s = await client.beta.sessions.retrieve(sessionId)
       return { status: s.status, usage: (s.usage ?? null) as never }
-    },
-    async setBudget(sessionId, cents) {
-      await client.beta.sessions.update(sessionId, { budget: { type: "limit", max_list_cost: { amount: cents, currency: "USD" } } })
     },
     async interrupt(sessionId) {
       await client.beta.sessions.events.send(sessionId, { events: [{ type: "user.interrupt" }] })

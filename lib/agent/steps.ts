@@ -20,6 +20,13 @@ export async function runAgentWriteTool(runId: string, name: string, input: Reco
   return writeTool(runId, name, input, toolCallId)
 }
 
+/** 확인 없이 바로 도는 일(작업용 컴퓨터) — 쓰기 카드를 거치지 않는다 */
+export async function runAgentRunTool(runId: string, name: string, input: Record<string, unknown>) {
+  "use step"
+  const { runTool } = await import("./store")
+  return runTool(runId, name, input)
+}
+
 export async function saveAgentPass(runId: string, pass: PassResult) {
   "use step"
   const { savePass } = await import("./store")

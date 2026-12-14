@@ -9,6 +9,7 @@
 //   쓰기  — 확인 카드
 //   되돌리기 어려운 것(삭제 · 전사방 게시 · 알림 응답 · 지식재산권 기록) — 쓰기와 같은 확인 카드. 카드에 무엇이 따라오는지 적는다
 //   사용자가 고른 권한 모드(매번 묻기 · 자동 승인 · 읽기만)는 lib/agent/permission-mode.ts — 자동 승인은 모든 쓰기를 카드 없이 실행한다
+//   바로 도는 일(run) — 작업용 컴퓨터. 카드 없이 실행한다(2026-12-14). 읽기만 모드에서는 쓰기처럼 주지 않는다
 //
 // MCP 도구 가운데 열지 않은 것(AGENT_EXCLUDED) — 에이전트가 곧 옴니스라 다시 부를 까닭이 없거나, 셸 클라이언트용이다.
 import { prisma } from "@/lib/db"
@@ -22,7 +23,7 @@ import { TASK_STATUS_LABELS, PRIORITY_LABELS } from "@/lib/constants"
 import { migrateContent } from "@/lib/omnis-types"
 import { sectionToText } from "@/lib/embeddings"
 import type { Caller } from "@/lib/omnis-mcp"
-import { AGENT_READ_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, legacyDescription, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
+import { AGENT_READ_NAMES, AGENT_RUN_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, MCP_TOOL_NAMES, legacyDescription, toolPolicy, type ToolName, type TOOL_POLICY } from "@/lib/tools/registry"
 import { READ_CONVERSATION_SPEC, readConversation } from "./conversation"
 import { ROW_SOURCE_NOTE, ROW_SOURCE_TOOLS, attachRowSources, rowIdsOf, type RowEvidence } from "./row-sources"
 import { canSee } from "@/lib/objects/access"
@@ -31,7 +32,8 @@ import { isIntern, principalFor } from "@/lib/access/principal"
 import { internAgentToolAllowed } from "@/lib/access/intern-policy"
 import { ko } from "date-fns/locale"
 
-export type ToolRisk = "read" | "write"
+/** read 자동 · write 확인 카드(권한 모드에 따라) · run 확인 없이 바로 도는 일(작업용 컴퓨터, lib/workbench/agent-tools.ts) */
+export type ToolRisk = "read" | "write" | "run"
 
 export interface AgentToolSpec {
   name: string
@@ -73,7 +75,7 @@ const AGENT_DESCRIPTIONS: Record<string, string> = {
 }
 
 /** 앱 AI 에 열린 도구 이름 전부 — 옛 도구 표시(legacyDescription)는 대신 쓸 도구가 여기 있을 때만 */
-const AGENT_NAMES: ReadonlySet<string> = new Set([...AGENT_READ_NAMES, ...AGENT_WRITE_NAMES])
+const AGENT_NAMES: ReadonlySet<string> = new Set([...AGENT_READ_NAMES, ...AGENT_WRITE_NAMES, ...AGENT_RUN_NAMES])
 
 const WRITE_SUFFIX = " — 쓰기 도구다. 부르면 바로 실행되지 않고 사용자에게 확인 카드가 뜬다. 사용자가 확인한 뒤에만 실행된다."
 
@@ -127,10 +129,11 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
   }
   // 4단계 결과물 — 문서 초안 · 파일 · 기록 제안
   const { OUTPUT_TOOL_SPECS } = await import("./outputs")
-  const { isWorkbenchTool } = await import("@/lib/workbench/cards")
+  specs.push(...OUTPUT_TOOL_SPECS)
+  // 작업용 컴퓨터 — 켜진 사람에게만, 확인 없이 바로 도는 도구
+  const { WORKBENCH_TOOL_SPECS } = await import("@/lib/workbench/agent-tools")
   const { workbenchEnabledFor } = await import("@/lib/workbench/config")
-  const workbench = !forUser || workbenchEnabledFor(forUser.userId)
-  specs.push(...OUTPUT_TOOL_SPECS.filter((s) => workbench || !isWorkbenchTool(s.name)))
+  if (!forUser || workbenchEnabledFor(forUser.userId)) specs.push(...WORKBENCH_TOOL_SPECS)
   // 인턴 — 연 도구만 모델에 보인다(lib/access/intern-policy.ts). 실행 쪽도 같은 표로 막는다
   if (forUser && (await isIntern(forUser.userId))) return specs.filter((s) => internAgentToolAllowed(s.name))
   return specs

@@ -8,12 +8,10 @@ import { finishStep, openStep, pumpStep } from "./steps"
 const MAX_PUMPS = 840
 const WAIT_MS = 5_000
 
-export async function workbenchJobWorkflow(jobId: string, resume: boolean) {
+export async function workbenchJobWorkflow(jobId: string) {
   "use workflow"
-  if (!resume) {
-    const opened = await openStep(jobId)
-    if (!opened.ok) return { status: "FAILED" }
-  }
+  const opened = await openStep(jobId)
+  if (!opened.ok) return { status: "FAILED" }
   for (let i = 0; i < MAX_PUMPS; i++) {
     const r = await pumpStep(jobId)
     if (r.state === "running") {

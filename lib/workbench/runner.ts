@@ -1,9 +1,11 @@
-// 작업용 컴퓨터 작업 1건의 순서 — 열기 · 진행 가져오기 · 끝내기 · 계속 · 멈춤.
+// 작업용 컴퓨터 작업 1건의 순서 — 열기 · 진행 가져오기 · 끝내기 · 멈춤.
+// 비용 때문에 중간에 멈추거나 「계속할까요」 를 묻지 않는다(2026-12-14 결정) — 세션 예산을 걸지 않고, 쓴 만큼 기록한다.
 // 바깥(Anthropic API · DB · 채팅방 · 파일 저장)은 전부 주입한다: 운영은 store.ts · api.ts, 시험과 로컬 시범은 가짜 · 메모리.
 // Workflow(workflow.ts)는 이 함수들을 단계로 부른다 — 인자는 작업 ID 뿐이라 비밀값이 Workflow 기록에 남지 않는다.
-import { budgetCents, sessionCost, type SessionUsageLike, type WorkbenchCost } from "./pricing"
+import { sessionCost, type SessionUsageLike, type WorkbenchCost } from "./pricing"
 import { compactLines, idleOutcome, progressLine, type EventLike, type IdleOutcome } from "./progress"
 
+/** NEEDS_BUDGET 은 옛 상태(2026-12-14 전, 1건 상한에 닿아 멈춘 작업) — 새로 만들지 않고, 남은 행은 멈춤으로 치운다 */
 export type JobStatus = "QUEUED" | "RUNNING" | "NEEDS_BUDGET" | "DONE" | "FAILED" | "CANCELLED"
 
 export interface Job {
@@ -13,7 +15,6 @@ export interface Job {
   request: string
   model: string
   status: JobStatus
-  budgetKrw: number
   sessionId: string | null
   vaultId: string | null
   tokenId: string | null
@@ -36,10 +37,9 @@ export interface WorkbenchApi {
   createVault(displayName: string): Promise<{ id: string }>
   addBearer(vaultId: string, mcpUrl: string, token: string): Promise<void>
   deleteVault(vaultId: string): Promise<void>
-  createSession(p: { agentId: string; environmentId: string; vaultIds: string[]; budgetCents: string; title: string; text: string }): Promise<{ id: string }>
+  createSession(p: { agentId: string; environmentId: string; vaultIds: string[]; title: string; text: string }): Promise<{ id: string }>
   listEvents(sessionId: string, afterProcessedAt: string | null): Promise<EventLike[]>
   getSession(sessionId: string): Promise<{ status: string; usage: SessionUsageLike | null }>
-  setBudget(sessionId: string, cents: string): Promise<void>
   interrupt(sessionId: string): Promise<void>
   listOutputs(sessionId: string): Promise<OutputFile[]>
   download(fileId: string): Promise<Buffer>
@@ -55,9 +55,27 @@ export interface JobStore {
   /** 결과 파일 하나를 옴니스 File 로 받아 채팅방 글에 붙인다 */
   saveOutput(job: Job, file: { name: string; bytes: Buffer }): Promise<{ ok: true; fileId: string } | { ok: false; reason: string }>
   recordUsage(job: Job, cost: WorkbenchCost): Promise<void>
+  /** 끝난 작업 한 건의 기록 — 비용 · 시간 · 토큰 · 모델 · 요청 첫 줄 · 끝난 까닭. 크게 든 건은 그 상황까지(store.ts) */
+  recordFinish(job: Job, f: JobFinish): Promise<void>
   /** 요청자 권한의 단기 MCP 토큰 — 원문은 vault 로만 간다 */
   mintToken(job: Job): Promise<{ token: string; tokenId: string }>
   revokeToken(tokenId: string): Promise<void>
+}
+
+export interface JobFinish {
+  status: JobStatus
+  /** done · timeout · cancelled · failed · needs_action */
+  how: string
+  cost: WorkbenchCost
+  /** 작업을 켠 때부터 끝날 때까지 */
+  ms: number
+  files: number
+}
+
+/** 요청 첫 줄 — 기록 · 큰 실행 목록에 보일 한 줄(제목 「# …」 이면 그 제목) */
+export function requestHeadline(request: string): string {
+  const first = request.split("\n").map((l) => l.trim()).find(Boolean) ?? ""
+  return first.replace(/^#+\s*/, "").slice(0, 200)
 }
 
 export interface RunnerDeps {
@@ -94,12 +112,11 @@ export async function openJob(jobId: string, d: RunnerDeps): Promise<{ ok: boole
       agentId: d.agentId,
       environmentId: d.environmentId,
       vaultIds,
-      budgetCents: budgetCents(job.budgetKrw, d.krwPerUsd),
       title: `omnis ${job.id}`,
       text: job.request,
     })
     await d.store.patch(job.id, { status: "RUNNING", sessionId: s.id, vaultId, tokenId, startedAt: (d.now ?? (() => new Date()))() })
-    await d.store.post(job, `🖥 작업용 컴퓨터를 켰습니다. 상한 ${won(job.budgetKrw)} · 진행을 여기에 한 줄씩 남깁니다.`)
+    await d.store.post(job, "🖥 작업용 컴퓨터를 켰습니다. 진행을 여기에 한 줄씩 남깁니다.")
     return { ok: true }
   } catch (e) {
     // 반쯤 만든 것을 치운다 — 토큰 · vault 가 남지 않게
@@ -140,6 +157,8 @@ export async function pumpJob(jobId: string, d: RunnerDeps): Promise<PumpState> 
 
   // 이벤트에 idle 이 없어도 세션 상태가 기준이다(이벤트를 놓쳤을 때)
   const s = await d.api.getSession(job.sessionId)
+  // 도는 동안의 비용도 남긴다 — 사람별 월 예산 판정(service.ts monthSpend)이 도는 작업까지 센다
+  if (s.usage) await d.store.patch(job.id, { cost: sessionCost(job.model, s.usage, d.krwPerUsd) })
   if (s.status === "terminated") return { state: "idle", outcome: "failed" }
   if (s.status === "idle" && idle) return { state: "idle", outcome: idleOutcome(idle) }
   const now = (d.now ?? (() => new Date()))()
@@ -147,22 +166,11 @@ export async function pumpJob(jobId: string, d: RunnerDeps): Promise<PumpState> 
   return { state: "running" }
 }
 
-/** 끝 — 결과 파일 받기 · 비용 기록 · 세션 · vault · 토큰 치우기. 상한에 닿았으면 세션을 남기고 「계속할까요」 를 묻는다 */
+/** 끝 — 결과 파일 받기 · 비용 기록 · 세션 · vault · 토큰 치우기 */
 export async function finishJob(jobId: string, how: IdleOutcome | "timeout" | "cancelled", d: RunnerDeps): Promise<JobStatus> {
   const job = await d.store.get(jobId)
   if (!job.sessionId) return job.status
 
-  if (how === "needs_budget") {
-    const s = await d.api.getSession(job.sessionId)
-    const cost = sessionCost(job.model, s.usage, d.krwPerUsd)
-    await d.store.patch(job.id, { status: "NEEDS_BUDGET", cost })
-    await d.store.post(
-      job,
-      `⏸ 작업 1건 상한(${won(job.budgetKrw)})에 닿아 멈췄습니다. 지금까지 ${won(cost.krw)}. ` +
-        `이어서 하려면 「작업 계속」, 그만두려면 「작업 멈춰」 라고 말해 주세요 — 확인 카드가 뜹니다.`
-    )
-    return "NEEDS_BUDGET"
-  }
   if (how === "timeout" || how === "cancelled") await d.api.interrupt(job.sessionId).catch(() => {})
 
   // 결과 파일 — 목록에 뜨기까지 1~3초 걸린다(문서). 두 번 더 본다
@@ -186,13 +194,18 @@ export async function finishJob(jobId: string, how: IdleOutcome | "timeout" | "c
   const s = await d.api.getSession(job.sessionId)
   const cost = sessionCost(job.model, s.usage, d.krwPerUsd)
   await d.store.recordUsage(job, cost)
+  const status: JobStatus = how === "done" ? "DONE" : how === "cancelled" ? "CANCELLED" : "FAILED"
+  const now = (d.now ?? (() => new Date()))()
+  // 기록이 실패해도 치우기 · 알림은 끝까지 간다
+  await d.store
+    .recordFinish(job, { status, how, cost, ms: job.startedAt ? now.getTime() - job.startedAt.getTime() : 0, files: saved.length })
+    .catch(() => {})
 
   // 치우기 — 세션 기록을 남기지 않는 것이 기본(결정 4번). 실패해도 끝까지 간다
   await d.api.deleteSession(job.sessionId).catch(() => {})
   if (job.vaultId) await d.api.deleteVault(job.vaultId).catch(() => {})
   if (job.tokenId) await d.store.revokeToken(job.tokenId).catch(() => {})
 
-  const status: JobStatus = how === "done" ? "DONE" : how === "cancelled" ? "CANCELLED" : "FAILED"
   const head =
     status === "DONE" ? "✅ 작업을 마쳤습니다." : status === "CANCELLED" ? "⏹ 작업을 멈췄습니다." : how === "timeout" ? "⚠︎ 시간이 너무 걸려 멈췄습니다." : "⚠︎ 작업이 끝나지 못했습니다."
   const body = [
@@ -204,17 +217,4 @@ export async function finishJob(jobId: string, how: IdleOutcome | "timeout" | "c
   await d.store.post(job, body)
   await d.store.patch(job.id, { status, cost, outputFileIds: saved, finishedAt: new Date(), sessionId: null, vaultId: null, tokenId: null })
   return status
-}
-
-/** 「계속」 카드 — 지금까지 쓴 것 위에 상한을 한 번 더 */
-export async function continueJob(jobId: string, addKrw: number, d: RunnerDeps): Promise<{ ok: boolean; text: string }> {
-  const job = await d.store.get(jobId)
-  if (job.status !== "NEEDS_BUDGET" || !job.sessionId) return { ok: false, text: "멈춘 작업이 아닙니다" }
-  const s = await d.api.getSession(job.sessionId)
-  const spent = sessionCost(job.model, s.usage, d.krwPerUsd).krw
-  const next = spent + addKrw
-  await d.api.setBudget(job.sessionId, budgetCents(next, d.krwPerUsd))
-  await d.store.patch(job.id, { status: "RUNNING", budgetKrw: next })
-  await d.store.post(job, `▶︎ 이어서 합니다. 상한 ${won(next)}`)
-  return { ok: true, text: `작업을 이어 갑니다(상한 ${won(next)})` }
 }
