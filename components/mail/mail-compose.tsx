@@ -2,6 +2,8 @@
 
 import { newSendId, postMail } from "@/lib/mail/send-client"
 import { SendError } from "./send-error"
+import { MailAttachChips } from "./mail-attach-chips"
+import { useMailAttachments } from "./use-mail-attachments"
 
 import { useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -18,20 +20,16 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
   const [cc, setCc] = useState("")
   const [subject, setSubject] = useState("")
   const [text, setText] = useState("")
-  const [files, setFiles] = useState<File[]>([])
+  const att = useMailAttachments()
   const [sending, setSending] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
-  const ready = to.trim() && subject.trim() && !sending
+  const ready = to.trim() && subject.trim() && !sending && !att.uploading && !att.failed
 
   const [sendId, setSendId] = useState(newSendId)
   const [sendError, setSendError] = useState<string | null>(null)
 
   async function send() {
     if (!ready) return
-    if (files.reduce((s, f) => s + f.size, 0) > 25 * 1024 * 1024) {
-      toast.error("첨부는 합계 25MB 까지입니다")
-      return
-    }
     setSending(true)
     setSendError(null)
     try {
@@ -41,7 +39,7 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
       form.set("cc", cc)
       form.set("subject", subject)
       form.set("text", text)
-      for (const f of files) form.append("files", f)
+      for (const id of att.fileIds) form.append("fileIds", id)
       const r = await postMail(form, sendId)
       if (!r.ok) {
         setSendError(r.error)
@@ -89,18 +87,20 @@ export function MailCompose({ onBack, onSent }: { onBack: () => void; onSent: (t
           </label>
           <textarea value={text} onChange={(e) => setText(e.target.value)} aria-label="본문" className="min-h-[40vh] w-full resize-y bg-transparent px-1 py-3 text-[14.5px] leading-relaxed outline-none" />
           <div className="flex flex-wrap items-center gap-1.5 border-t px-1 py-2">
-            <input ref={fileInput} type="file" multiple hidden onChange={(e) => setFiles((l) => [...l, ...Array.from(e.target.files ?? [])])} />
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              hidden
+              onChange={(e) => {
+                att.add(Array.from(e.target.files ?? []))
+                e.target.value = ""
+              }}
+            />
             <button type="button" onClick={() => fileInput.current?.click()} aria-label="첨부" className="touch-target flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
               <HugeiconsIcon icon={Attachment01Icon} size={18} aria-hidden />
             </button>
-            {files.map((f, i) => (
-              <span key={i} className="inline-flex max-w-full items-center gap-1 rounded-full border bg-background/70 py-1 pr-1 pl-2.5 text-[12px]">
-                <span className="truncate">{f.name}</span>
-                <button type="button" aria-label={`${f.name} 빼기`} onClick={() => setFiles((l) => l.filter((_, j) => j !== i))} className="flex size-5 items-center justify-center rounded-full hover:bg-muted">
-                  <HugeiconsIcon icon={Cancel01Icon} size={12} aria-hidden />
-                </button>
-              </span>
-            ))}
+            <MailAttachChips att={att} />
           </div>
         </div>
       </div>
