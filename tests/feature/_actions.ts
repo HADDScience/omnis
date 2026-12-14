@@ -71,25 +71,36 @@ export async function switchTasksView(page: Page, view: "목록" | "보드" | "�
   await page.getByRole("button", { name: view, exact: true }).click()
 }
 
-/** 업무 현황 띠의 「멈춤」 칩 — 멈춘 업무만 보기를 켜거나 끈다 */
+/** 「멈춤」 필터 — 켜져 있으면 툴바의 필터 칩(×)으로 풀고, 꺼져 있으면 필터 메뉴에서 고른다 */
 export async function toggleStalledTasks(page: Page) {
-  await page.getByRole("link", { name: /^멈춤/ }).click()
+  const active = page.getByRole("link", { name: "멈춰 있는 업무 필터 해제" })
+  if (await active.isVisible()) await active.click()
+  else await pickTasksFilter(page, "멈춤")
 }
 
 /** 업무 툴바 필터 메뉴에서 하나 고르기 */
-export async function pickTasksFilter(page: Page, label: "전체" | "오늘 마감" | "내가 지시한 업무" | "내가 담당") {
+export async function pickTasksFilter(page: Page, label: "전체" | "멈춤" | "오늘 마감" | "내가 지시한 업무") {
   await page.getByRole("button", { name: /필터/ }).click()
   await page.getByRole("menuitem", { name: label, exact: true }).click()
 }
 
-/** 업무 현황 「상세」 시트 열기 */
-export async function openTasksOverview(page: Page) {
-  await page.getByRole("button", { name: "상세", exact: true }).click()
+/** 업무 보는 범위 — 제목 자리의 「내 업무 ▾」 에서 고른다. 구성원은 「더보기」 를 펼쳐 고른다 */
+export async function pickTasksScope(page: Page, label: "내 업무" | "회사" | { member: string }) {
+  await page.locator("[data-tasks-scope]").click()
+  if (typeof label === "string") return page.getByRole("menuitem", { name: label, exact: true }).click()
+  await page.getByRole("menuitem", { name: "더보기" }).click()
+  await page.getByRole("menuitem", { name: label.member }).click()
 }
 
-/** 지금 목록에 보이는 업무 건수(툴바 「업무 · N」) */
+/** 회사 「업무 현황」 시트 열기 — 제목줄 진척도 메뉴 안에 있다 */
+export async function openTasksOverview(page: Page) {
+  await page.locator("[data-header-progress]").click()
+  await page.getByRole("menuitem", { name: "업무 현황" }).click()
+}
+
+/** 지금 목록에 보이는 업무 건수(툴바 「N건」) */
 export async function visibleTaskCount(page: Page) {
-  const text = await page.getByText(/^업무 · \d+$/).textContent()
+  const text = await page.locator("[data-task-count]").textContent()
   return Number(text?.replace(/\D/g, ""))
 }
 
