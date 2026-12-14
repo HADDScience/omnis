@@ -58,6 +58,8 @@ const env = {
   CRON_SECRET: "ci-only-cron-secret",
   // 메일 탭 — 목 메일 서버(lib/mail/mock.ts). 실제 웍스에 접속 · 발송하지 않는다(CI 와 같다)
   MAIL_TRANSPORT: "mock",
+  // 메일 탭 대상 — 시험 계정 이름. 사원2 는 빠진다(CI 와 같다)
+  MAIL_ALLOW_USER_IDS: "팀장,부팀장,사원1",
   MAIL_CREDENTIAL_KEY: "Y2ktb25seS1tYWlsLWNyZWRlbnRpYWwta2V5LTMyYnk=",
   // 기능 스위치 · 점검 스위치의 Global Config — 가짜 서버(scripts/e2e-fake-global-config.mjs, CI 와 같다). 실제 스토어를 부르지 않는다
   GLOBAL_CONFIG: "http://127.0.0.1:5807/ecfg_e2e?token=e2e",

@@ -95,6 +95,30 @@ for (const [kind, viewport] of VIEWPORTS) {
   })
 }
 
+for (const [kind, viewport] of VIEWPORTS) {
+  test(`메일 탭 대상(mail.users)이 아닌 사람 — 화면 · nav · API 어디에도 메일이 없다 — ${kind}`, async ({ page }) => {
+    test.setTimeout(90_000)
+    await page.setViewportSize(viewport)
+    await login(page, "사원2")
+    await page.goto("/chat")
+    await expect(page.locator("nav[aria-label='주 메뉴']").first()).toBeVisible({ timeout: 30_000 })
+    // nav 칸은 늘 「채팅」 — 채팅 · 메일 칸 · ▾ · 메뉴가 없다
+    await expect(page.locator("[data-nav-side]")).toHaveCount(0)
+    await expect(page.locator("[data-nav-side-menu]")).toHaveCount(0)
+    const tab = (kind === "phone" ? page.locator("nav[data-phone-bottom-nav]") : page.locator("nav[aria-label='주 메뉴']:not([data-phone-bottom-nav])")).getByRole("link", { name: "채팅" })
+    await tab.click({ button: "right" }).catch(() => {})
+    await expect(page.locator("[data-chat-mail-menu]")).toHaveCount(0)
+    // 목록 위 「채팅 / 메일」 전환이 없다
+    await expect(page.locator("[data-chat-mail-switch]")).toHaveCount(0)
+    await expect(page.getByRole("link", { name: "메일", exact: true })).toHaveCount(0)
+    // 주소로 가도 없는 화면, API 는 404
+    const res = await page.goto("/mail")
+    expect(res?.status()).toBe(404)
+    expect((await page.request.get("/api/mail")).status()).toBe(404)
+    expect((await page.request.get("/api/mail/unread")).status()).toBe(404)
+  })
+}
+
 test("안 읽은 점 — 안 보이는 쪽(채팅을 보면 메일, 메일을 보면 채팅)에만", async ({ page }) => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 고친다")
   test.setTimeout(150_000)

@@ -5,6 +5,7 @@ import { redirectToLogin } from "@/lib/login-redirect"
 import { prisma } from "@/lib/db"
 import { mailStatus } from "@/lib/mail/service"
 import { MailApp } from "@/components/mail/mail-app"
+import { mailAllowed } from "@/lib/mail/access-server"
 
 export const dynamic = "force-dynamic"
 
@@ -14,6 +15,8 @@ export default async function MailPage() {
   const userId = session?.user?.id
   if (!userId) return redirectToLogin()
   if ((await principalFor(userId)).kind !== "staff") notFound()
+  // 메일 탭 대상(mail.users — 처음엔 정우창만)이 아니면 없는 화면
+  if (!(await mailAllowed(userId))) notFound()
   const me = await prisma.user.findUnique({ where: { id: userId }, select: { email: true } })
   const s = await mailStatus(userId, me?.email ?? null)
   return <MailApp initial={{ connected: s.connected, address: s.address, addressSource: s.addressSource }} />

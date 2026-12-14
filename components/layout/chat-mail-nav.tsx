@@ -44,8 +44,8 @@ export interface ChatMailSide {
  */
 export function useChatMailSide(): ChatMailSide {
   const pathname = usePathname()
-  const { intern, userId } = useCurrentUser()
-  const enabled = !intern && !!userId
+  const { intern, userId, mail } = useCurrentUser()
+  const enabled = mail && !intern && !!userId
   const [stored, setStored] = useState<string | null>(null)
   useEffect(() => {
     if (enabled) setStored(readStore(sideKey(userId!)))
