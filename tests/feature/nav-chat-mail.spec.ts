@@ -115,6 +115,10 @@ for (const [kind, viewport] of VIEWPORTS) {
     await page.goto("/mail")
     await expect(page.getByText("404", { exact: true })).toBeVisible({ timeout: 30_000 })
     await expect(page.locator("[data-mail-app]")).toHaveCount(0)
+    // PiP 시험 페이지도 대상자만
+    await page.goto("/mail/pip-test")
+    await expect(page.getByText("404", { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(page.locator("[data-pip-test]")).toHaveCount(0)
     expect((await page.request.get("/api/mail")).status()).toBe(404)
     expect((await page.request.get("/api/mail/unread")).status()).toBe(404)
   })

@@ -62,3 +62,30 @@ test("iOS 홈 화면 앱 — 작은 안내 창 대신 할 일을 먼저 보여 �
   await expect(guide).toHaveAttribute("data-returned", "")
   await expect(guide.locator("[data-mail-paste-form]")).toBeVisible()
 })
+
+test("웍스 안내 페이지 — 로그인 없이 열리고, 단추 한 번에 단계 영상 PiP + 웍스 새 탭", async ({ page }) => {
+  test.setTimeout(90_000)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.context().route("https://common.worksmobile.com/**", (r) => r.fulfill({ contentType: "text/html", body: "<title>works</title>" }))
+  const res = await page.goto("/works-guide")
+  expect(res?.status()).toBe(200)
+  expect(new URL(page.url()).pathname).toBe("/works-guide")
+  const video = page.locator("[data-works-guide-video]")
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.paused && v.readyState >= 2), { timeout: 30_000 }).toBe(true)
+  // 기록은 ?debug=1 일 때만
+  await expect(page.locator("[data-works-guide-log]")).toHaveCount(0)
+
+  const go = page.locator("[data-works-guide-go]")
+  await expect(go).toHaveAttribute("href", WORKS)
+  await expect(go).toHaveAttribute("target", "_blank")
+  const tab = page.context().waitForEvent("page")
+  await go.click()
+  const works = await tab
+  await expect.poll(() => works.url()).toBe(WORKS)
+  // 같은 클릭 안에서 PiP 도 열렸다(Chromium 표준 API — iOS Safari 는 webkitSetPresentationMode)
+  await expect.poll(() => page.evaluate(() => document.pictureInPictureElement?.hasAttribute("data-works-guide-video") ?? false)).toBe(true)
+  await works.close()
+
+  await page.goto("/works-guide?debug=1")
+  await expect(page.locator("[data-works-guide-log]")).toContainText("안내 페이지 열림")
+})

@@ -108,6 +108,12 @@ export function opensInSafari(e: Pick<VideoPipEnv, "wide" | "standalone" | "hasW
   return !e.wide && !!e.standalone && e.hasWebkitPresentation
 }
 
+/**
+ * Safari 에서 여는 웍스 안내 페이지 — 로그인 없이 열리고, 단추 한 번에 단계 영상 PiP + 웍스 새 탭(components/mail/works-guide.tsx).
+ * 홈 화면 앱은 PiP 를 못 띄우니 Safari 쪽에서 띄운다.
+ */
+export const WORKS_GUIDE_PATH = "/works-guide"
+
 /** https 주소를 Safari 앱으로 여는 스킴으로 — https 가 아니면 그대로 */
 export function safariUrl(url: string): string {
   return url.startsWith("https://") ? `x-safari-https://${url.slice("https://".length)}` : url

@@ -24,6 +24,7 @@ import {
   parseSaved,
   opensInSafari,
   safariUrl,
+  WORKS_GUIDE_PATH,
 } from "@/lib/mail/connect-steps"
 
 type PipApi = { requestWindow: (o: { width: number; height: number }) => Promise<Window>; window: Window | null }
@@ -428,7 +429,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     if (target.kind === "tab") {
       setIssuerBlocked(false)
       if (from === window && opensInSafari(readVideoPipEnv())) {
-        // iOS 홈 화면 앱 — 링크는 앱 안 시트로 떠서 앱 전환으로 오갈 수 없다. 먼저 Safari 앱으로 열어 본다
+        // iOS 홈 화면 앱 — 링크는 앱 안 시트로 떠서 앱 전환으로 오갈 수 없고 PiP 도 못 띄운다. 먼저 Safari 앱으로 안내 페이지를 열어 본다
         if (!safariFailed.current) {
           e.preventDefault()
           let away = false
@@ -438,7 +439,8 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
           const blur = () => (away = true)
           document.addEventListener("visibilitychange", gone)
           window.addEventListener("blur", blur)
-          window.location.href = safariUrl(WORKS_APP_PASSWORD_URL)
+          // 웍스 대신 Safari 의 안내 페이지 — 거기서 PiP 를 띄우고 웍스를 연다
+          window.location.href = safariUrl(`${window.location.origin}${apiUrl(WORKS_GUIDE_PATH)}`)
           window.setTimeout(() => {
             document.removeEventListener("visibilitychange", gone)
             window.removeEventListener("blur", blur)
