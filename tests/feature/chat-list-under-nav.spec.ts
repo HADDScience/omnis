@@ -125,9 +125,37 @@ test.describe("폰", () => {
     await expect.poll(() => main.evaluate((el) => getComputedStyle(el).paddingBottom)).toBe("0px")
   })
 
+  // 업무 탭도 채팅 목록처럼 내용이 nav 뒤로 지나간다(요청서 tasks-ui-261214 3번). 끝 여백은 업무 화면(TasksFrame)이 두고,
+  // 가장자리 띠는 흐린 채다 — 목록 끝이 nav 밑으로 서서히 사라진다
+  test("업무 탭은 내용이 nav 뒤로 지나가고, 맨 끝 업무는 nav · 스낵바 위에서 끝난다", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("omnis:tasks-view", "list"))
+    await login(page, "팀장")
+    await page.goto("/tasks?scope=company")
+    const main = page.locator(MAIN)
+    const rows = page.locator("[data-task-row]").filter({ visible: true })
+    await expect(rows.first()).toBeVisible({ timeout: 30_000 })
+    expect(await main.evaluate((el) => getComputedStyle(el).paddingBottom)).toBe("0px")
+    expect(await page.locator(".nav-edge-bottom").evaluate((el) => getComputedStyle(el).backdropFilter)).not.toBe("none")
+
+    const nav = await rect(page, BOTTOM_NAV)
+    // 처음 화면에서 업무가 nav 뒤까지 깔린다
+    const behind = await rows.evaluateAll(
+      (els, top) => els.filter((el) => { const r = el.getBoundingClientRect(); return r.bottom > top && r.top < innerHeight }).length,
+      nav.top,
+    )
+    expect(behind).toBeGreaterThan(0)
+
+    await main.evaluate((el) => el.scrollTo(0, el.scrollHeight))
+    await expect.poll(() => main.evaluate((el) => el.scrollTop)).toBeGreaterThan(0)
+    const last = await rows.last().evaluate((el) => el.getBoundingClientRect().bottom)
+    const snack = page.locator("[data-unassigned-snackbar]")
+    const ceiling = (await snack.count()) ? (await rect(page, "[data-unassigned-snackbar]")).top : nav.top
+    expect(last).toBeLessThanOrEqual(Math.min(nav.top, ceiling))
+  })
+
   test("다른 화면은 nav 자리를 그대로 비운다", async ({ page }) => {
     await login(page, "팀장")
-    for (const url of ["/tasks", "/calendar"]) {
+    for (const url of ["/calendar", "/crm"]) {
       await page.goto(url)
       const main = page.locator(MAIN)
       await main.waitFor({ timeout: 30_000 })

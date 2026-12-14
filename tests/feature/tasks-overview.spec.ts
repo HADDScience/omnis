@@ -52,7 +52,8 @@ test.describe("업무 탭 — 범위 · 진척도 · 담당 미배정 · 관계�
   })
 
   // 지키는 것: 담당 미배정은 화면 아래 스낵바 — 누르면 시트로 전부 보고 그 자리에서 담당을 지정한다.
-  // 접으면 오른쪽 아래 단추(개수)가 되고, 누르면 다시 펼친다
+  // 접으면 오른쪽 아래 단추(개수)가 되고, 누르면 다시 펼친다.
+  // 미배정 업무는 데모 시드의 3건이다(prisma/demo-seed.ts) — 담당은 화면 · API 로 비울 수 없고, 미배정이 0건이면 스낵바가 없다
   test("담당 미배정 스낵바 — 시트에서 담당 지정 · 접고 펼치기", async ({ page }) => {
     const snack = page.locator("[data-unassigned-snackbar]")
     await expect(snack).toBeVisible()
