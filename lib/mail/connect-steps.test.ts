@@ -66,6 +66,10 @@ test("폰 동영상 PiP — iOS 는 webkit, 그 밖은 표준, 데스크톱 · �
   assert.equal(videoPipMode({ ...base, hasWebkitPresentation: true, webkitSupportsPip: false }), null)
   // H.264 mp4 를 못 틀면 안내 영상을 쓸 수 없다
   assert.equal(videoPipMode({ ...base, canPlayMp4: false, hasRequestPip: true, pictureInPictureEnabled: true }), null)
+  // iOS 홈 화면 앱 — API 는 다 있다고 답하지만 창이 안 뜬다(WebKit 280627 · 303885). 안드로이드 홈 화면 앱은 표준 API 로 뜬다
+  const ios = { ...base, hasWebkitPresentation: true, webkitSupportsPip: true, hasRequestPip: true, pictureInPictureEnabled: true }
+  assert.equal(videoPipMode({ ...ios, standalone: true }), null)
+  assert.equal(videoPipMode({ ...base, hasRequestPip: true, pictureInPictureEnabled: true, standalone: true }), "standard")
   // 데스크톱은 기존 Document PiP · 화면 안 카드
   assert.equal(videoPipMode({ ...base, wide: true, hasRequestPip: true, pictureInPictureEnabled: true }), null)
 })

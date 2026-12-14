@@ -72,6 +72,8 @@ interface GuideProps {
   onShowSteps: () => void
   copied: boolean
   issuerBlocked: boolean
+  /** 폰에서 작은 안내 창을 못 띄우면 — 할 일을 먼저 보여 주고 이 단추로 웍스에 간다 */
+  goWorks?: boolean
   address: string
   /** 전에 연결에 성공한 주소 — 칸 대신 한 줄로 보여 주고 「바꾸기」 로만 고친다 */
   addressLocked: boolean
@@ -149,6 +151,15 @@ function GuideCard(p: GuideProps) {
         <p data-mail-video-pip-on className="mt-1 text-center text-[12px] text-muted-foreground">작은 안내 창에서 단계가 저절로 넘어갑니다</p>
       )}
 
+      {p.goWorks && !p.issuerBlocked && !p.returned && !p.inPip && (
+        <>
+          <p data-mail-go-works-note className="mt-3 text-[12.5px] text-muted-foreground">이 할 일을 기억해 두고 웍스로 가세요. 복사하고 돌아오면 바로 붙여 넣을 수 있습니다</p>
+          <a {...issuerLink} data-mail-go-works className={cn(buttonVariants(), "mt-2 h-[44px] w-full justify-between rounded-xl text-[14px]")} onClick={(e) => p.onOpenWorks(e, p.win)}>
+            웍스로 가기
+            <HugeiconsIcon icon={LinkSquare02Icon} size={16} aria-hidden />
+          </a>
+        </>
+      )}
       {p.issuerBlocked && (
         <a {...issuerLink} data-mail-issuer-blocked className={cn(buttonVariants(), "mt-3 h-[44px] w-full justify-between rounded-xl text-[14px]")} onClick={(e) => p.onOpenWorks(e, p.win)}>
           웍스 열기
@@ -259,6 +270,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [issuerBlocked, setIssuerBlocked] = useState(false)
+  const [goWorks, setGoWorks] = useState(false)
   const [pip, setPip] = useState<{ win: Window; root: HTMLElement } | null>(null)
   const busyRef = useRef(false)
   const issuer = useRef<Window | null>(null)
@@ -445,6 +457,13 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
     try {
       sessionStorage.setItem(STATE_KEY, JSON.stringify({ address, left: false }))
     } catch {}
+    // 폰인데 작은 안내 창을 못 띄우면(iOS 홈 화면 앱 등) 바로 웍스로 보내지 않는다 — 할 일 네 줄을 먼저 보여 주고 「웍스로 가기」
+    const phone = issuerTarget(window.matchMedia("(min-width: 768px)").matches, window.screen).kind === "tab"
+    if (phone && !videoPip.current) {
+      e.preventDefault()
+      setGoWorks(true)
+      return
+    }
     // requestWindow 는 사용자 동작이 살아 있을 때 먼저 부른다(동기 구간에서 호출된다)
     if (canUsePip(window)) void openPip()
     openIssuer(e, window)
@@ -479,6 +498,7 @@ export function MailConnect({ defaultAddress, addressSaved = false, onConnected 
         onShowSteps={() => setReturned(false)}
         copied={copied}
         issuerBlocked={issuerBlocked}
+        goWorks={goWorks}
         address={address}
         addressLocked={addressSaved && !editAddress && !!address.trim()}
         onUnlockAddress={() => setEditAddress(true)}

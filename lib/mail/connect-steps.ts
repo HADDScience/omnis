@@ -109,6 +109,11 @@ export type VideoPipEnv = {
   pictureInPictureEnabled: boolean
   hasWebkitPresentation: boolean
   webkitSupportsPip: boolean
+  /**
+   * 홈 화면에 설치한 앱(standalone · fullscreen)으로 열었는가. iOS 홈 화면 앱은 PiP API 가 다 있다고 답하지만
+   * (pictureInPictureEnabled true) 실제로는 창이 뜨지 않는다 — WebKit 버그 280627 · 303885, 2026-12-14 정우창 실기기
+   */
+  standalone?: boolean
 }
 
 /**
@@ -118,6 +123,8 @@ export type VideoPipEnv = {
  */
 export function videoPipMode(e: VideoPipEnv): "webkit" | "standard" | null {
   if (e.wide || !e.canPlayMp4) return null
+  // iOS 홈 화면 앱 — 지원한다고 답해도 PiP 가 뜨지 않는다(webkit API 가 있는 건 iOS 뿐이라 안드로이드 앱은 그대로 쓴다)
+  if (e.standalone && e.hasWebkitPresentation) return null
   if (e.hasWebkitPresentation && e.webkitSupportsPip) return "webkit"
   if (e.hasRequestPip && e.pictureInPictureEnabled) return "standard"
   return null
