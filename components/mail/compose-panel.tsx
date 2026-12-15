@@ -12,8 +12,8 @@ import {
   Attachment01Icon,
   Cancel01Icon,
   Delete02Icon,
-  Maximize01Icon,
-  Minimize01Icon,
+  ArrowExpand01Icon,
+  ArrowShrink02Icon,
   MinusSignIcon,
   MoreHorizontalIcon,
   SentIcon,
@@ -416,7 +416,7 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
         aria-label={view === "max" ? "작게" : "크게"}
         className="flex size-8 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
       >
-        <HugeiconsIcon icon={view === "max" ? Minimize01Icon : Maximize01Icon} size={15} aria-hidden />
+        <HugeiconsIcon icon={view === "max" ? ArrowShrink02Icon : ArrowExpand01Icon} size={15} aria-hidden />
       </button>
       <button
         type="button"

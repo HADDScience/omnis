@@ -71,6 +71,7 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 접기
     await expect(suggest).toHaveCount(0)
     await panel.getByLabel("제목", { exact: true }).fill("패널 시험 — 숨은참조")
     await panel.getByLabel("본문", { exact: true }).fill("안녕하세요.\n패널에서 씁니다.")
+    await page.screenshot({ path: test.info().outputPath("pc-open.png") })
 
     // 패널이 떠 있어도 뒤의 목록을 누를 수 있다 — 스레드가 열리고 초안은 그대로
     await page.locator("[data-mail-thread-row]").filter({ hasText: "공동연구" }).click()
@@ -88,6 +89,7 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 접기
     await panel.getByRole("button", { name: "크게" }).click()
     await expect(panel).toHaveAttribute("data-mail-compose-view", "max")
     await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBeGreaterThan(900)
+    await page.screenshot({ path: test.info().outputPath("pc-max.png") })
     await panel.getByRole("button", { name: "작게" }).click()
     await expect(panel).toHaveAttribute("data-mail-compose-view", "open")
 
@@ -177,6 +179,7 @@ test("폰 — 아래에서 올라오는 시트 · 닫기 원 · 첨부/보내기
     const suggest = panel.locator("[data-mail-suggest]")
     await expect(suggest).toBeVisible()
     await expect(suggest.locator("[data-mail-suggest-item]").first()).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath("phone-suggest.png") })
     await suggest.locator("[data-mail-suggest-item='seoyeon@kribb.example']").click()
     await expect(panel.getByLabel("받는 사람", { exact: true })).toHaveValue(/seoyeon@kribb\.example/)
     await expect(panel.locator("[data-mail-compose-from]")).toHaveText(ADDR)
