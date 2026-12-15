@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { Separator } from "@/components/ui/separator"
 import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS } from "@/lib/constants"
+import { CompletedAt } from "@/components/tasks/completed-at"
 import { PriorityRating } from "@/components/ui/priority-rating"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { PencilEdit01Icon, Add01Icon, Delete02Icon } from "@hugeicons/core-free-icons"
@@ -72,6 +73,7 @@ interface Task {
   deadline: string | null
   workStart: string | null
   workEnd: string | null
+  completedAt: string | null
 }
 
 interface Project {
@@ -155,7 +157,12 @@ export function TaskDetail({
         body: JSON.stringify({ status }),
       })
       if (res.ok) {
-        setTask((prev) => ({ ...prev, status }))
+        // 완료 시각은 서버와 같은 규칙으로 — 완료로 바꿀 때만 지금, 풀면 비운다(새로고침이 서버 값으로 맞춘다)
+        setTask((prev) => ({
+          ...prev,
+          status,
+          completedAt: status !== "DONE" ? null : prev.status === "DONE" ? prev.completedAt : new Date().toISOString(),
+        }))
         router.refresh()
       }
     } finally {
@@ -497,6 +504,7 @@ export function TaskDetail({
             <Badge variant="secondary" className={TASK_STATUS_COLORS[task.status] ?? ""}>
               {TASK_STATUS_LABELS[task.status]}
             </Badge>
+            <CompletedAt status={task.status} at={task.completedAt} />
             <PriorityRating value={task.priority} size={14} />
             {task.project && (
               <Badge variant="outline" className="text-[10px]">

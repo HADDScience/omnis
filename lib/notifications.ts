@@ -4,6 +4,7 @@ import { actingAsTestAccount, isTestAccount } from "@/lib/test-accounts"
 import { categoryOfType } from "@/lib/notify-rules"
 import { runAfterResponse } from "@/lib/after-response"
 import { recordTaskEvents } from "@/lib/task-events"
+import { completionPatch } from "@/lib/task-completion"
 import { pendingActionWhere, snoozeUntil } from "@/lib/notification-snooze"
 import {
   ALLOWED_RESPONSES,
@@ -87,7 +88,7 @@ export async function respondToAction(
     await prisma.$transaction([
       prisma.task.update({
         where: { id: task.id },
-        data: { status: "DONE", workEnd: new Date() },
+        data: { status: "DONE", workEnd: new Date(), ...completionPatch(task.status, "DONE") },
       }),
       prisma.checklist.updateMany({
         where: { taskId: task.id, done: false },

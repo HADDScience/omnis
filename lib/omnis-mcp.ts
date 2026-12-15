@@ -1261,6 +1261,7 @@ const TASK_SELECT = {
   status: true,
   priority: true,
   deadline: true,
+  completedAt: true,
   createdAt: true,
   updatedAt: true,
   project: { select: { name: true } },
@@ -1276,6 +1277,7 @@ type TaskRow = {
   status: string
   priority: string
   deadline: Date | null
+  completedAt: Date | null
   createdAt: Date
   updatedAt: Date
   project: { name: string } | null
@@ -1296,6 +1298,7 @@ function taskLine(t: TaskRow): string {
   ]
   if (t.deadline)
     bits.push(`마감 ${kst(t.deadline)}${isOverdue(t) ? " (지연)" : ""}`)
+  if (t.status === "DONE" && t.completedAt) bits.push(`완료 ${kst(t.completedAt, true)}`)
   if (t.project) bits.push(t.project.name)
   if (t.priority === "HIGH") bits.push("중요")
   return `- ${bits.join(" · ")}`
@@ -2101,6 +2104,7 @@ export async function runTool(
           (t.deadline
             ? ` · 마감 ${kst(t.deadline)}${isOverdue(t) ? " (지연)" : ""}`
             : "") +
+          (t.status === "DONE" && t.completedAt ? ` · 완료 ${kst(t.completedAt, true)}` : "") +
           ` · 만든 날 ${kst(t.createdAt)}`,
         `지시 ${t.instructor.name} · 담당 ${t.assignees.map((a) => a.user.name).join(", ") || "미배정"}` +
           (t.project && !intern ? ` · 프로젝트 ${t.project.name}` : "") +

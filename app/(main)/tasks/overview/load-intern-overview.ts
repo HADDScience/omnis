@@ -25,6 +25,7 @@ export async function loadInternTasksOverview(scope: InternScope) {
             status: true,
             priority: true,
             deadline: true,
+            completedAt: true,
             updatedAt: true,
             instructorId: true,
             parentTaskId: true,

@@ -411,6 +411,8 @@ model Task {
   deadline       DateTime?
   workStart      DateTime?
   workEnd        DateTime?
+  /// 완료로 바꾼 시각. 완료를 풀면 null. 값은 lib/task-completion.ts 의 completionPatch 로만 정한다
+  completedAt    DateTime?
   archived       Boolean        @default(false)
   notionId       String?
   sourceMessages Json?

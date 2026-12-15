@@ -26,6 +26,7 @@ import { QuickAssignChip } from "@/components/tasks/list-quick-assign"
 import { AssigneeStack } from "@/components/tasks/assignee-stack"
 import { StartWithOmnisIcon } from "@/components/tasks/start-with-omnis"
 import { useProgressiveCount } from "@/hooks/use-progressive-count"
+import { CompletedAt } from "@/components/tasks/completed-at"
 
 /** 열마다 처음 그리는 카드 수 · 내릴 때 더 그리는 수 — 폰 한 화면이 카드 8~9장이다 */
 const COLUMN_FIRST = 30
@@ -57,6 +58,8 @@ export interface KanbanTask {
   productName: string | null
   productColor: string | null
   deadline: string | null
+  /** 완료로 바꾼 시각(ISO) */
+  completedAt?: string | null
 }
 
 const PROJECT_COLOR_PALETTE = [
@@ -166,6 +169,7 @@ function TaskCard({ task, members, onAssign }: { task: KanbanTask; members?: Per
         {task.name}
       </Link>
       <div className="mt-1 truncate text-[10.5px] text-muted-foreground">#{task.slug}</div>
+      <CompletedAt status={task.status} at={task.completedAt} className="mt-1 text-[10px]" />
       {task.parentPath && (
         <div data-task-path className="mt-0.5 truncate text-[10.5px] text-muted-foreground" title={task.parentPath}>
           {task.parentPath} ›
@@ -374,7 +378,7 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
     const task = tasks.find((t) => t.id === taskId)
     if (!task || task.status === newStatus) return
 
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: newStatus } : t)))
+    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: newStatus, completedAt: newStatus === "DONE" ? new Date().toISOString() : null } : t)))
 
     const res = await fetch(apiUrl(`/api/tasks/${taskId}`), {
       method: "PATCH",

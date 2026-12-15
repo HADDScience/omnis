@@ -12,6 +12,7 @@ import {
 } from "../kakao-common"
 import { pickMessages, tailSession } from "../structure-tail"
 import { structureEnabled } from "../rooms-config"
+import { completionPatch } from "../../lib/task-completion"
 
 const SIZE = 40
 const DIR = `${DATA_DIR}/structure`
@@ -250,7 +251,8 @@ async function applyDrafts(drafts: Draft[], chunk: RawSession[]) {
       // 후속 세션이 완료 보고면 기존 카드를 올린다. 올리기만 한다 — 사람이 옴니스에서 바꾼 상태를 되돌리지 않게.
       const next = d.status && STATUSES.has(d.status) ? d.status : null
       if (next && RANK[next] > (RANK[target.status] ?? 99)) {
-        await prisma.task.update({ where: { id: target.id }, data: { status: next } })
+        // 완료 시각은 완료를 알린 카톡 글의 시각 — 이식한 시각이 아니다
+        await prisma.task.update({ where: { id: target.id }, data: { status: next, ...completionPatch(target.status, next, parseKst(picked[picked.length - 1].t)) } })
         if (next === "DONE") await prisma.checklist.updateMany({ where: { taskId: target.id }, data: { done: true } })
         stats.promoted++
       }
@@ -301,6 +303,7 @@ async function applyDrafts(drafts: Draft[], chunk: RawSession[]) {
         projectId,
         productId: d.productId ?? null,
         status,
+        ...(status === "DONE" ? { completedAt: parseKst(picked[picked.length - 1].t) } : {}),
         priority: d.priority && PRIORITIES.has(d.priority) ? d.priority : "NORMAL",
         deadline,
         background: d.background?.trim().slice(0, 2000) || null,

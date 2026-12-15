@@ -29,6 +29,7 @@ export async function loadTasksOverview() {
         status: true,
         priority: true,
         deadline: true,
+        completedAt: true,
         updatedAt: true,
         instructorId: true,
         productId: true,

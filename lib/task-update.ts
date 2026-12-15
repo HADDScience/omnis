@@ -15,6 +15,7 @@ import type { TaskEventVia } from "@/lib/schemas/task-event"
 import type { Prisma, Priority, TaskStatus } from "@/generated/prisma/client"
 import { ACTIVE_MEMBER_WHERE, newlyChosen } from "@/lib/active-members"
 import { assigneeDiff } from "@/lib/quick-assign"
+import { completionPatch } from "@/lib/task-completion"
 
 export interface UpdateTaskInput {
   status?: TaskStatus
@@ -106,8 +107,9 @@ export async function updateTask(
     data.instructorId = instructorId
   }
 
-  // 완료 시 workEnd 설정
+  // 완료 시 workEnd 설정 · 완료 시각은 완료가 아니던 것을 완료로 바꿀 때만 적고, 풀면 비운다
   if (status === "DONE") data.workEnd = new Date()
+  Object.assign(data, completionPatch(before.status, status))
   if (status === "IN_PROGRESS" && !body.workStart) data.workStart = new Date()
 
   const task = await prisma.task.update({
