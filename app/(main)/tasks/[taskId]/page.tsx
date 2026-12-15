@@ -13,6 +13,7 @@ import { Header } from "@/components/layout/header"
 import { TaskDetail } from "./task-detail"
 import { TaskTreePanel } from "./task-tree-panel"
 import { StartWithOmnis } from "@/components/tasks/start-with-omnis"
+import { TaskBackLink } from "@/components/tasks/task-back-link"
 import { RegisterPanelTask } from "@/components/layout/right-panel-context"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
@@ -151,7 +152,14 @@ export default async function TaskDetailPage({ params }: Props) {
 
   return (
     <>
-      <Header title={task.name} />
+      <Header
+        lead={
+          <>
+            <TaskBackLink taskId={task.id} />
+            <span className="truncate text-sm font-semibold">{task.name}</span>
+          </>
+        }
+      />
       {/* 스레드는 오른쪽 패널이 맡는다. 여기서 자리를 차지하지 않는다 —
           예전에는 320px 을 고정으로 먹어 좁은 화면에서 본문이 34px 로 눌렸다.
           md 미만에는 패널이 없어 그 업무방으로 가는 링크를 둔다 */}
