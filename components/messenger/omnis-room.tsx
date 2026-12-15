@@ -3,7 +3,7 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { ArrowDown01Icon, BubbleChatSparkIcon, Refresh01Icon, UserAdd01Icon } from "@hugeicons/core-free-icons"
+import { BubbleChatSparkIcon, Refresh01Icon, UserAdd01Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -56,6 +56,8 @@ import { visibleBody } from "@/lib/attachment-text"
 import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { noteUiSend } from "@/lib/ui-metrics/client"
 import { collectClientEnv } from "@/lib/client-env-browser"
+import { ScrollToBottom } from "@/components/chat/scroll-to-bottom"
+import { countSince } from "@/lib/chat-follow"
 
 const EXAMPLES = [
   "이번 주 마감인 업무 정리해 줘",
@@ -234,8 +236,10 @@ export function OmnisRoom({
   const stickRef = useRef(true)
   /** 맨 아래에서 떨어져 있다 → 「맨 아래로」 단추 */
   const [away, setAway] = useState(false)
-  /** 떨어져 있는 동안 새 글 · 답이 왔다 → 단추가 「새 답」 */
-  const [unseen, setUnseen] = useState(false)
+  /** 떨어질 때의 끝 글 · 그때 답이 흐르고 있었는가 — 그 뒤에 붙은 글(흐르기 시작한 답 포함)을 단추 배지에 센다 */
+  const [awayFrom, setAwayFrom] = useState<{ lastId: string | null; live: boolean } | null>(null)
+  /** 맨 아래로 내려가는 부드러운 스크롤 중 — 그사이 scroll 이벤트는 바닥이 아니어도 붙어 있는 것으로 본다 */
+  const followingRef = useRef(false)
 
   // 아래로 붙이는 것은 새 글이 끝에 붙었을 때만 — 위로 올려 앞 글을 붙일 때(길이만 바뀜) 끝으로 튀지 않게
   // 그리기 전에 내려 한 프레임이라도 새 글이 아래에 잘려 보이지 않게(useLayoutEffect)
@@ -244,7 +248,6 @@ export function OmnisRoom({
     const el = listRef.current
     if (!el) return
     if (stickRef.current) el.scrollTop = el.scrollHeight
-    else setUnseen(true)
   }, [lastId, cards.length, pending, live, error, queue.length])
 
   useLayoutEffect(() => {
@@ -276,13 +279,17 @@ export function OmnisRoom({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /** 떨어져 있는 동안 붙은 글 수 — 떨어질 때 없던 답이 흐르고 있으면 그것도 하나로 센다 */
+  const unseen = away && awayFrom ? countSince(messages.map((m) => m.id), awayFrom.lastId, !!live && !awayFrom.live) : 0
+
   function followBottom() {
     const el = listRef.current
     if (!el) return
     stickRef.current = true
+    followingRef.current = true
     setAway(false)
-    setUnseen(false)
-    el.scrollTop = el.scrollHeight
+    setAwayFrom(null)
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
   }
 
   /** 위로 올리면 — 지금 맨 앞 글보다 앞의 30개 */
@@ -964,12 +971,17 @@ export function OmnisRoom({
         )}
         onScroll={(e) => {
           const el = e.currentTarget
-          const stuck = isStuckToBottom(el)
+          const atBottom = isStuckToBottom(el)
+          if (atBottom) followingRef.current = false
+          const stuck = atBottom || followingRef.current
           stickRef.current = stuck
+          if (!stuck && !away) setAwayFrom({ lastId: lastId ?? null, live: !!live })
           setAway(!stuck)
-          if (stuck) setUnseen(false)
           if (el.scrollTop < 120) void loadOlder()
         }}
+        // 손으로 굴리면 따라 내려가던 스크롤은 거기서 끝난다
+        onWheel={() => (followingRef.current = false)}
+        onTouchMove={() => (followingRef.current = false)}
       >
         <div
           className={cn(
@@ -1076,19 +1088,7 @@ export function OmnisRoom({
           </div>
         </div>
       </div>
-      {away && (
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={followBottom}
-          data-scroll-bottom
-          className="touch-target absolute bottom-3 left-1/2 z-[3] -translate-x-1/2 gap-1 rounded-full bg-background/95 text-[12px] shadow-md backdrop-blur in-data-[messenger]:h-11 in-data-[messenger]:px-4 in-data-[messenger]:text-[14.5px] max-md:in-data-[messenger]:bottom-[calc(var(--room-bottom-h,0px)+12px)]"
-        >
-          <HugeiconsIcon icon={ArrowDown01Icon} size={14} aria-hidden className="in-data-[messenger]:h-[18px]! in-data-[messenger]:w-[18px]!" />
-          {unseen ? "새 답" : "맨 아래로"}
-        </Button>
-      )}
+      <ScrollToBottom show={away} count={unseen} onClick={followBottom} />
       </div>
 
       {/* 폰 메신저는 입력창 칸이 글 위에 뜬다(전사 · 사람 방과 같은 유리). 높이는 첨부 · 여러 줄에 따라 변해 재서 글 끝 여백에 넘긴다 */}
@@ -1333,7 +1333,7 @@ export function OmnisMessage({
 }) {
   const body = useRef<HTMLDivElement>(null)
   return (
-    <div id={actions?.anchor ? answerAnchorId(message.id) : undefined} data-omnis-message={message.id} className={cn("mt-4 flex scroll-mt-20 gap-2.5 rounded-lg transition-colors duration-700 in-data-[messenger]:mt-6 in-data-[messenger]:gap-3", fresh && MESSAGE_ENTER)}>
+    <div id={actions?.anchor ? answerAnchorId(message.id) : undefined} data-omnis-message={message.id} className={cn("mt-4 flex scroll-mt-20 gap-2.5 rounded-lg transition-colors duration-(--dur-slow) in-data-[messenger]:mt-6 in-data-[messenger]:gap-3", fresh && MESSAGE_ENTER)}>
       <OmnisAvatar />
       <div className="min-w-0 flex-1">
         <div className="mb-1 flex items-baseline gap-1.5 in-data-[messenger]:mb-1.5 in-data-[messenger]:gap-2">

@@ -40,3 +40,10 @@ export const SHEET_DURATION_S = 0.34
 
 /** 바텀 시트(vaul DrawerContent)의 style — 움직임 줄이기에서는 주지 않는다(useReducedMotion) */
 export const SHEET_STYLE = { animationDuration: `${SHEET_DURATION_S}s`, animationTimingFunction: SHEET_EASE } as const
+
+/** 채팅 전환 길이(초) — app/globals.css 의 --dur-fast · --dur-base · --dur-slow 와 같은 값. CSS 전환과 Motion 이 같은 박자로 움직이게 */
+export const DUR_FAST_S = 0.15
+export const DUR_BASE_S = 0.25
+export const DUR_SLOW_S = 0.7
+/** 감속 곡선 — globals.css 의 --ease-chat(ease-chat) 과 같은 값 */
+export const EASE_OUT = [0.22, 1, 0.36, 1] as const

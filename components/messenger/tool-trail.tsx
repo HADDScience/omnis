@@ -42,7 +42,7 @@ export function ToolTrail({ items, live = false }: { items: TrailItem[]; live?: 
           icon={ArrowRight01Icon}
           size={12}
           aria-hidden
-          className={cn("transition-transform duration-150 in-data-[messenger]:size-[16px] motion-reduce:transition-none", open && "rotate-90")}
+          className={cn("transition-transform duration-(--dur-fast) in-data-[messenger]:size-[16px] motion-reduce:transition-none", open && "rotate-90")}
         />
       </button>
       {open && (

@@ -325,6 +325,11 @@
     --chart-4: oklch(0.457 0.24 277.023);
     --chart-5: oklch(0.398 0.195 277.366);
     --radius: 0.625rem;
+    /* 채팅 전환 길이 — lib/motion-springs.ts DUR_* 와 같은 값. duration-(--dur-base) 처럼 쓴다.
+       fast: 단추 · 아이콘 · 펼침 표시 / base: 글 · 말풍선 등장 · 투명도 / slow: 칠한 자리가 걷히는 색 */
+    --dur-fast: 150ms;
+    --dur-base: 250ms;
+    --dur-slow: 700ms;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
     --sidebar-primary: oklch(0.546 0.245 262.881);
@@ -565,6 +570,8 @@ html[data-brand="v2"] {
    Z Fold 는 앱이 떠 있는 채로 펼쳐진다 — JS 1회 측정이 아니라
    미디어쿼리와 matchMedia 구독으로만 분기한다. */
 @theme {
+  /* 채팅 전환 곡선 — 빠르게 나와 천천히 멈춘다(감속). lib/motion-springs.ts EASE_OUT 과 같은 값. 클래스는 ease-chat */
+  --ease-chat: cubic-bezier(0.22, 1, 0.36, 1);
   --breakpoint-xs: 22.5rem;  /* 360px — Z Flip 펼침 */
   --breakpoint-fold: 42rem;  /* 672px — Z Fold 펼침 */
 }

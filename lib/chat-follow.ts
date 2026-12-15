@@ -32,6 +32,17 @@ export function followOnAppend(
   return { follow: false, unseen: appended.length }
 }
 
+/**
+ * 맨 아래에서 떨어진 뒤 붙은 글 수 — 맨 아래로 단추의 배지(옴니스 방).
+ * from 은 떨어질 때의 끝 글 id. 그 글이 목록에 없으면(목록을 갈아 끼움) 0.
+ * 떨어질 때 없던 답이 지금 흐르고 있으면 그 답도 하나로 센다 — 끝나 글이 되면 같은 하나로 이어진다
+ */
+export function countSince(ids: readonly string[], from: string | null, liveStartedAfter: boolean): number {
+  const at = from ? ids.indexOf(from) : -1
+  const after = at < 0 ? 0 : ids.length - 1 - at
+  return after + (liveStartedAfter ? 1 : 0)
+}
+
 /** 알약 문구 — 99 를 넘으면 줄인다 */
 export function unseenLabel(n: number): string {
   return `새 메시지 ${n > 99 ? "99+" : n}개`

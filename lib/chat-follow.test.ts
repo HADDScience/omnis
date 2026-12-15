@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { arrivals, followOnAppend, unseenLabel } from "./chat-follow"
+import { arrivals, countSince, followOnAppend, unseenLabel } from "./chat-follow"
 
 const m = (id: string, author = "u2") => ({ id, author: { id: author } })
 const isMine = (r: { author: { id: string } }) => r.author.id === "me"
@@ -50,4 +50,20 @@ test("거부 — 붙은 글이 없으면 아무것도 하지 않는다(남이 �
 test("알약 문구", () => {
   assert.equal(unseenLabel(3), "새 메시지 3개")
   assert.equal(unseenLabel(120), "새 메시지 99+개")
+})
+
+test("맨 아래로 단추 배지 — 떨어질 때의 끝 글 뒤로 붙은 글 수", () => {
+  assert.equal(countSince(["a", "b", "c", "d"], "b", false), 2)
+  assert.equal(countSince(["a", "b"], "b", false), 0)
+})
+
+test("떨어질 때 없던 답이 흐르면 하나로 센다 — 이미 흐르던 답은 세지 않는다", () => {
+  assert.equal(countSince(["a", "b"], "b", true), 1)
+  // 그 답이 끝나 글이 되면 같은 하나로 이어진다(흐름은 끝났다)
+  assert.equal(countSince(["a", "b", "c"], "b", false), 1)
+})
+
+test("떨어질 때의 끝 글이 목록에 없으면(목록을 갈아 끼움) 세지 않는다", () => {
+  assert.equal(countSince(["x", "y"], "b", false), 0)
+  assert.equal(countSince(["x", "y"], null, false), 0)
 })
