@@ -10,6 +10,7 @@ import { TASK_STATUS_LABELS, TASK_STATUS_COLORS } from "@/lib/constants"
 import { UNASSIGNED_LABEL } from "@/lib/task-unassigned"
 import { cn } from "@/lib/utils"
 import { AssigneeStack } from "./assignee-stack"
+import { CompletedAt } from "@/components/tasks/completed-at"
 
 /**
  * 단일 도메인 (Task) → 단일 카드 컴포넌트 + variant (omnis/CLAUDE.md 규칙 19).
@@ -36,6 +37,8 @@ export interface TaskCardData {
   productName: string | null
   productColor: string | null
   deadline: string | null
+  /** 완료로 바꾼 시각(ISO) — 완료가 아니거나 기록이 없으면 null */
+  completedAt?: string | null
 }
 
 const cardVariants = cva(
@@ -147,6 +150,7 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
         {task.unassigned && !assignInActions && UNASSIGNED_BADGE}
         {/* 담당 단추가 행 오른쪽(actions)에 있으면 거기서 겹친 아바타를 그린다 — 두 번 그리지 않는다 */}
         {!assignInActions && <OwnerFaces task={task} size="sm" />}
+        <CompletedAt status={task.status} at={task.completedAt} />
         {deadlineInfo && (
           <span className={cn("shrink-0 font-mono text-[10.5px]", deadlineInfo.className)}>
             {deadlineInfo.text}
@@ -211,6 +215,7 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
         {projectChip}
         {task.unassigned && UNASSIGNED_BADGE}
         <OwnerFaces task={task} size="xs" className="ml-auto" />
+        <CompletedAt status={task.status} at={task.completedAt} className="text-[10px]" />
         {deadlineInfo && (
           <span className={cn("shrink-0 font-mono text-[10px]", deadlineInfo.className)}>
             {deadlineInfo.text}

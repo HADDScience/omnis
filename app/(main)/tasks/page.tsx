@@ -169,6 +169,7 @@ function toFilterable(t: MinimalRow, now: Date, stalledIds: ReadonlySet<string>)
       productColor: t.project?.product?.color ?? null,
       parentPath: t.parentPath,
       deadline: t.deadline?.toISOString() ?? null,
+      completedAt: t.completedAt?.toISOString() ?? null,
     },
     workspace: {
       id: t.id,
