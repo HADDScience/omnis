@@ -116,3 +116,28 @@ export function thisSeoulMonth(now = new Date()): { year: number; month: number 
 export function todayKey(now = new Date()): string {
   return seoulDateKey(now)
 }
+
+const WEEKDAY_KO = ["일", "월", "화", "수", "목", "금", "토"]
+
+/**
+ * 일정 상세의 날짜 · 시간 한 줄. 올해가 아니면 연도를 붙인다.
+ * "12월 15일 (화) 오후 2:00 – 오후 3:00" · "12월 15일 (화) – 12월 17일 (목) · 종일" · "12월 15일 (화) 오후 6:00 – 12월 16일 (수) 오전 9:00"
+ */
+export function whenLabel(item: Pick<CalendarItem, "start" | "end" | "allDay">, now = new Date()): string {
+  const thisYear = toWall(now, SEOUL).year
+  const dayOf = (key: string) => {
+    const [y, m, d] = key.split("-").map(Number)
+    const wd = WEEKDAY_KO[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]
+    return `${y === thisYear ? "" : `${y}년 `}${m}월 ${d}일 (${wd})`
+  }
+  if (item.allDay) {
+    const { first, last } = itemSpan(item)
+    return first === last ? `${dayOf(first)} · 종일` : `${dayOf(first)} – ${dayOf(last)} · 종일`
+  }
+  const startKey = seoulDateKey(new Date(item.start))
+  const endKey = seoulDateKey(new Date(item.end))
+  if (item.start === item.end) return `${dayOf(startKey)} ${timeLabel(item.start)}`
+  return startKey === endKey
+    ? `${dayOf(startKey)} ${timeLabel(item.start)} – ${timeLabel(item.end)}`
+    : `${dayOf(startKey)} ${timeLabel(item.start)} – ${dayOf(endKey)} ${timeLabel(item.end)}`
+}

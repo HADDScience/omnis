@@ -13,6 +13,7 @@ import {
   shiftMonth,
   spanLabel,
   timeLabel,
+  whenLabel,
 } from "@/lib/calendar/grid"
 import { fromWall } from "@/lib/calendar/time"
 
@@ -65,4 +66,15 @@ test("400일 넘는 기간도 끝이 잘리지 않는다 — 1년 넘는 지원�
   assert.equal(coversDay(grant, "2027-01-01"), false)
   assert.equal(spanLabel({ start: seoul(2026, 10, 1), end: seoul(2027, 1, 1) }), "10월 1일 – 12월 31일")
   assert.equal(spanLabel({ start: seoul(2026, 10, 28), end: seoul(2026, 10, 29) }), "10월 28일")
+})
+
+test("whenLabel — 시간 · 종일 · 여러 날 · 다른 해", () => {
+  const now = new Date(seoul(2026, 12, 15, 9))
+  const at = (start: string, end: string, allDay = false) => ({ start, end, allDay })
+  assert.equal(whenLabel(at(seoul(2026, 12, 15, 14), seoul(2026, 12, 15, 15, 30)), now), "12월 15일 (화) 오후 2:00 – 오후 3:30")
+  // 종일은 끝이 다음 날 자정 — 그 전날까지
+  assert.equal(whenLabel(at(seoul(2026, 12, 15), seoul(2026, 12, 16), true), now), "12월 15일 (화) · 종일")
+  assert.equal(whenLabel(at(seoul(2026, 12, 15), seoul(2026, 12, 18), true), now), "12월 15일 (화) – 12월 17일 (목) · 종일")
+  assert.equal(whenLabel(at(seoul(2026, 12, 15, 18), seoul(2026, 12, 16, 9)), now), "12월 15일 (화) 오후 6:00 – 12월 16일 (수) 오전 9:00")
+  assert.equal(whenLabel(at(seoul(2027, 1, 4, 10), seoul(2027, 1, 4, 10)), now), "2027년 1월 4일 (월) 오전 10:00")
 })

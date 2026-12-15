@@ -408,6 +408,18 @@ UTC 자정이면 UTC 날짜, 아니면 서울 날짜. 세 꼴 모두 맞는 날�
 - 알림은 응답 뒤에 만든다 — 동기화 응답을 늦추지 않고, 실패해도 동기화 결과는 그대로다
 - 규칙은 `lib/notify-rules.ts`(`calendarEventsToNotify` · `calendarRecipients` · `calendarNotices`), 발송은 `lib/calendar-notify.ts`
 
+## 4c. 일정 상세 (2026-12-15)
+
+실측 [`../working/2026-12-15-calendar-event-detail.md`](../working/2026-12-15-calendar-event-detail.md).
+
+- 웍스 일정(달력 칩 · 그날 목록 · 기간 띠)을 누르면 상세가 열린다 — 폭 768px 이상은 오른쪽 패널(`Sheet`), 그 아래는 아래 서랍(`Drawer`).
+  옴니스 날짜(업무 마감 · 견적 …)는 지금처럼 원본 화면 링크다
+- 칸: 캘린더 이름 · 일시(`whenLabel`) · 반복 · 장소 · 주관 · 참석자(응답) · 설명 · 「웍스에서 열기」. 비어 있는 칸은 줄째 숨긴다
+- 데이터는 `/api/calendar` 응답에 이미 실린 것뿐이다 — 새 API · 새 표 없음. 공개 범위(`audience`)는 그대로 거기서 걸린다
+- **주관이 공유 캘린더 주소일 때는 내지 않는다.** 공유 캘린더에 만든 일정의 ORGANIZER 는 사람이 아니라
+  `c_…@kr1-groups.calendar.worksmobile.com` 이다(12/15 로컬 스냅샷의 주관 16건 전부). 사람이면 참석자 CN → 옴니스 사용자 이름(메일) 순으로 이름을 찾고, 주관은 참석자 목록에서 뺀다
+- 「웍스에서 열기」 는 캘린더 첫 화면(`WORKS_CALENDAR_URL`)이다. 일정 하나로 바로 가는 웍스 주소는 찾지 못했다
+
 ## 5. 실측 기록 (2026-10-27)
 
 읽기 메서드만 보냈다 — `OPTIONS`·`PROPFIND`·`REPORT`. 요청 56건, `429` 없음.

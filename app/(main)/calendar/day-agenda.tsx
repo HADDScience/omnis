@@ -22,11 +22,14 @@ export function DayAgenda({
   items,
   longItems,
   calendarOrder,
+  onOpen,
 }: {
   dateKey: string
   items: CalendarItem[]
   longItems: CalendarItem[]
   calendarOrder: string[]
+  /** 웍스 일정을 누르면 상세를 연다 */
+  onOpen: (item: CalendarItem) => void
 }) {
   return (
     <aside aria-label={`${dayTitle(dateKey)} 일정`} className="min-w-0 lg:sticky lg:top-4 lg:self-start">
@@ -48,7 +51,7 @@ export function DayAgenda({
       ) : (
         <ul className="flex flex-col gap-1.5">
           {items.map((i) => (
-            <AgendaRow key={i.id} item={i} calendarOrder={calendarOrder} />
+            <AgendaRow key={i.id} item={i} calendarOrder={calendarOrder} onOpen={onOpen} />
           ))}
         </ul>
       )}
@@ -74,6 +77,10 @@ export function DayAgenda({
                     <Link href={i.href} className={`${row} hover:bg-muted`}>
                       {inner}
                     </Link>
+                  ) : i.group === "works" ? (
+                    <button type="button" data-event-row={i.id} onClick={() => onOpen(i)} className={`${row} w-full text-left hover:bg-muted`}>
+                      {inner}
+                    </button>
                   ) : (
                     <div className={row}>{inner}</div>
                   )}
@@ -87,7 +94,7 @@ export function DayAgenda({
   )
 }
 
-function AgendaRow({ item, calendarOrder }: { item: CalendarItem; calendarOrder: string[] }) {
+function AgendaRow({ item, calendarOrder, onOpen }: { item: CalendarItem; calendarOrder: string[]; onOpen: (item: CalendarItem) => void }) {
   const tone = toneOf(item, calendarOrder)
   const when = item.allDay ? "종일" : `${timeLabel(item.start)} – ${timeLabel(item.end)}`
   const body = (
@@ -116,11 +123,18 @@ function AgendaRow({ item, calendarOrder }: { item: CalendarItem; calendarOrder:
         <Link href={item.href} className={`${box} touch-target transition-colors hover:bg-muted`}>
           {body}
         </Link>
-      ) : (
-        // 웍스 일정은 옴니스에 원본이 없다 — 읽기 전용으로만 보여 준다
-        <div className={box} title="네이버 웍스 일정 · 옴니스에서는 읽기만 한다">
+      ) : item.group === "works" ? (
+        // 웍스 일정은 옴니스에 원본이 없다 — 페이지 대신 상세 패널을 연다
+        <button
+          type="button"
+          data-event-row={item.id}
+          onClick={() => onOpen(item)}
+          className={`${box} touch-target w-full text-left transition-colors hover:bg-muted`}
+        >
           {body}
-        </div>
+        </button>
+      ) : (
+        <div className={box}>{body}</div>
       )}
     </li>
   )

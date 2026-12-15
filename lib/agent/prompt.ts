@@ -6,9 +6,10 @@
 // 비밀 규칙은 여기에도 두지만 여기에 기대지 않는다 — 실제로 막는 것은 코드(lib/agent/secrets.ts)다.
 
 import { factLookupRule } from "@/lib/org-fact-fill"
+import { WORKS_CALENDAR_URL } from "@/lib/calendar/types"
 
-/** 웍스 캘린더 링크 — 일정 쓰기를 부탁받으면 사용자가 직접 등록하도록 보낸다 */
-export const WORKS_CALENDAR_URL = "https://calendar.worksmobile.com"
+/** 웍스 캘린더 링크 — 일정 쓰기를 부탁받으면 사용자가 직접 등록하도록 보낸다. 캘린더 상세의 「웍스에서 열기」 와 같은 주소 */
+export { WORKS_CALENDAR_URL }
 
 /**
  * 일정 등록 · 수정 · 삭제 — 옴니스는 웍스 캘린더를 읽기만 한다(CalDAV 읽기 전용, 2026-10-30).

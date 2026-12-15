@@ -6,7 +6,7 @@ import assert from "node:assert/strict"
 
 import { allDaySpan, calendarDate } from "@/lib/calendar/items"
 import { fromWall, seoulDateKey } from "@/lib/calendar/time"
-import { worksItems, type WorksRow } from "@/lib/calendar/works"
+import { isCalendarAddress, parseAttendees, peopleOf, worksItems, type WorksRow } from "@/lib/calendar/works"
 
 const seoul = (y: number, mo: number, d: number, h = 0, mi = 0) =>
   fromWall({ year: y, month: mo, day: d, hour: h, minute: mi, second: 0 }, "Asia/Seoul")
@@ -21,6 +21,8 @@ const base: Omit<WorksRow, "id" | "uid" | "recurrenceId" | "startAt" | "endAt" |
   tzid: "Asia/Seoul",
   exdates: [],
   status: null,
+  organizer: null,
+  attendees: null,
 }
 
 /** 매주 수 18~22시 9/3~12/9, 10/8 EXDATE — 10/27 에 웍스에서 본 구조 */
@@ -114,4 +116,51 @@ test("종일 칸: 끝 날짜까지 포함하고, 끝이 앞이면 하루로", ()
   assert.equal(range.end.toISOString(), "2026-10-30T15:00:00.000Z")
   const reversed = allDaySpan(new Date("2026-10-30T00:00:00Z"), new Date("2026-10-28T00:00:00Z"))
   assert.equal(reversed.end.getTime() - reversed.start.getTime(), 86_400_000)
+})
+
+test("참석자 Json — 모양이 다른 칸은 버리고, 주관은 참석자에서 빼 이름을 찾는다", () => {
+  assert.deepEqual(parseAttendees(null), [])
+  assert.deepEqual(parseAttendees({ email: "a@x.com" }), [])
+  const list = parseAttendees([
+    { email: "boss@x.com", name: "대표", partstat: "ACCEPTED" },
+    { email: "me@x.com", name: null, partstat: "NEEDS-ACTION" },
+    { email: null, name: null, partstat: "ACCEPTED" },
+    "엉뚱한 값",
+    { email: " ", name: "이름만", partstat: 3 },
+  ])
+  assert.deepEqual(list, [
+    { email: "boss@x.com", name: "대표", partstat: "ACCEPTED" },
+    { email: "me@x.com", name: null, partstat: "NEEDS-ACTION" },
+    { email: null, name: "이름만", partstat: null },
+  ])
+
+  // 주관이 참석자에 있으면 그 CN 을 쓰고 목록에서 뺀다 — 대소문자는 가리지 않는다
+  const a = peopleOf("BOSS@x.com", list, new Map())
+  assert.deepEqual(a.organizer, { email: "BOSS@x.com", name: "대표", partstat: null })
+  assert.equal(a.attendees.length, 2)
+  // 참석자에 없으면 옴니스 사용자 이름, 그것도 없으면 이름 없이 메일만
+  assert.equal(peopleOf("u@x.com", list, new Map([["u@x.com", "정우창"]])).organizer?.name, "정우창")
+  assert.equal(peopleOf("nobody@x.com", list, new Map()).organizer?.name, null)
+  // 공유 캘린더 주소가 주관이면 사람이 아니다 — 주관을 내지 않고 참석자는 그대로
+  assert.deepEqual(peopleOf("c_300_ab-cd@kr1-groups.calendar.worksmobile.com", list, new Map()), { organizer: null, attendees: list })
+  assert.equal(isCalendarAddress("someone@haddscience.com"), false)
+  // 주관이 없으면 참석자는 그대로
+  assert.deepEqual(peopleOf(null, list, new Map()), { organizer: null, attendees: list })
+})
+
+test("worksItems — 주관 · 참석자를 항목에 싣는다", () => {
+  const row: WorksRow = {
+    ...base,
+    id: "p1",
+    uid: "p1",
+    recurrenceId: "",
+    startAt: seoul(2026, 12, 15, 10),
+    endAt: seoul(2026, 12, 15, 11),
+    rrule: null,
+    organizer: "boss@x.com",
+    attendees: [{ email: "boss@x.com", name: "대표", partstat: "ACCEPTED" }, { email: "me@x.com", name: "나", partstat: "TENTATIVE" }],
+  }
+  const [item] = worksItems([row], seoul(2026, 12, 1, 0), seoul(2027, 1, 1, 0))
+  assert.equal(item.organizer?.name, "대표")
+  assert.deepEqual(item.attendees, [{ email: "me@x.com", name: "나", partstat: "TENTATIVE" }])
 })
