@@ -10,11 +10,14 @@ import { mailTransport, type Creds, type Folder, type VerifyResult } from "./tra
 import { forwardSubject, quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
 import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
-import { mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
+import { FILL_VERSION, fillGaps, mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
 
-/** 처음 가져오는 범위(최근 며칠 · 폴더마다 최대 몇 통) */
+/**
+ * 처음 가져오는 범위 — 최근 90일 전부. 폴더마다 상한은 상태(JSON)가 커지지 않게 두는 안전판이다.
+ * 200 으로 두었을 때 하루 30통 남짓 오는 받은편지함은 최근 일주일만 받고 그 앞을 건너뛰었다(2026-12-15, 웍스 30일 862통)
+ */
 export const FIRST_SYNC_DAYS = 90
-export const SYNC_BATCH = 200
+export const SYNC_BATCH = 5000
 /**
  * 한 요청에서 쓰는 시간과 한 번에 받는 통 수 — 남은 것은 다음 요청이 잇는다.
  * 요청마다 화면이 목록을 다시 그리므로 짧게 둔다(2026-12-15 실측: 20초로 두었을 때 첫 가져오기에서 목록이 21초마다 한 번 바뀌었다)
@@ -160,10 +163,13 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
     m.login = Date.now() - c0
     let a = Date.now()
     const listed = new Map<Folder, { uidValidity: string; uids: number[] }>()
+    // 빈 UID 메우기가 필요한 폴더 — 90일 목록 전체를 한 번 더 본다(SEARCH 한 번, 원문은 받지 않는다)
+    const full = new Map<Folder, number[]>()
     for (const folder of folders) {
       const prev = state[folder]
       let l = await imap.list(folder, prev ? { afterUid: prev.lastUid } : { since })
       if (prev && l.uidValidity !== prev.uidValidity) l = await imap.list(folder, { since })
+      else if (prev && prev.filled !== FILL_VERSION) full.set(folder, (await imap.list(folder, { since })).uids)
       listed.set(folder, l)
     }
     m.list = Date.now() - a
@@ -171,49 +177,59 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
     let changed = false
     for (const folder of folders) {
       const prev = state[folder]
-      const { state: next, reset } = mergeListed(prev, listed.get(folder)!, SYNC_BATCH)
+      const { state: merged, reset } = mergeListed(prev, listed.get(folder)!, SYNC_BATCH)
       if (reset) await prisma.mailMessage.deleteMany({ where: { userId, folder } })
+      let next: FolderState = !prev || reset ? { ...merged, filled: FILL_VERSION } : merged
+      const all = full.get(folder)
+      if (all) {
+        // 상한 · 끊기 경합으로 건너뛴 것 — 서버에 있는데 캐시에 없는 UID 를 받을 목록에 더한다
+        const have = await prisma.mailMessage.findMany({ where: { userId, folder, uidValidity: next.uidValidity }, select: { uid: true } })
+        next = fillGaps(next, all, have.map((r) => r.uid))
+        console.info(`[mail:sync] fill ${folder} · 서버 ${all.length}통 · 캐시 ${have.length}통 · 받을 ${next.pending?.length ?? 0}통`)
+      }
       if (reset || JSON.stringify(prev) !== JSON.stringify(next)) changed = true
       state[folder] = next
     }
     // 새 메일이 없으면 상태를 다시 쓰지 않는다(DB 왕복 하나 덜)
     if (changed) await save()
     m.db += Date.now() - a
-    for (const folder of folders) {
-      while (Date.now() < deadline) {
-        const s = state[folder]!
-        const picked = nextChunk(s, chunk)
-        if (!picked.length) break
-        a = Date.now()
-        // 이미 받아 둔 것은 다시 받지 않는다(끊긴 뒤 잇거나 예전 방식으로 받아 둔 것)
-        const have = new Set((await prisma.mailMessage.findMany({ where: { userId, folder, uidValidity: s.uidValidity, uid: { in: picked } }, select: { uid: true } })).map((r) => r.uid))
-        m.db += Date.now() - a
-        const uids = picked.filter((u) => !have.has(u))
-        if (!uids.length) {
-          state[folder] = withoutDone(s, picked)
-          continue
-        }
-        a = Date.now()
-        const { messages, tried } = await imap.fetchUids(folder, uids)
-        m.fetch += Date.now() - a
-        a = Date.now()
-        const rows: Prisma.MailMessageCreateManyInput[] = []
-        for (const msg of messages) {
-          m.n++
-          m.bytes += msg.source.length
-          rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await simpleParser(msg.source)))
-        }
-        m.parse += Date.now() - a
-        a = Date.now()
-        // 받는 사이 연결을 끊었으면 넣지 않는다(끊기에서 지운 캐시가 다시 생기지 않게)
-        const still = await prisma.mailAccount.findFirst({ where: { userId, secretEnc: acc.secretEnc }, select: { userId: true } })
-        if (!still) return
-        if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
-        // 물어본 UID 는 지워져 없었어도 끝낸 것으로 — 같은 것을 계속 묻지 않게
-        state[folder] = withoutDone(s, [...have, ...tried])
-        await save()
-        m.db += Date.now() - a
+    // 폴더를 번갈아 한 묶음씩 — 한쪽에 오래 받을 것이 쌓여도(빈 UID 메우기) 다른 쪽 새 메일이 밀리지 않게
+    const queue = [...folders]
+    while (queue.length && Date.now() < deadline) {
+      const folder = queue.shift()!
+      const s = state[folder]!
+      const picked = nextChunk(s, chunk)
+      if (!picked.length) continue
+      queue.push(folder)
+      a = Date.now()
+      // 이미 받아 둔 것은 다시 받지 않는다(끊긴 뒤 잇거나 예전 방식으로 받아 둔 것)
+      const have = new Set((await prisma.mailMessage.findMany({ where: { userId, folder, uidValidity: s.uidValidity, uid: { in: picked } }, select: { uid: true } })).map((r) => r.uid))
+      m.db += Date.now() - a
+      const uids = picked.filter((u) => !have.has(u))
+      if (!uids.length) {
+        state[folder] = withoutDone(s, picked)
+        continue
       }
+      a = Date.now()
+      const { messages, tried } = await imap.fetchUids(folder, uids)
+      m.fetch += Date.now() - a
+      a = Date.now()
+      const rows: Prisma.MailMessageCreateManyInput[] = []
+      for (const msg of messages) {
+        m.n++
+        m.bytes += msg.source.length
+        rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await simpleParser(msg.source)))
+      }
+      m.parse += Date.now() - a
+      a = Date.now()
+      // 받는 사이 연결을 끊었으면 넣지 않는다(끊기에서 지운 캐시가 다시 생기지 않게)
+      const still = await prisma.mailAccount.findFirst({ where: { userId, secretEnc: acc.secretEnc }, select: { userId: true } })
+      if (!still) return
+      if (rows.length) added += (await prisma.mailMessage.createMany({ data: rows, skipDuplicates: true })).count
+      // 물어본 UID 는 지워져 없었어도 끝낸 것으로 — 같은 것을 계속 묻지 않게
+      state[folder] = withoutDone(s, [...have, ...tried])
+      await save()
+      m.db += Date.now() - a
     }
   })
   const remaining = remainingOf(folders.map((f) => state[f]))
