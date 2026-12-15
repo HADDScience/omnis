@@ -11,7 +11,7 @@ import { prisma } from "../../lib/db"
  * - 실행 기록에 메일 제목 · 본문이 남지 않는다(id · 건수 · 판정만)
  * - 인용 원문은 모델에 넘기지 않는다(가짜 모델은 인용 속 표시를 찾지 못해 후보가 없다)
  * - 광고 · 옛 메일 · 대상 밖 · 원천 스위치 꺼짐은 실행 기록 없이 끝난다
- * - 가져오기 뒤에는 이번에 저장한 메일 중 「새 메일만 받는」 폴더의 하루 안 메일만 고른다
+ * - 가져오기 뒤에는 「새 메일만 받는」 폴더의 하루 안 · 기록 없는 메일을 고른다 — 이번에 저장한 것 먼저, 앞서 놓친 것도(2026-12-15 nav 점 누락)
  */
 test.describe("글마다 처리 — 메일 원천", () => {
   const tag = randomUUID().slice(0, 8)
@@ -115,14 +115,26 @@ test.describe("글마다 처리 — 메일 원천", () => {
     expect(await prisma.activityLog.count({ where: { id: { in: [ids.ad, ids.noreply, ids.old, ids.otherUser].map((id) => `collect-mail-${id}`) } } })).toBe(0)
   })
 
-  test("가져오기 뒤 — 이번에 저장한 메일 중 새 메일만 받는 폴더 · 하루 안 메일만", async () => {
-    const inbox = helper("mail-after", "--user", owner, "--started", started, "--folders", "INBOX") as { picked: string[] }
-    expect(inbox.picked).toEqual(expect.arrayContaining([ids.partner, ids.quoteOnly, ids.ad, ids.noreply]))
-    expect(inbox.picked).not.toContain(ids.sent)
-    expect(inbox.picked).not.toContain(ids.old)
-    expect(inbox.picked).not.toContain(ids.otherUser)
-    // 가져오기가 시작되기 전에 저장된 메일은 고르지 않는다
-    const later = helper("mail-after", "--user", owner, "--started", new Date().toISOString(), "--folders", "INBOX,SENT") as { picked: string[] }
-    expect(later.picked).toEqual([])
+  test("가져오기 뒤 — 새 메일만 받는 폴더 · 하루 안 · 기록 없는 메일, 앞서 놓친 것도 · 알림 주소는 고르지 않는다", async () => {
+    // 앞 시험들이 partner · quoteOnly · sent 를 처리해 기록이 있다 — 다시 고르지 않는다
+    const now = Date.now()
+    const mk = async (subject: string, fromAddress: string, createdAt: Date) =>
+      (
+        await prisma.mailMessage.create({
+          data: { userId: owner, folder: "INBOX", uidValidity: `e2e-${tag}`, uid: 900_000 + Math.floor(Math.random() * 99_999), subject, fromAddress, fromName: "시험", to: [], cc: [], date: new Date(now - 30 * 60_000), text: `본문 ${tag}`, attachments: [], createdAt },
+          select: { id: true },
+        })
+      ).id
+    // nav 점처럼 다른 길로 먼저 들어와 기록 없이 남은 메일 · 이번 가져오기가 저장한 메일
+    const missed = await mk(`놓친 메일 ${tag}`, "lee@new-partner-e2e.co.kr", new Date(now - 20 * 60_000))
+    const fresh = await mk(`이번 메일 ${tag}`, "park@new-partner-e2e.co.kr", new Date(now))
+    const startedAt = new Date(now - 5_000).toISOString()
+    const inbox = helper("mail-after", "--user", owner, "--started", startedAt, "--folders", "INBOX") as { picked: string[] }
+    expect(inbox.picked[0]).toBe(fresh)
+    expect(inbox.picked).toContain(missed)
+    for (const id of [ids.partner, ids.quoteOnly, ids.ad, ids.noreply, ids.old, ids.otherUser, ids.sent]) expect(inbox.picked).not.toContain(id)
+    // 첫 가져오기 · 다시 채우기 중인 폴더(folders 에 없음)는 보지 않는다
+    const none = helper("mail-after", "--user", owner, "--started", startedAt, "--folders", "SENT") as { picked: string[] }
+    expect(none.picked).toEqual([])
   })
 })

@@ -4,6 +4,7 @@
 // 메일에서 나온 것은 메일 주인에게만 — 실행 기록(ActivityLog)에는 메일 id · 건수 · 판정만 남긴다(제목 · 본문 · 인용 · 까닭 없음).
 // 비용은 글분류 시스템 월 상한(채팅 글마다 처리와 같은 몫).
 import { prisma } from "@/lib/db"
+import { runAfterResponse } from "@/lib/after-response"
 import { classifySpend, loadBudget } from "@/lib/ai-budget"
 import { COLLECT_FEATURE, collectBudgetOpen } from "@/lib/ai-budget-rules"
 import { flagEnv, people } from "@/lib/flags"
@@ -17,13 +18,15 @@ import { COLLECT_LIMIT_MS, collectMode } from "./config"
 import { collectMailRunId } from "./ids"
 import { loadRelatePool, recordedJev } from "./index"
 import { gatewayJev, type JevCall } from "./jev"
-import { incrementalFolders, mailCollectFor, mailContent, mailFresh, mailNoise, mailSafeResult } from "./mail-rules"
+import { incrementalFolders, MAIL_FRESH_MS, mailCatchUp, mailCollectFor, mailContent, mailFresh, mailNoise, mailSafeResult } from "./mail-rules"
 import { relateSwitch } from "./relate"
 
 export const MAIL_PEOPLE_KEY = "collect.mail.users"
 
 /** 한 번 가져오기 뒤에 처리할 메일 수 상한 — after 는 라우트 시간(60초) 안에서 돈다 */
 const PER_SYNC = 5
+/** 가져오기 뒤에 살펴볼 하루 안 메일 수 상한 */
+const CATCH_UP_ROWS = 80
 /** 가져오기 한 번의 after 전체 시간 */
 const AFTER_LIMIT_MS = 50_000
 
@@ -119,24 +122,51 @@ export async function mailCollectBefore(userId: string): Promise<{ startedAt: Da
 }
 
 /**
- * 가져오기 뒤(after) — 이번 가져오기가 새로 저장한 메일 중 새 메일만 받는 폴더 · 보낸 날짜가 하루 안인 것을 하나씩.
- * 첫 가져오기 · 이어 받기 · 다시 채우기로 들어온 옛 메일은 넣지 않는다. 오류는 기록만(내용 없이)
+ * 메일 가져오기 한 번을 감싼다(lib/mail/service.ts syncMail) — 가져오기 전 상태를 잡아 두고, 새로 저장한 메일이 있으면 응답 뒤에 본다.
+ * 2026-12-15: 메일 탭 라우트에만 걸려 있어 nav 점(/api/mail/unread)이 먼저 가져간 메일을 놓쳤다. 메일 하나에 한 번은 collectMailRunId 잠금이 지킨다
+ */
+export async function withMailCollect<T extends { added: number }>(
+  userId: string,
+  sync: () => Promise<T>,
+  deps: {
+    before?: (userId: string) => Promise<{ startedAt: Date; folders: string[] } | null>
+    after?: (userId: string, before: { startedAt: Date; folders: string[] }) => Promise<void>
+    defer?: (label: string, task: () => Promise<unknown>) => void
+  } = {}
+): Promise<T> {
+  const before = await (deps.before ?? mailCollectBefore)(userId)
+  const out = await sync()
+  if (before && out.added > 0) {
+    const run = deps.after ?? collectMailAfterSync
+    try {
+      ;(deps.defer ?? runAfterResponse)("collect:mail", () => run(userId, before))
+    } catch (err) {
+      console.error("[collect:mail] 응답 뒤 처리를 걸지 못함", err instanceof Error ? err.name : "error")
+    }
+  }
+  return out
+}
+
+/**
+ * 가져오기 뒤(after) — 새 메일만 받는 폴더의, 보낸 날짜가 하루 안이고 아직 실행 기록이 없는 메일을 하나씩.
+ * 이번 가져오기가 저장한 것이 먼저, 그다음 앞서 놓친 것(다른 길로 들어왔거나 응답 뒤 처리가 잘린 것) — 하루가 지나면 더 보지 않는다.
+ * 광고 · 알림 주소는 고르기 전에 거른다(매번 다시 보지 않게). 메일 하나에 한 번은 collectMailRunId 잠금이 지킨다.
+ * 첫 가져오기 · 이어 받기 · 다시 채우기 중인 폴더는 보지 않는다. 오류는 기록만(내용 없이)
  */
 export async function collectMailAfterSync(userId: string, before: { startedAt: Date; folders: string[] }, run: (id: string, deps: { deadline: number }) => Promise<MailCollectOut> = collectMail): Promise<void> {
   const stop = Date.now() + AFTER_LIMIT_MS
   try {
-    const rows = await prisma.mailMessage.findMany({
-      where: { userId, folder: { in: before.folders }, createdAt: { gte: before.startedAt } },
-      orderBy: { date: "asc" },
-      take: PER_SYNC * 4,
-      select: { id: true, date: true },
-    })
     const now = new Date()
-    let n = 0
-    for (const r of rows) {
-      if (n >= PER_SYNC || Date.now() > stop - 5_000) break
-      if (!mailFresh(r.date, now)) continue
-      n++
+    const rows = await prisma.mailMessage.findMany({
+      where: { userId, folder: { in: before.folders }, date: { gte: new Date(now.getTime() - MAIL_FRESH_MS) } },
+      orderBy: { date: "desc" },
+      take: CATCH_UP_ROWS,
+      select: { id: true, date: true, createdAt: true, folder: true, fromAddress: true, subject: true },
+    })
+    const done = await prisma.activityLog.findMany({ where: { id: { in: rows.map((r) => collectMailRunId(r.id)) } }, select: { id: true } })
+    const picked = mailCatchUp(rows, { startedAt: before.startedAt, now, done: new Set(done.map((d) => d.id)) }).slice(0, PER_SYNC)
+    for (const r of picked) {
+      if (Date.now() > stop - 5_000) break
       const out = await run(r.id, { deadline: stop }).catch((err) => {
         console.error("[collect:mail] 처리 실패", { mailMessageId: r.id, err: err instanceof Error ? err.name : "error" })
         return null

@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import type { RunResult } from "../classify/pipeline"
 import { FILL_VERSION } from "@/lib/mail/sync-plan"
 import { collectMailRunId, collectRunId } from "./ids"
-import { incrementalFolders, mailCollectFor, mailContent, mailFresh, mailNewText, mailNoise, mailSafeResult } from "./mail-rules"
+import { incrementalFolders, mailCatchUp, mailCollectFor, mailContent, mailFresh, mailNewText, mailNoise, mailSafeResult } from "./mail-rules"
 
 const inbox = (fromAddress: string, subject = "견적 문의드립니다", text = "안녕하세요. 지난번 말씀드린 샘플 견적 부탁드립니다.") => ({ folder: "INBOX", fromAddress, subject, text })
 
@@ -111,4 +111,22 @@ test("실행 기록 — 메일 제목 · 본문 · 인용 · 까닭을 남기지
   assert.deepEqual(safe.samples[0].messageIds, ["m1"])
   assert.equal(safe.samples[0].relation?.rel, "new")
   assert.deepEqual(safe.seen, ["m1"])
+})
+
+test("가져오기 뒤 고르기 — 하루 안 · 기록 없음 · 알림 주소 아님, 이번에 저장한 것 먼저", () => {
+  const now = new Date("2026-12-15T06:00:00Z")
+  const startedAt = new Date("2026-12-15T05:59:50Z")
+  const row = (id: string, date: string, createdAt: string, fromAddress = "kim@partner.co.kr", folder = "INBOX", subject = "견적 문의") => ({ id, date: new Date(date), createdAt: new Date(createdAt), folder, fromAddress, subject })
+  const rows = [
+    row("missed", "2026-12-15T04:40:00Z", "2026-12-15T04:41:00Z"), // nav 점이 먼저 가져간 메일 — 기록 없음
+    row("doneOne", "2026-12-15T04:00:00Z", "2026-12-15T04:01:00Z"),
+    row("gh", "2026-12-15T05:58:00Z", "2026-12-15T05:59:55Z", "notifications@github.com"),
+    row("ad", "2026-12-15T05:58:00Z", "2026-12-15T05:59:55Z", "sales@vendor.co.kr", "INBOX", "(광고) 특가"),
+    row("newB", "2026-12-15T05:59:00Z", "2026-12-15T05:59:55Z"),
+    row("newA", "2026-12-15T05:58:30Z", "2026-12-15T05:59:55Z"),
+    row("sent", "2026-12-15T05:50:00Z", "2026-12-15T05:59:56Z", "notifications@github.com", "SENT"), // 보낸 메일은 거르지 않는다
+    row("old", "2026-12-14T05:00:00Z", "2026-12-15T05:59:55Z"),
+  ]
+  const picked = mailCatchUp(rows, { startedAt, now, done: new Set([collectMailRunId("doneOne")]) }).map((r) => r.id)
+  assert.deepEqual(picked, ["sent", "newA", "newB", "missed"])
 })
