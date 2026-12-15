@@ -235,6 +235,32 @@ model ChatRoomPref {
   @@id([userId, roomKey])
 }
 
+/// 메시지–업무 연결 — 한 글이 여러 업무 스레드에 보이게(2026-12-15 설계서 §4, 정우창 가안).
+/// ChatMessage.taskId 는 「주 연결」(primary=true 행과 같아야 한다)로 남는다. 읽는 곳(31개 파일)은 아직 taskId 를 읽는다 — 영역별로 옮긴다.
+/// 지금 쓰는 곳은 글 분류 새 흐름(OMNIS_ROUTE=on, lib/objects/classify/route.ts) 하나다. 기존 글의 백필은 scripts/backfill-message-task-links.ts(기본 건식)
+model ChatMessageTask {
+  messageId   String
+  message     ChatMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  taskId      String
+  task        Task        @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  /// 주 연결이면 true — ChatMessage.taskId 와 같다(한 글에 하나)
+  primary     Boolean     @default(false)
+  /// 누가 이었나: manual(사람) · import(카톡 이식) · route(새 흐름) · post(#슬러그로 쓴 글)
+  source      String
+  /// 이 업무에 해당하는 조각(원문 위치). 글 전체면 null
+  pieceStart  Int?
+  pieceEnd    Int?
+  /// route 일 때 Jev 확률
+  confidence  Float?
+  createdById String?
+  createdAt   DateTime    @default(now())
+  /// 사람이 「이 업무 아님」 으로 뗀 연결 — 행을 남겨 다시 붙지 않게
+  removedAt   DateTime?
+
+  @@id([messageId, taskId])
+  @@index([taskId, createdAt])
+}
+
 /// 추천(규칙) 폴더의 규칙 — 규칙으로만 채우고 방을 손으로 넣지 않는다.
 /// MY_TASKS 내가 담당이거나 지시한 업무의 업무방(업무 탭 i-own · i-assigned 와 같은 기준)
 /// PROJECT  한 프로젝트의 업무방(ChatFolder.projectId)
@@ -325,6 +351,8 @@ model ChatMessage {
   files       File[]
   mentions    ChatMention[]
   revisions   ChatMessageRevision[]
+  /// 이 글이 이어진 업무들(메시지–업무 연결표). taskId 는 「주 연결」 사본으로 남는다
+  taskLinks   ChatMessageTask[]
   /// 이 글이 회의록의 겉 글이면 그 회의록(2026-12-09, M1)
   meetingNote MeetingNote?
 
@@ -419,13 +447,14 @@ model Task {
 
   checklists      Checklist[]
   messages        ChatMessage[]
+  messageLinks    ChatMessageTask[]
   files           File[]
   cardProposals   CardProposal[]
   recordProposals RecordProposal[]
   grantDecisions  GrantDecision[]
   events          TaskEvent[]
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
 
   @@index([status])
   @@index([projectId])
