@@ -4,6 +4,7 @@
 import { splitQuotedHtml } from "@/lib/mail/quote"
 import { FILL_VERSION } from "@/lib/mail/sync-plan"
 import type { RunResult, Sample } from "../classify/pipeline"
+import { collectMailRunId } from "./ids"
 
 export type MailNoise = "자동 발신 주소" | "알림 서비스" | "광고 제목" | "수신 거부 문구"
 
@@ -139,6 +140,21 @@ export function incrementalFolders(state: unknown, lastSyncAt: Date | null, fold
     if (st.filled !== FILL_VERSION) return false
     return !Array.isArray(st.pending) || st.pending.length === 0
   })
+}
+
+/**
+ * 가져오기 뒤에 처리할 메일 고르기 — 하루 안 · 실행 기록 없음(done 은 collect-mail-<id> 모음) · 광고/알림 주소 아님.
+ * 이번 가져오기가 저장한 것(createdAt ≥ startedAt)을 먼저, 그 안에서는 보낸 날짜 순.
+ * 본문으로 거르는 것(수신 거부 문구 · 새로 쓴 본문 없음)은 collectMail 이 본다 — 여기는 본문을 읽지 않는다
+ */
+export function mailCatchUp<T extends { id: string; date: Date; createdAt: Date; folder: string; fromAddress: string; subject: string }>(
+  rows: readonly T[],
+  o: { startedAt: Date; now: Date; done: ReadonlySet<string> }
+): T[] {
+  const fresh = (r: T) => r.createdAt.getTime() >= o.startedAt.getTime()
+  return rows
+    .filter((r) => mailFresh(r.date, o.now) && !o.done.has(collectMailRunId(r.id)) && !mailNoise({ folder: r.folder, fromAddress: r.fromAddress, subject: r.subject, text: "" }))
+    .sort((a, b) => Number(fresh(b)) - Number(fresh(a)) || a.date.getTime() - b.date.getTime())
 }
 
 /** 사람 대상(collect.mail.users)에 메일 주인이 드나 */

@@ -128,9 +128,13 @@ function toRow(userId: string, folder: Folder, uidValidity: string, uid: number,
  * 새 메일을 가져온다 — 폴더마다 받을 UID 를 먼저 보고(가볍다), 원문은 SYNC_CHUNK 통씩 받아 그때마다 상태를 남긴다.
  * budgetMs 를 넘기면 멈추고 remaining(아직 받을 통 수)을 돌려준다 — 화면이 0 이 될 때까지 다시 부른다.
  * 원문은 BODY.PEEK 로 받아 웍스의 읽음을 바꾸지 않는다. 받은함의 읽음(FLAGS)은 같은 연결에서 맞춘다(syncFlags)
+ * 글마다 처리의 메일 원천(dry)은 여기서 건다 — 메일 탭 · nav 점 · 보낸 뒤 · 옴니스 메일 도구 어느 길로 가져와도 새 메일을 본다
  */
 export function syncMail(userId: string, opts: { budgetMs?: number; chunk?: number } = {}): Promise<{ added: number; remaining: number; flagged: number }> {
-  return inChain(userId, () => syncMailOnce(userId, opts))
+  return inChain(userId, async () => {
+    const { withMailCollect } = await import("@/lib/objects/collect/mail")
+    return withMailCollect(userId, () => syncMailOnce(userId, opts))
+  })
 }
 
 /**

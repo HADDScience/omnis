@@ -40,6 +40,7 @@ async function collectBudgetOpenNow(now: Date): Promise<boolean> {
 }
 
 import { collectRunId } from "./ids"
+import { importCompare, isKakaoImport } from "./backlog-rules"
 export { collectRunId } from "./ids"
 
 const SELECT = {
@@ -53,6 +54,7 @@ const SELECT = {
   externalSpeaker: { select: { name: true } },
   task: { select: { name: true } },
   room: { select: { id: true, kind: true } },
+  sourceId: true,
 } as const
 
 type Row = {
@@ -124,18 +126,33 @@ export async function loadRelatePool(now: Date): Promise<RelateCandidate[]> {
  */
 export async function collectMessage(
   messageId: string,
-  deps: { caller?: Caller; jev?: JevCall; now?: Date; env?: Record<string, string | undefined>; skipBudget?: boolean } = {}
+  deps: {
+    caller?: Caller
+    jev?: JevCall
+    now?: Date
+    env?: Record<string, string | undefined>
+    skipBudget?: boolean
+    /** 밀린 글 처리(./backlog.ts)가 넘기는 마감 — 함수 수명 안에서 끝내게 */
+    deadline?: number
+  } = {}
 ): Promise<CollectOut> {
   const env = deps.env ?? (await flagEnv())
   const mode = collectMode(env.OMNIS_COLLECT)
   if (mode === "off") return { runId: null, skipped: "off" }
-  const deadline = Date.now() + COLLECT_LIMIT_MS
+  const deadline = Math.min(deps.deadline ?? Infinity, Date.now() + COLLECT_LIMIT_MS)
   const cfg = { ...classifyConfig(env), mode }
   const now = deps.now ?? new Date()
 
   // 원천 — 새벽 분류와 같은 조건(수집이 켜진 방, 켜 두면 옴니스 1:1 방의 본인 글). 수집을 끈 방 · 옴니스 답은 여기서 끝난다
   const msg = await prisma.chatMessage.findFirst({ where: { AND: [{ id: messageId, kind: "NORMAL", deletedAt: null }, sourceWhere(cfg.sources)] }, select: SELECT })
   if (!msg) return { runId: null, skipped: "원천 밖" }
+  // 카톡 이식 글도 전사방 글이다(2026-12-15 정우창 — 따로 원천을 두지 않는다). 이식 표시는 통계용 꼬리표(imported)로만.
+  // dry 동안 이식 글은 새벽 분류와 서로 건드리지 않는다 — 새벽 분류가 본 글도 보고, 이 실행이 본 글(seen)을 남기지 않는다.
+  // 이식 글은 지금 새벽 분류(on) · 이식 구조화가 다루고 있어, dry 비교 때문에 그쪽이 멈추면 안 된다(전환은 정우창이 따로 정한다)
+  const imported = isKakaoImport(msg.sourceId)
+  // OMNIS_COLLECT 가 on 이어도 이식 글은 반영하지 않는다(brief 「카톡 원천은 on 이어도 따로 막는 장치는 유지」) — 전환은 정우창이 정한다
+  const runMode = imported ? ("dry" as const) : mode
+  const besideNightly = imported
   // 비용은 시스템 몫(2026-12-14 정우창 — 사용자 결정 3 「글쓴이 몫」 을 바꿨다). 글분류 시스템 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다
   if (!deps.skipBudget && !(await collectBudgetOpenNow(now))) return { runId: null, skipped: SYSTEM_LIMIT }
 
@@ -151,16 +168,17 @@ export async function collectMessage(
   })
   if (input.msgs.length === 0) return { runId: null, skipped: "원천 밖" }
   // 단계 A 를 먼저 — 시스템 글 · 이미 본 글 · (맥락이 없으면) 짧은 글은 실행 기록 없이 끝낸다
-  const why = dropReason(input.msgs[0], { minChars: cfg.minChars, used: input.used, seen: input.seen, keepShort: context.length > 0 })
+  const why = dropReason(input.msgs[0], { minChars: cfg.minChars, used: input.used, seen: besideNightly ? new Set<string>() : input.seen, keepShort: context.length > 0 })
   if (why) return { runId: null, skipped: why }
   if (input.monthKrw >= (await loadBudget()).monthlyKrw) return { runId: null, skipped: "회사 월 예산 초과" }
 
   // 잠금 — 실행 기록 줄을 먼저 만든다. 이미 있으면(다른 요청이 처리 중이거나 처리했다) 손대지 않는다.
   // 이 줄에는 seen 이 없어, 여기서 멈추면 새벽 분류가 이 글을 받는다
   const runId = collectRunId(msg.id)
+  const tag = imported ? { imported: "kakao" } : {}
   try {
     await prisma.activityLog.create({
-      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: mode, title: `글마다 ${mode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id } },
+      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: runMode, title: `글마다 ${runMode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id, ...tag } },
     })
   } catch (err) {
     if ((err as { code?: string }).code === "P2002") return { runId: null, skipped: "이미 처리함" }
@@ -171,10 +189,15 @@ export async function collectMessage(
   const relate = relateSwitch(env.OMNIS_COLLECT_RELATE)
   const relatePool = relate !== "off" ? await loadRelatePool(now) : undefined
   const relateJev = relate === "jev" ? recordedJev(deps.jev ?? gatewayJev()) : undefined
-  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode, now, deadline, relatePool, relateJev })
-  const applied = mode === "on" ? await applyActions(res, runId) : null
-  await writeRunLog(runId, res, applied, "collect", undefined, { label: "글마다", meta: { messageId: msg.id, context: context.map((m) => m.id) } })
-  return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: res.seen }
+  const res = await classify({ ...input, context }, { ...cfg, mode: runMode }, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode: runMode, now, deadline, relatePool, relateJev })
+  const applied = runMode === "on" ? await applyActions(res, runId) : null
+  const logged = besideNightly ? { ...res, seen: [] } : res
+  // 이식 글은 이식이 붙인 업무 카드와 수집 판정을 나란히(비교 칸 — id · 건수만)
+  await writeRunLog(runId, logged, applied, "collect", undefined, {
+    label: "글마다",
+    meta: { messageId: msg.id, context: context.map((m) => m.id), ...tag, ...(imported ? { compare: importCompare(msg.taskId, res) } : {}) },
+  })
+  return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: logged.seen }
 }
 
 /**

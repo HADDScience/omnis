@@ -157,6 +157,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "cron/daily GET": system(CRON),
   "cron/morning GET": system(CRON),
   "cron/flush-visits GET": system(CRON),
+  "cron/collect-backlog GET": system(CRON),
   "errors POST": system(TELEMETRY),
   "feature-requests/[id] PATCH": ["set_feature_status"],
   "feedback POST": ["send_feedback"],

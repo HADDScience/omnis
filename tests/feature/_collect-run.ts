@@ -11,6 +11,7 @@ import { classifySpend, loadBudget } from "../../lib/ai-budget"
 import { userDailyLimit } from "../../lib/ai-budget-rules"
 import { collectMessage } from "../../lib/objects/collect"
 import { collectMail, collectMailAfterSync } from "../../lib/objects/collect/mail"
+import { collectBacklog } from "../../lib/objects/collect/backlog"
 import type { Caller } from "../../lib/objects/classify/pipeline"
 import { loadClassifyInput } from "../../lib/objects/classify/source"
 
@@ -51,6 +52,17 @@ async function main() {
     const mailPeople = { ids: (arg("--owner") ?? "").split(",").filter(Boolean), all: false }
     const outs = await Promise.all(Array.from({ length: times }, () => collectMail(arg("--id")!, { caller: fake(arg("--tag")!), env: menv, mailPeople, skipBudget: true })))
     console.log(JSON.stringify({ outs: outs.map((o) => ({ runId: o.runId, skipped: o.skipped, outcomes: o.outcomes ?? null })) }))
+  } else if (process.argv[2] === "backlog") {
+    // 밀린 글 처리 — 크론과 같은 길(collectBacklog)에 가짜 모델만. --times 는 같은 때 여러 번(잠금 시험), --ids 는 이 글들만
+    const benv = { ...env, OMNIS_COLLECT: arg("--mode") ?? "dry", OMNIS_COLLECT_RELATE: "off" }
+    const times = Number(arg("--times") ?? 1)
+    const onlyIds = arg("--ids")!.split(",")
+    const outs = await Promise.all(
+      Array.from({ length: times }, () =>
+        collectBacklog({ deadline: Date.now() + 120_000, env: benv, onlyIds, run: (id, deadline) => collectMessage(id, { caller: fake(arg("--tag")!), env: benv, skipBudget: true, deadline }) })
+      )
+    )
+    console.log(JSON.stringify({ outs }))
   } else if (process.argv[2] === "mail-after") {
     const picked: string[] = []
     await collectMailAfterSync(arg("--user")!, { startedAt: new Date(arg("--started")!), folders: arg("--folders")!.split(",") }, async (id) => {
