@@ -65,6 +65,18 @@ export const FLAG_DEFS: readonly FlagDef[] = [
   // 「#업무 글 → 카드 재구성」 임시 경로(lib/chat-post runTaskRebuild). 글마다 처리가 on 일 때만 끌 수 있다 — dry · off 면 값과 상관없이 돈다.
   // 기본 keep(지금 동작 그대로). 수집이 업무 연결 · 제안을 맡게 되면 off
   { key: "TASK_REBUILD_ON_COLLECT", label: "수집 on 때 #업무 카드 재구성", values: ["keep", "off"], fallback: "keep", valueLabels: { keep: "그대로 돈다", off: "끈다" } },
+  // 메시지 분류 새 흐름(조각 나누기 → Jev 업무 · 지식 · 잡담 → 업무 고르기 · 지식 제안). lib/objects/classify/route.ts — 2026-12-15 설계서 §2
+  { key: "OMNIS_ROUTE", label: "글 분류 새 흐름", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
+  // 조각 나누기(Gemini)만 따로 끈다 — 끄면 글 전체를 한 조각으로. 읽기 실패 때 Gemini 를 안 부르는 쪽
+  { key: "OMNIS_ROUTE_SPLIT", label: "글 분류 — 조각 나누기", values: ["off", "on"], fallback: "off", valueLabels: { off: "글 전체 한 조각", on: "Gemini 로 나눔" } },
+  // 업무 후보에 「마지막 대화 상태」 한 줄 · 이 글쓴이에게 열린 질문이 있는 업무 강제 포함 — 라벨 비교(2026-12-15) 뒤에 켠다
+  {
+    key: "OMNIS_ROUTE_STATE",
+    label: "글 분류 — 업무 상태 한 줄",
+    values: ["off", "line", "open", "both"],
+    fallback: "off",
+    valueLabels: { off: "업무 이름 · 최근 글만", line: "상태 한 줄 더함", open: "열린 질문 업무 후보에 넣음", both: "둘 다" },
+  },
   // 없으면 auto(채택률로 정한다) — 지금 동작. off · on 만 강제
   { key: "CARD_AUTO_APPLY", label: "카드 제안 자동 반영", values: ["auto", "on", "off"], fallback: "auto", valueLabels: { auto: "채택률로", on: "늘 자동", off: "늘 확인" } },
 ]
@@ -78,6 +90,8 @@ export const PEOPLE_DEFS: readonly PeopleDef[] = [
   { key: "collect.mail.users", label: "글마다 처리 — 메일을 읽을 사람", env: null, allowAll: false },
   // 글마다 처리 0건 감시(OMNIS_COLLECT_WATCH)의 알림을 받는 사람. 기본 없음, 처음엔 정우창(2026-12-15)
   { key: "collect.watch.users", label: "글마다 처리 — 0건 알림 받는 사람", env: null, allowAll: false },
+  // 글 분류 새 흐름 on 을 사람(글쓴이)별로 넓힌다 — 대상 밖 글은 on 이어도 dry 처럼 기록만. 기본 없음
+  { key: "route.users", label: "글 분류 새 흐름 — 반영할 글쓴이", env: null, allowAll: true },
 ]
 
 /** Global Config 항목 이름(키 규칙 ^[\w-]+$) */

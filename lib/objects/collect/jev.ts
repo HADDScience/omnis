@@ -30,6 +30,22 @@ export class JevError extends Error {}
 
 export type JevCall = (q: JevQuestion) => Promise<JevOut>
 
+/** 여러 문항을 한 번에(글 분류 새 흐름 — 업무 · 지식 두 문항) — state 는 객체도 된다 */
+export interface JevAskMany {
+  state: unknown
+  questions: Record<string, { instructions: string; criteria: Record<string, string> }>
+}
+export interface JevManyOut {
+  answers: Record<string, { choice: string; probabilities: Record<string, number> }>
+  inputTokens: number
+  outputTokens: number
+  costUsd: number
+  costKrw: number
+  model: string
+  ms: number
+}
+export type JevManyCall = (q: JevAskMany) => Promise<JevManyOut>
+
 /** 요청 본문 — 시험이 모양을 본다 */
 export function jevBody(q: JevQuestion) {
   return {
@@ -37,6 +53,65 @@ export function jevBody(q: JevQuestion) {
     state: q.state,
     questions: { relation: { type: "choice", instructions: q.instructions, criteria: q.criteria } },
     providerOptions: { gateway: { zeroDataRetention: true } },
+  }
+}
+
+/** 요청 본문(여러 문항) — 시험이 모양을 본다 */
+export function jevManyBody(q: JevAskMany) {
+  return {
+    model: JEV_MODEL,
+    state: q.state,
+    questions: Object.fromEntries(Object.entries(q.questions).map(([k, v]) => [k, { type: "choice", instructions: v.instructions, criteria: v.criteria }])),
+    providerOptions: { gateway: { zeroDataRetention: true } },
+  }
+}
+
+type JevRaw = {
+  model?: string
+  answers?: Record<string, { type?: string; choice?: string; confidence?: number; probabilities?: Record<string, number> } | undefined>
+  usage?: { input_tokens?: number; output_tokens?: number }
+  provider_metadata?: { gateway?: { cost?: string } }
+}
+
+/** Gateway 에 한 번 — 키 · 시간 초과 · HTTP 실패는 JevError */
+async function postJev(body: unknown, opts: { key?: string; timeoutMs?: number; fetchImpl?: typeof fetch }): Promise<{ j: JevRaw | null; ms: number }> {
+  const key = opts.key ?? process.env.AI_GATEWAY_API_KEY
+  if (!key) throw new JevError("키 없음")
+  const t0 = Date.now()
+  let res: Response
+  try {
+    res = await (opts.fetchImpl ?? fetch)(JEV_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(opts.timeoutMs ?? JEV_TIMEOUT_MS),
+    })
+  } catch (err) {
+    throw new JevError((err as Error)?.name === "TimeoutError" ? "시간 초과" : `연결 실패: ${String((err as Error)?.message ?? err).slice(0, 80)}`)
+  }
+  const ms = Date.now() - t0
+  if (!res.ok) throw new JevError(`HTTP ${res.status}`)
+  return { j: (await res.json().catch(() => null)) as JevRaw | null, ms }
+}
+
+const costOf = (j: JevRaw | null) => {
+  const inputTokens = j?.usage?.input_tokens ?? 0
+  const reported = Number(j?.provider_metadata?.gateway?.cost)
+  const costUsd = Number.isFinite(reported) && reported > 0 ? reported : inputTokens * USD_PER_INPUT_TOKEN
+  return { inputTokens, outputTokens: j?.usage?.output_tokens ?? 0, costUsd, costKrw: costUsd * KRW_PER_USD }
+}
+
+/** 여러 문항 Jev — 문항 하나라도 답 모양이 틀리면 실패(그 글은 기록에 오류로 남는다) */
+export function gatewayJevMany(opts: { key?: string; timeoutMs?: number; fetchImpl?: typeof fetch } = {}): JevManyCall {
+  return async (q) => {
+    const { j, ms } = await postJev(jevManyBody(q), opts)
+    const answers: JevManyOut["answers"] = {}
+    for (const [k, v] of Object.entries(q.questions)) {
+      const a = j?.answers?.[k]
+      if (!a || a.type !== "choice" || typeof a.choice !== "string" || !(a.choice in v.criteria)) throw new JevError(`답 모양이 틀림(${k})`)
+      answers[k] = { choice: a.choice, probabilities: a.probabilities ?? {} }
+    }
+    return { answers, ...costOf(j), model: j?.model ?? JEV_MODEL, ms }
   }
 }
 
