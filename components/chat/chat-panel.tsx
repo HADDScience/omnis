@@ -169,6 +169,8 @@ export function ChatPanel({
   const fetchRef = useRef<(() => Promise<void>) | null>(null)
   // 처음 읽기를 기다리는 동안 — 빈 방이라고 말하지 않는다
   const [waitingFirst, setWaitingFirst] = useState(initialMessages.length === 0)
+  // 스켈레톤을 한 번이라도 그렸다 — 글이 오면 같은 자리에서 흐리게 나타나게(목업 b-3). 저장본 · 서버 글로 바로 열면 그대로
+  const [sawSkeleton, setSawSkeleton] = useState(false)
   // 저장본을 보여 주는 동안 — 새 글을 받는 중임을 알린다
   const [syncing, setSyncing] = useState(!!resume?.fromSnapshot && initialMessages.length > 0)
   const liveRef = useRef(live)
@@ -955,6 +957,8 @@ export function ChatPanel({
     [roomId, filterTaskId, people, currentUserId, fetchMessages]
   )
 
+  const showSkeleton = waitingFirst && visibleMessages.length === 0
+  if (showSkeleton && !sawSkeleton) setSawSkeleton(true)
   return (
     <div ref={chromeRoot} className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
       {searchOpen && (
@@ -972,7 +976,7 @@ export function ChatPanel({
         </div>
       )}
       {syncing && <RoomLoadingBar data-room-syncing label="새 글을 받는 중" className="max-md:in-data-[messenger]:top-[calc(56px+var(--room-search-h,0px))]" />}
-      {waitingFirst && visibleMessages.length === 0 ? (
+      {showSkeleton ? (
         // 틀(머리 · 입력창)은 그대로 두고 글 칸에만 말풍선 모양 — 글자로 「불러오는 중」 을 쓰지 않는다
         <div data-room-loading className="flex min-h-0 flex-1 flex-col" aria-busy aria-label="대화를 불러오는 중">
           <MessageSkeleton />
@@ -990,6 +994,7 @@ export function ChatPanel({
       <MessageList
         messages={visibleMessages}
         currentUserId={currentUserId}
+        fadeIn={sawSkeleton}
         tasks={tasks}
         processingSlug={processing}
         onLoadOlder={loadOlder}

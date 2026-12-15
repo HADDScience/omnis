@@ -35,7 +35,8 @@ import { isKakaoMessage } from "@/lib/message-edit"
 import { apiUrl } from "@/lib/base-path"
 import { writeSnapshot } from "@/lib/room-snapshot"
 import { anchoredMessageId } from "@/lib/answer-actions"
-import { arrivals, followOnAppend, unseenLabel } from "@/lib/chat-follow"
+import { arrivals, followOnAppend } from "@/lib/chat-follow"
+import { ScrollToBottom } from "@/components/chat/scroll-to-bottom"
 import { isStuckToBottom } from "@/lib/agent/scroll-follow"
 
 interface Message {
@@ -237,6 +238,8 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
   const lastTopRef = useRef(0)
   const prevIdsRef = useRef<Set<string> | null>(null)
   const [unseen, setUnseen] = useState(0)
+  // 맨 아래에서 떨어져 있다 — 맨 아래로 단추(새 글이 없어도 뜬다)
+  const [away, setAway] = useState(false)
   useLayoutEffect(() => {
     const el = listRef.current
     const added = arrivals(prevIdsRef.current, threadMessages)
@@ -245,6 +248,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
     if (added === null) {
       el.scrollTop = el.scrollHeight
       stuckRef.current = true
+      setAway(false)
       return
     }
     const { follow, unseen: more } = followOnAppend(added, stuckRef.current, (m) => m.author.id === currentUserId)
@@ -260,6 +264,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
       el.scrollTop = el.scrollHeight
       stuckRef.current = true
       setUnseen(0)
+      setAway(false)
     }
   }, [showPending.length])
   useLayoutEffect(() => {
@@ -275,6 +280,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
     const movedUp = el.scrollTop < lastTopRef.current - 1
     lastTopRef.current = el.scrollTop
     stuckRef.current = atBottom || (stuckRef.current && !movedUp)
+    setAway(!stuckRef.current)
   }
   function jumpToLatest() {
     const el = listRef.current
@@ -282,6 +288,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
     stuckRef.current = true
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
     setUnseen(0)
+    setAway(false)
   }
 
   // 주소가 스레드의 글 하나를 가리키면(#m-<id>) 그 글을 가운데 두고 잠시 강조 — 옴니스 답의 각주 · 파일 카드 「원문 글로」.
@@ -322,18 +329,8 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
 
         <TabsContent value="thread" className="mt-0 flex min-h-0 flex-1 flex-col p-0">
           <div className="relative flex min-h-0 flex-1 flex-col">
-          {unseen > 0 && (
-            // 위로 올려 읽는 중에 붙은 글 — 끌어내리지 않고 알린다(전사방 message-list 와 같은 알약)
-            <button
-              type="button"
-              data-thread-unseen
-              onClick={jumpToLatest}
-              aria-live="polite"
-              className="absolute bottom-3 left-1/2 z-10 inline-flex min-h-11 -translate-x-1/2 items-center gap-1 rounded-full bg-primary px-4 text-[12px] font-medium text-primary-foreground shadow-md hover:bg-primary/90 in-data-[messenger]:text-[14px]"
-            >
-              {unseenLabel(unseen)} ↓
-            </button>
-          )}
+          {/* 위로 올려 읽는 중 — 끌어내리지 않고 단추로 알린다(전사방 · 옴니스 방과 같은 부품) */}
+          <ScrollToBottom show={away || unseen > 0} count={unseen} onClick={jumpToLatest} />
           <div ref={listRef} data-keep-bottom onScroll={onListScroll} className="flex-1 overflow-auto p-3 in-data-[messenger]:py-4">
             <div role="log" aria-label="업무 스레드" className="flex flex-col">
               {threadMessages.length === 0 && (

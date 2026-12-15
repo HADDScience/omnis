@@ -18,7 +18,8 @@ import {
 import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS } from "@/lib/constants"
 import { layoutMessages, tidyBody } from "@/lib/chat-layout"
 import { albumRows, isChatAlbumImage, mergeAlbumRuns } from "@/lib/photo-album"
-import { arrivals, followOnAppend, unseenLabel } from "@/lib/chat-follow"
+import { arrivals, followOnAppend } from "@/lib/chat-follow"
+import { ScrollToBottom } from "./scroll-to-bottom"
 import { isStuckToBottom } from "@/lib/agent/scroll-follow"
 import { AuthorAvatar, DayDivider, EditedMark, MessageTime } from "@/components/chat/message-parts"
 import { useLongPressMenu } from "@/components/chat/use-long-press"
@@ -107,7 +108,7 @@ function findTextRanges(body: HTMLElement, query: string): Range[] {
 }
 
 /** 새 메시지가 아래에서 살짝 떠오른다. 움직임 줄이기 설정이면 멈춘다 */
-export const MESSAGE_ENTER = "animate-in fade-in-0 slide-in-from-bottom-2 duration-300 ease-out motion-reduce:animate-none"
+export const MESSAGE_ENTER = "animate-in fade-in-0 slide-in-from-bottom-2 duration-(--dur-base) ease-chat motion-reduce:animate-none"
 
 interface TaskRef {
   id: string
@@ -153,6 +154,8 @@ interface MessageListProps {
   collectMark?: (messageId: string) => React.ReactNode
   /** 옴니스 코어 수집 표시(C3) — 말이 바뀐 줄. 없으면 그리지 않는다 */
   collectLine?: (messageId: string) => React.ReactNode
+  /** 스켈레톤 자리에서 처음 그린다 — 같은 자리에서 120ms 에 걸쳐 나타난다(틀은 그대로, 글 칸만 바뀐다) */
+  fadeIn?: boolean
 }
 
 export function MessageList({
@@ -180,6 +183,7 @@ export function MessageList({
   searchText = "",
   collectMark,
   collectLine,
+  fadeIn = false,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   // 수집 점은 한 자리에만 그린다 — 폰 메신저는 말풍선 옆 칸, 그 밖은 시각 줄. 두 곳에 그리면 카드가 둘 열린다
@@ -205,6 +209,8 @@ export function MessageList({
   const lastScrollTopRef = useRef(0)
   // 위로 올려 읽는 동안 붙은 남의 글 수 — 「새 메시지 N개 ↓」
   const [unseen, setUnseen] = useState(0)
+  // 맨 아래에서 떨어져 있다 — 「맨 아래로」 단추(새 글이 없어도 뜬다)
+  const [away, setAway] = useState(false)
   const anchorRef = useRef<{ height: number; top: number } | null>(null)
   // 아래 레이아웃 효과는 messages 가 바뀔 때만 돈다 — jumped · highlight 는 ref 로 읽어 deps 에 넣지 않는다
   const jumpedRef = useRef(jumped)
@@ -254,6 +260,7 @@ export function MessageList({
         el.scrollTop = el.scrollHeight
         stuckRef.current = true
         setUnseen(0)
+        setAway(false)
       } else {
         // 새 글 — 맨 아래에 있었거나 내가 보낸 글이면 따라 내려간다. 위로 올려 읽는 중이면 자리를 지키고 센다
         const { follow, unseen: more } = followOnAppend(added, stuckRef.current, (m) => m.author.id === currentUserId || m.author.id === "me")
@@ -261,6 +268,7 @@ export function MessageList({
           followingRef.current = true
           el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
           setUnseen(0)
+          setAway(false)
         } else if (more > 0) {
           setUnseen((n) => n + more)
         }
@@ -272,13 +280,15 @@ export function MessageList({
     prevIdsRef.current = new Set(messages.map((m) => m.id))
   }, [messages, currentUserId])
 
-  /** 「새 메시지 N개 ↓」 — 맨 아래로 내려가고 알약을 걷는다 */
+  /** 맨 아래로 단추 — 부드럽게 내려가고 단추 · 배지를 걷는다 */
   function jumpToLatest() {
     const el = scrollRef.current
     if (!el) return
     followingRef.current = true
+    stuckRef.current = true
     el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
     setUnseen(0)
+    setAway(false)
   }
 
   /** 사용자가 직접 굴렸다 — 따라 내려가던 스크롤은 거기서 끝난 것으로 본다 */
@@ -386,6 +396,8 @@ export function MessageList({
     const movedUp = el.scrollTop < lastScrollTopRef.current - 1
     lastScrollTopRef.current = el.scrollTop
     stuckRef.current = atBottom || followingRef.current || (stuckRef.current && !movedUp)
+    // 따라 내려가는 중에는 단추를 다시 띄우지 않는다 — 도착하면 위에서 걷힌다
+    setAway(!stuckRef.current)
     if (onLoadNewer && hasMoreNewer && !loadingNewer && el.scrollHeight - el.scrollTop - el.clientHeight < 80) {
       onLoadNewer()
     }
@@ -406,18 +418,9 @@ export function MessageList({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
-      {unseen > 0 && (
-        // 위로 올려 읽는 중에 붙은 글 — 끌어내리지 않고 알린다
-        <button
-          type="button"
-          onClick={jumpToLatest}
-          aria-live="polite"
-          className="absolute bottom-3 max-md:in-data-[messenger]:bottom-[calc(var(--room-bottom-h,0px)+12px)] left-1/2 z-10 inline-flex min-h-11 -translate-x-1/2 items-center gap-1 rounded-full bg-primary px-4 text-[12px] font-medium text-primary-foreground shadow-md hover:bg-primary/90 in-data-[messenger]:text-[14px]"
-        >
-          {unseenLabel(unseen)} ↓
-        </button>
-      )}
+    <div className={`relative flex min-h-0 flex-1 flex-col ${fadeIn ? "animate-in fade-in-0 duration-[120ms] ease-chat motion-reduce:animate-none" : ""}`}>
+      {/* 위로 올려 읽는 중 — 끌어내리지 않고 단추로 알린다. 붙은 글이 있으면 배지에 수 */}
+      <ScrollToBottom show={away || unseen > 0} count={unseen} onClick={jumpToLatest} />
       <div
         ref={scrollRef}
         data-keep-bottom
@@ -527,7 +530,7 @@ export function MessageList({
               <div
                 data-message-id={msg.id}
                 {...(msg._album ? { "data-photo-album": msg._album.length } : {})}
-                className={`group/msg relative flex gap-2.5 rounded-lg transition-colors duration-700 in-data-[messenger]:gap-3 max-md:in-data-[messenger]:gap-[8px] motion-reduce:transition-none ${mine ? "flex-row-reverse" : ""} ${
+                className={`group/msg relative flex gap-2.5 rounded-lg transition-colors duration-(--dur-slow) in-data-[messenger]:gap-3 max-md:in-data-[messenger]:gap-[8px] motion-reduce:transition-none ${mine ? "flex-row-reverse" : ""} ${
                   row.groupStart ? "mt-3 in-data-[messenger]:mt-5 max-md:in-data-[messenger]:mt-[12px]" : "mt-0.5 in-data-[messenger]:mt-1 max-md:in-data-[messenger]:mt-[6px]"
                 } ${fresh ? MESSAGE_ENTER : ""} ${selectionMode ? "cursor-pointer" : ""} ${isSelected ? "bg-primary/5 ring-1 ring-primary/20 p-1" : ""} ${flashing ? (flashFading ? "transition-[background-color,box-shadow] duration-[1200ms] ease-out" : "bg-amber-200/50 ring-2 ring-amber-400/60 dark:bg-amber-400/15") : ""}`}
                 onClick={selectionMode ? () => albumIds.forEach((id) => onToggleSelect?.(id)) : undefined}
@@ -583,7 +586,7 @@ export function MessageList({
                       } ${pending && !split ? "opacity-70" : ""} ${msg.deletedAt ? "bg-muted/50 italic text-muted-foreground" : ""} ${
                         // 첨부가 든 글 — PC 도 폰처럼 글 말풍선과 카드를 따로 놓는다(한 말풍선에 글 + 파일 목록을 넣지 않는다)
                         split ? `max-md:in-data-[messenger]:max-w-none! md:in-data-[chat-room-chrome]:flex md:in-data-[chat-room-chrome]:flex-col md:in-data-[chat-room-chrome]:gap-[6px] md:in-data-[chat-room-chrome]:bg-transparent! md:in-data-[chat-room-chrome]:p-0 md:in-data-[chat-room-chrome]:ring-0 ${mine ? "md:in-data-[chat-room-chrome]:items-end" : "md:in-data-[chat-room-chrome]:items-start"}` : ""
-                      } ${meetingCard ? "max-w-none! bg-transparent! p-0! ring-0!" : ""} transition-opacity duration-300`}
+                      } ${meetingCard ? "max-w-none! bg-transparent! p-0! ring-0!" : ""} transition-opacity duration-(--dur-base)`}
                     >
                       {editingId === msg.id ? (
                         // 고치기는 말풍선 자리에서 한다 — 창을 띄우면 앞뒤 대화가 가려진다

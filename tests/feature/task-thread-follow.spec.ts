@@ -42,7 +42,7 @@ test.describe("격리된 시험 DB 에서만", () => {
     await prisma.$disconnect()
   })
 
-  test("열면 맨 아래 · 위로 올려도 그 자리 · 내가 보내면 맨 아래 · 사용법 문구가 없다", async ({ page }) => {
+  test("열면 맨 아래 · 위로 올리면 맨 아래로 단추 · 내가 보내면 맨 아래 · 사용법 문구가 없다", async ({ page }) => {
     await quickLogin(page, "팀장")
     await page.goto(`/chat/task/${taskId}`)
     await expect(page.getByText("채우기 24").first()).toBeVisible({ timeout: 30_000 })
@@ -55,8 +55,17 @@ test.describe("격리된 시험 DB 에서만", () => {
     await scroller(page).hover()
     await page.mouse.wheel(0, -2500)
     await expect.poll(() => gap(page)).toBeGreaterThan(200)
-    // 끌어내릴 일이 없으면 알약도 없다
-    await expect(page.locator("[data-thread-unseen]")).toHaveCount(0)
+    // 떨어지면 맨 아래로 단추가 뜬다 — 붙은 글이 없으니 배지(새 메시지 N개)는 없다
+    const toBottom = page.locator("[data-scroll-bottom]")
+    await expect(toBottom).toBeVisible()
+    await expect(toBottom).toHaveAccessibleName("맨 아래로")
+    // 누르면 맨 아래로 가고 단추는 걷힌다
+    await toBottom.click()
+    await expect.poll(() => gap(page)).toBeLessThan(80)
+    await expect(toBottom).toHaveCount(0)
+    await scroller(page).hover()
+    await page.mouse.wheel(0, -2500)
+    await expect.poll(() => gap(page)).toBeGreaterThan(200)
 
     const mine = `내가 보낸 글 ${stamp}`
     const box = page.locator("[data-composer-pill] textarea").first()
