@@ -30,6 +30,11 @@ test.afterAll(async () => {
   await prisma.$disconnect()
 })
 
+// 실행(재시도 포함)마다 다른 꼬리 — 목 서버의 보낸편지함은 서버가 떠 있는 동안 남아, 같은 제목이면 앞선 시도의 사본까지 센다
+const RUN = Date.now().toString(36)
+const SUBJECT = `패널 시험 — 숨은참조 ${RUN}`
+const REPLY = `화요일에 뵙겠습니다. ${RUN}`
+
 const shot = (name: string) => (process.env.COMPOSE_SHOTS ? path.join(process.env.COMPOSE_SHOTS, name) : test.info().outputPath(name))
 
 /** 임시보관함(목 서버) 통 수 */
@@ -114,7 +119,7 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 칩 ·
     for (const a of ["p1@x.example", "p2@y.example", "p3@z.example"]) await panel.getByRole("button", { name: `${a} 빼기` }).click()
     await expect(chips).toHaveCount(2)
 
-    await panel.getByLabel("제목", { exact: true }).fill("패널 시험 — 숨은참조")
+    await panel.getByLabel("제목", { exact: true }).fill(SUBJECT)
     // 본문을 쓰기 시작하면 받는 사람 줄이 한 줄로 접힌다
     await panel.getByLabel("본문", { exact: true }).fill("안녕하세요.\n패널에서 씁니다.")
     const summary = panel.locator("[data-mail-compose-summary]")
@@ -136,7 +141,7 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 칩 ·
     await panel.getByRole("button", { name: "접기" }).click()
     await expect(panel).toHaveAttribute("data-mail-compose-view", "min")
     await expect.poll(async () => Math.round((await panel.boundingBox())!.height)).toBeLessThan(50)
-    await expect(panel).toContainText("패널 시험 — 숨은참조")
+    await expect(panel).toContainText(SUBJECT)
     await panel.locator("header").click()
     await expect(panel).toHaveAttribute("data-mail-compose-view", "open")
     // 크게 — 가운데 넓은 창
@@ -150,7 +155,7 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 칩 ·
     await page.waitForTimeout(500)
     await page.reload()
     await expect(panel.getByLabel("본문", { exact: true })).toHaveValue("안녕하세요.\n패널에서 씁니다.", { timeout: 20_000 })
-    await expect(panel.getByLabel("제목", { exact: true })).toHaveValue("패널 시험 — 숨은참조")
+    await expect(panel.getByLabel("제목", { exact: true })).toHaveValue(SUBJECT)
     await expect(summary).toHaveText(/김민수 \(가나바이오\)$/)
 
     // 숨은참조 — 받는 사람 · 참조 머리에는 남지 않는다
@@ -159,7 +164,7 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 칩 ·
     await panel.getByLabel("숨은참조", { exact: true }).fill("secret@partner.example")
     await panel.locator("[data-mail-compose-send]").click()
     await expect(panel).toHaveCount(0, { timeout: 20_000 })
-    const copy = await sentCopy("패널 시험 — 숨은참조")
+    const copy = await sentCopy(SUBJECT)
     expect(JSON.stringify([copy.to, copy.cc])).not.toContain("secret@partner.example")
     expect(JSON.stringify(copy.to)).toContain("minsu@ganabio.example")
     // 보냈으면 초안은 지운다
@@ -175,6 +180,9 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 칩 ·
     await expect(page.locator("[data-mail-folder]")).toHaveCount(0)
 
     // 답장 — 받는 사람 · 제목 · 인용을 채워 연다. 인용은 접혀 있다가 펼친다
+    // 재시도면 앞 시도의 답장이 스레드 끝에 있어 그 글에 답한다 — 그 글들도 답장 대상으로 받는다
+    const owner = (await prisma.mailAccount.findFirstOrThrow({ where: { address: ADDR } })).userId
+    const earlier = await prisma.mailMessage.findMany({ where: { userId: owner, folder: "SENT", text: { contains: "-----Original Message-----" } }, select: { messageId: true } })
     await page.locator("[data-mail-thread-row]").filter({ hasText: "공동연구" }).click()
     await page.locator('[data-mail-action="reply"]').click()
     await expect(panel.getByRole("heading", { name: "답장" })).toBeVisible()
@@ -184,29 +192,31 @@ test("PC — 오른쪽 아래 창 · 뒤 목록을 누른다 · 추천 · 칩 ·
     await expect(quote).toHaveCount(0)
     await panel.getByRole("button", { name: "인용 보기" }).click()
     await expect(quote).toContainText("-----Original Message-----")
+    const marks = (t: string) => t.split("-----Original Message-----").length - 1
+    const quoted = marks(await quote.innerText())
 
     // 쓴 것이 있으면 닫을 때 웍스 임시보관함에 저장 — 메일 목록의 임시보관에서 다시 연다
-    await panel.getByLabel("본문", { exact: true }).fill("화요일에 뵙겠습니다.")
+    await panel.getByLabel("본문", { exact: true }).fill(REPLY)
     await panel.getByRole("button", { name: "닫기", exact: true }).click()
     await expect(panel).toHaveCount(0)
     await expect.poll(() => draftCount(page)).toBe(1)
     await page.locator('[data-mail-folder="drafts"]').click()
     const draftRow = page.locator("[data-mail-draft-row]")
     await expect(draftRow).toHaveCount(1)
-    await expect(draftRow).toContainText("화요일에 뵙겠습니다.")
+    await expect(draftRow).toContainText(REPLY)
     await page.screenshot({ path: shot("pc-drafts.png") })
     await draftRow.locator("button").first().click()
-    await expect(panel.getByLabel("본문", { exact: true })).toHaveValue("화요일에 뵙겠습니다.")
+    await expect(panel.getByLabel("본문", { exact: true })).toHaveValue(REPLY)
     await expect(panel.getByRole("heading", { name: "답장" })).toBeVisible()
     await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 })
     await panel.locator("[data-mail-compose-send]").click()
     await expect(panel).toHaveCount(0, { timeout: 20_000 })
     const userId = (await prisma.mailAccount.findFirstOrThrow({ where: { address: ADDR } })).userId
-    await expect.poll(() => prisma.mailMessage.count({ where: { userId, folder: "SENT", text: { contains: "화요일에 뵙겠습니다." } } }), { timeout: 30_000 }).toBe(1)
-    const reply = await prisma.mailMessage.findFirstOrThrow({ where: { userId, folder: "SENT", text: { contains: "화요일에 뵙겠습니다." } } })
+    await expect.poll(() => prisma.mailMessage.count({ where: { userId, folder: "SENT", text: { contains: REPLY } } }), { timeout: 30_000 }).toBe(1)
+    const reply = await prisma.mailMessage.findFirstOrThrow({ where: { userId, folder: "SENT", text: { contains: REPLY } } })
     // 인용은 한 번만(화면이 붙였고 서버는 다시 붙이지 않는다) · 임시보관에서 다시 열어도 답장 머리가 이어진다
-    expect(reply.text.split("-----Original Message-----").length).toBe(2)
-    expect(reply.inReplyTo).toBe("<k3@kribb.example>")
+    expect(marks(reply.text)).toBe(quoted)
+    expect(["<k3@kribb.example>", ...earlier.map((m) => m.messageId)]).toContain(reply.inReplyTo)
     // 보낸 임시보관 메일은 임시보관함에서 빠진다
     await expect.poll(() => draftCount(page), { timeout: 15_000 }).toBe(0)
 
@@ -244,10 +254,11 @@ test("폰 — 아래에서 올라오는 시트 · 닫기 원 · 캡슐 · 받는
     // 위 여백 — (시연 사이트 띠) + 상태 막대 + 8px
     const banner = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--demo-banner-height")) || 0)
     await expect.poll(async () => Math.round((await panel.boundingBox())!.y)).toBeLessThan(banner + 40)
+    // 올라오는 움직임이 끝날 때까지 — 끝나기 직전엔 바닥이 1px 덜 내려와 있다
+    await expect.poll(async () => Math.abs((await panel.boundingBox())!.y + (await panel.boundingBox())!.height - 844)).toBeLessThan(1)
     const box = (await panel.boundingBox())!
     expect(Math.round(box.x)).toBe(0)
     expect(Math.round(box.width)).toBe(390)
-    expect(Math.round(box.y + box.height)).toBe(844)
 
     const close = panel.getByRole("button", { name: "닫기", exact: true })
     const cb = (await close.boundingBox())!
