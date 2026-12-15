@@ -7,7 +7,7 @@ import { openSecret, sealSecret } from "./crypto"
 import { sanitizeMailHtml } from "./sanitize"
 import { buildThreads } from "./thread"
 import { mailTransport, type Creds, type Folder, type MailSession, type VerifyResult } from "./transport"
-import { forwardSubject, quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
+import { envelopeRecipients, outgoingParts, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
 import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
 import { FILL_VERSION, fillGaps, mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
@@ -559,10 +559,10 @@ export interface OutgoingFile {
 
 export type SendInput =
   /** messageId 를 주면 스레드의 그 메일에, 안 주면 마지막 메일에 회신 */
-  | { kind: "reply"; threadId: string; messageId?: string; all: boolean; text: string; files: OutgoingFile[] }
+  | { kind: "reply"; threadId: string; messageId?: string; all: boolean; text: string; files: OutgoingFile[]; to?: Addr[]; cc?: Addr[]; bcc?: Addr[]; subject?: string; quoted?: boolean }
   /** 스레드의 한 통(안 주면 마지막)을 원문 · 첨부째 전달 — 새 줄기로 나간다 */
-  | { kind: "forward"; threadId: string; messageId?: string; to: Addr[]; cc: Addr[]; text: string; files: OutgoingFile[] }
-  | { kind: "new"; to: Addr[]; cc: Addr[]; subject: string; text: string; files: OutgoingFile[] }
+  | { kind: "forward"; threadId: string; messageId?: string; to: Addr[]; cc: Addr[]; text: string; files: OutgoingFile[]; bcc?: Addr[]; subject?: string; quoted?: boolean }
+  | { kind: "new"; to: Addr[]; cc: Addr[]; subject: string; text: string; files: OutgoingFile[]; bcc?: Addr[] }
 
 /** 보낸다 — 사용자가 보내기를 눌렀을 때만 부른다. SMTP 로 보내고 보낸편지함에 사본을 넣은 뒤 새로 가져온다 */
 export type SendResult = { ok: true; threadId: string | null } | { ok: false; error: string }
@@ -624,14 +624,9 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
     if (!thread.messages.some((m) => m.id === pickId)) return { ok: false, error: "스레드에 없는 메일입니다" }
     const row = await prisma.mailMessage.findFirstOrThrow({ where: { id: pickId, userId } })
     const src = { ...row, to: row.to as unknown as Addr[], cc: row.cc as unknown as Addr[] }
-    if (input.kind === "reply") {
-      ;({ to, cc } = replyRecipients(src, creds.address, input.all))
-      subject = replySubject(row.subject)
-      headers = replyThreadHeaders(src)
-    } else {
-      to = input.to
-      cc = input.cc
-      subject = forwardSubject(row.subject)
+    const parts = outgoingParts(src, creds.address, input.kind === "reply" ? { ...input, kind: "reply" } : { ...input, kind: "forward" })
+    ;({ to, cc, subject, text, headers } = parts)
+    if (input.kind === "forward") {
       // 원 메일의 첨부도 함께 — 원문을 IMAP 에서 받아 꺼낸다
       let raw: Buffer | null
       try {
@@ -643,7 +638,6 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
       files = [...orig, ...input.files]
       if (files.reduce((n, f) => n + f.content.length, 0) > ATTACH_LIMIT) return { ok: false, error: "첨부는 합계 25MB 까지입니다" }
     }
-    text = `${input.text.trim()}\n\n${quotedOriginal(src)}`
   } else {
     to = input.to
     cc = input.cc
@@ -651,6 +645,7 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
     text = input.text
   }
   if (!to.length) return { ok: false, error: "받는 사람이 없습니다" }
+  const bcc = input.bcc ?? []
 
   const msgId = sendId ? `<omnis-${sendId}@${creds.address.split("@")[1] ?? "omnis.local"}>` : undefined
   if (msgId) {
@@ -663,6 +658,8 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
     from: { name: senderName, address: creds.address },
     to: to.map(fmt),
     cc: cc.map(fmt),
+    // 숨은참조는 여기 넣지 않는다 — streamTransport 는 Bcc 머리를 지우지 않아 받는 사람 모두에게 보였다(lib/mail/compose.test.ts).
+    // 봉투(envelopeRecipients)에만 든다
     subject,
     text,
     ...(msgId ? { messageId: msgId } : {}),
@@ -676,7 +673,7 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
   const lap: string[] = [`prepare ${t0 - p0}ms`]
   const mark = (label: string, from: number) => lap.push(`${label} ${Date.now() - from}ms`)
   try {
-    await within(t.send(creds, raw, { from: creds.address, to: [...to, ...cc].map((a) => a.address) }), SMTP_LIMIT_MS, "발송")
+    await within(t.send(creds, raw, { from: creds.address, to: envelopeRecipients(to, cc, bcc) }), SMTP_LIMIT_MS, "발송")
     mark("smtp", t0)
   } catch (e) {
     mark("smtp-fail", t0)

@@ -7,7 +7,6 @@ import {
   ArrowLeft01Icon,
   ArrowUp01Icon,
   Attachment01Icon,
-  Cancel01Icon,
   Forward01Icon,
   MailReply01Icon,
   MailReplyAll01Icon,
@@ -19,15 +18,13 @@ import { toast } from "sonner"
 import { AuthorAvatar } from "@/components/chat/message-parts"
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Skeleton } from "@/components/ui/skeleton"
-import { Spinner } from "@/components/ui/spinner"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import { buttonVariants } from "@/components/ui/button"
-import { replyRecipients, type Addr } from "@/lib/mail/compose"
-import { newSendId, postMail, reloadsAfterSend } from "@/lib/mail/send-client"
-import { SendError } from "./send-error"
-import { MailAttachChips } from "./mail-attach-chips"
-import { useMailAttachments } from "./use-mail-attachments"
+import type { Addr } from "@/lib/mail/compose"
+import { draftFrom } from "@/lib/mail/compose-draft"
+import { reloadsAfterSend } from "@/lib/mail/send-client"
+import { MAIL_SENT_EVENT, openDraft } from "./compose-store"
 import type { ThreadMessage } from "@/lib/mail/service"
 
 export interface ThreadData {
@@ -231,115 +228,6 @@ function MessageItem({ m, me, open, onToggle, onAction, onMarkUnread }: ItemProp
   )
 }
 
-/** 아래 쓰기 칸 — 답장 · 전체답장(받는 사람이 정해져 있다) · 전달(받는 사람을 쓴다) */
-function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string; mode: Mode; data: ThreadData; onClose: () => void; onSent: (threadId: string | null) => void }) {
-  const [text, setText] = useState("")
-  const [to, setTo] = useState("")
-  const att = useMailAttachments()
-  const [sending, setSending] = useState(false)
-  const fileInput = useRef<HTMLInputElement>(null)
-  const target = data.messages.find((m) => m.id === mode.messageId) ?? data.messages[data.messages.length - 1]
-  const forward = mode.kind === "forward"
-  const rcpt = forward
-    ? null
-    : replyRecipients({ messageId: null, references: [], subject: target.subject, fromAddress: target.fromAddress, fromName: target.fromName, to: target.to, cc: target.cc, date: new Date(target.date), text: "" }, data.me, mode.kind === "all")
-  const label = mode.kind === "reply" ? "답장" : mode.kind === "all" ? "전체답장" : "전달"
-  const ready = !sending && !att.uploading && !att.failed && (forward ? !!to.trim() : !!text.trim())
-
-  const [sendId, setSendId] = useState(newSendId)
-  const [sendError, setSendError] = useState<string | null>(null)
-
-  async function send() {
-    if (!ready) return
-    setSending(true)
-    setSendError(null)
-    try {
-      const form = new FormData()
-      form.set("kind", forward ? "forward" : "reply")
-      form.set("threadId", threadId)
-      form.set("messageId", target.id)
-      form.set("all", mode.kind === "all" ? "1" : "0")
-      form.set("text", text)
-      if (forward) form.set("to", to)
-      for (const id of att.fileIds) form.append("fileIds", id)
-      const r = await postMail(form, sendId)
-      if (!r.ok) {
-        setSendError(r.error)
-        return
-      }
-      setSendId(newSendId())
-      toast.success("보냈습니다")
-      onSent(r.threadId)
-    } finally {
-      setSending(false)
-    }
-  }
-
-  return (
-    <div data-mail-composer={mode.kind} className="glass mx-auto flex w-full max-w-[860px] flex-col gap-1.5 rounded-3xl p-2">
-      {sendError && <SendError error={sendError} onRetry={() => void send()} disabled={sending} />}
-      <div className="flex items-center gap-2 px-2 pt-1">
-        <span className="shrink-0 text-[13px] font-semibold">{label}</span>
-        {rcpt && (
-          <span data-mail-composer-to className="min-w-0 flex-1 truncate text-[12.5px] text-muted-foreground">
-            {[...rcpt.to, ...rcpt.cc].map(who).join(", ")}
-          </span>
-        )}
-        {forward && <span className="flex-1" />}
-        <button type="button" onClick={onClose} aria-label="쓰기 닫기" className="touch-target -mr-1 flex size-9 shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-          <HugeiconsIcon icon={Cancel01Icon} size={16} aria-hidden />
-        </button>
-      </div>
-      {forward && (
-        <label className="flex items-center gap-2 border-b border-foreground/10 px-2 pb-1.5">
-          <span className="shrink-0 text-[12.5px] text-muted-foreground">받는 사람</span>
-          <input value={to} onChange={(e) => setTo(e.target.value)} aria-label="받는 사람" inputMode="email" autoComplete="off" autoFocus className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" />
-        </label>
-      )}
-      {att.items.length > 0 && (
-        <div className="flex flex-wrap gap-1.5 px-1 pt-1">
-          <MailAttachChips att={att} />
-        </div>
-      )}
-      <textarea
-        data-mail-reply
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        rows={3}
-        aria-label={label}
-        autoFocus={!forward}
-        className="max-h-48 min-h-[64px] w-full resize-none bg-transparent px-2 pt-1 text-[14.5px] outline-none"
-      />
-      <div className="flex items-center gap-1">
-        <input
-          ref={fileInput}
-          type="file"
-          multiple
-          hidden
-          onChange={(e) => {
-            att.add(Array.from(e.target.files ?? []))
-            e.target.value = ""
-          }}
-        />
-        <button type="button" onClick={() => fileInput.current?.click()} aria-label="첨부" className="touch-target flex size-9 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground">
-          <HugeiconsIcon icon={Attachment01Icon} size={18} aria-hidden />
-        </button>
-        {forward && target.attachments.length > 0 && <span className="text-[12px] text-muted-foreground">원 메일 첨부 {target.attachments.length}개 포함</span>}
-        <button
-          type="button"
-          data-mail-send
-          onClick={() => void send()}
-          disabled={!ready}
-          aria-label="보내기"
-          className="ml-auto flex size-9 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity disabled:opacity-40"
-        >
-          {sending ? <Spinner /> : <HugeiconsIcon icon={ArrowUp01Icon} size={18} aria-hidden />}
-        </button>
-      </div>
-    </div>
-  )
-}
-
 /**
  * 스레드 화면 — 위 막대(뒤로), 제목(여러 줄), 메일을 시간순으로 쌓되 앞선 것은 한 줄로 접고 가장 최근 것만 펼친다.
  * 많으면(FOLD_FROM 통 이상) 가운데를 「n개 더 보기」 로 접는다. 아래에 답장 · 전체답장 · 전달 막대가 떠 있다.
@@ -361,7 +249,6 @@ export function MailThread({
   const [missing, setMissing] = useState(false)
   const [openIds, setOpenIds] = useState<Set<string>>(new Set())
   const [showAll, setShowAll] = useState(false)
-  const [mode, setMode] = useState<Mode | null>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const lastRef = useRef<HTMLDivElement>(null)
   const dataLen = useRef(0)
@@ -393,7 +280,6 @@ export function MailThread({
     setData(null)
     setMissing(false)
     setShowAll(false)
-    setMode(null)
     void load(threadId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId])
@@ -413,7 +299,26 @@ export function MailThread({
       else n.add(id)
       return n
     })
-  const act = (kind: Mode["kind"], messageId: string) => setMode({ kind, messageId })
+  // 답장 · 전체답장 · 전달은 작성 패널로 — 받는 사람 · 제목 · 인용을 채워 연다
+  const act = (kind: Mode["kind"], messageId: string) => {
+    const m = data?.messages.find((x) => x.id === messageId)
+    if (data && m) openDraft(draftFrom(kind, threadId, m, data.me))
+  }
+
+  // 패널에서 이 스레드에 회신했다 — 보낸 사본은 응답 뒤에 들어온다. 몇 번 다시 읽어 새 통이 보이면 바꾼다(전달은 새 줄기라 여기엔 안 붙는다)
+  useEffect(() => {
+    const onPanelSent = (e: Event) => {
+      if ((e as CustomEvent<{ threadId: string | null }>).detail?.threadId !== threadId) return
+      cancelReloads.current?.()
+      cancelReloads.current = reloadsAfterSend(() => {
+        void load(threadId, true)
+        onSent()
+      })
+    }
+    window.addEventListener(MAIL_SENT_EVENT, onPanelSent)
+    return () => window.removeEventListener(MAIL_SENT_EVENT, onPanelSent)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId])
   /** 받은 메일 한 통을 안 읽음으로 — 목록으로 돌아간다(이 화면에 머물면 다시 열린 것과 같아서) */
   async function markUnread(messageId: string) {
     const res = await fetch(apiUrl("/api/mail/seen"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messageIds: [messageId], seen: false }) }).catch(() => null)
@@ -488,24 +393,7 @@ export function MailThread({
       {data && last && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-[calc(var(--safe-bottom,0px)+12px)] md:px-6 md:pb-4">
           <div className="pointer-events-auto mx-auto max-w-[860px]">
-            {mode ? (
-              <Composer
-                key={`${mode.kind}-${mode.messageId}`}
-                threadId={threadId}
-                mode={mode}
-                data={data}
-                onClose={() => setMode(null)}
-                onSent={() => {
-                  setMode(null)
-                  // 보낸 사본은 응답 뒤에 들어온다 — 몇 번 다시 읽어 새 통이 보이면 바꾼다(전달은 새 줄기라 여기엔 안 붙는다)
-                  cancelReloads.current?.()
-                  cancelReloads.current = reloadsAfterSend(() => {
-                    void load(threadId, true)
-                    onSent()
-                  })
-                }}
-              />
-            ) : (
+            {
               <div data-mail-actions className="flex justify-center gap-2">
                 {(
                   [
@@ -526,7 +414,7 @@ export function MailThread({
                   </button>
                 ))}
               </div>
-            )}
+            }
           </div>
         </div>
       )}

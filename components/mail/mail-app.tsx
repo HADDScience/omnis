@@ -13,8 +13,9 @@ import type { ThreadSummary } from "@/lib/mail/service"
 import { MailConnect } from "./mail-connect"
 import type { AddressSource } from "@/lib/mail/address"
 import { MailThread } from "./mail-thread"
-import { MailCompose } from "./mail-compose"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
+import { MAIL_SENT_EVENT, openDraft, reopenSaved, useComposeState } from "./compose-store"
+import { emptyDraft } from "@/lib/mail/compose-draft"
 import { reloadsAfterSend } from "@/lib/mail/send-client"
 
 export interface MailStatus {
@@ -24,13 +25,12 @@ export interface MailStatus {
   addressSource: AddressSource
 }
 
-/** 주소만 바꾼다 — 스레드 · 쓰기를 열고 닫을 때 서버에 다시 묻지 않는다. 뒤로 가기는 그대로 된다 */
-function go(params: { t?: string; compose?: boolean }) {
+/** 주소만 바꾼다 — 스레드를 열고 닫을 때 서버에 다시 묻지 않는다. 뒤로 가기는 그대로 된다. 쓰기는 주소가 아니라 작성 패널(compose-store)이다 */
+function go(params: { t?: string }, replace = false) {
   const q = new URLSearchParams()
   if (params.t) q.set("t", params.t)
-  if (params.compose) q.set("compose", "1")
   const s = q.toString()
-  window.history.pushState(null, "", `${BASE_PATH}/mail${s ? `?${s}` : ""}`)
+  window.history[replace ? "replaceState" : "pushState"](null, "", `${BASE_PATH}/mail${s ? `?${s}` : ""}`)
 }
 
 /** 가져오기 한 요청 · 전체 시간 제한 — 넘기면 멈추고 「다시 시도」(다시 부르면 받은 데서 잇는다) */
@@ -48,12 +48,13 @@ const when = (iso: string) => {
 
 /**
  * 메일 탭 — 메신저와 같은 틀: 왼쪽 스레드 목록, 오른쪽 스레드(대화처럼 시간순) · 새 메일.
- * 폰은 목록 또는 스레드 하나만 보인다(?t= · ?compose=1).
+ * 폰은 목록 또는 스레드 하나만 보인다(?t=). 새 메일 · 회신은 작성 패널(compose-panel.tsx)이 위에 뜬다.
  */
 export function MailApp({ initial, initialThreads = null }: { initial: MailStatus; initialThreads?: ThreadSummary[] | null }) {
   const sp = useSearchParams()
   const threadId = sp.get("t")
   const composing = sp.get("compose") === "1"
+  const { saved } = useComposeState()
   const [status, setStatus] = useState(initial)
   // 서버가 첫 응답에 실어 보낸 목록(가져와 둔 것)을 바로 그린다 — 목록을 따로 묻는 왕복 없이
   const [threads, setThreads] = useState<ThreadSummary[] | null>(initialThreads)
@@ -64,7 +65,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   const [syncError, setSyncError] = useState<string | null>(null)
   const syncingRef = useRef(false)
   const [query, setQuery] = useState("")
-  const atList = !threadId && !composing
+  const atList = !threadId
 
   // 새 메일을 보낸 뒤 목록 다시 읽기 예약 — 보낸 사본은 응답 뒤에 들어온다
   const cancelReloads = useRef<(() => void) | null>(null)
@@ -147,6 +148,24 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
     }
   }, [loadThreads])
 
+  // 예전 주소(?compose=1)로 들어오면 패널을 열고 주소는 목록으로
+  useEffect(() => {
+    if (!composing || !status.connected) return
+    openDraft(emptyDraft())
+    go({}, true)
+  }, [composing, status.connected])
+
+  // 작성 패널에서 보냈다 — 보낸 사본은 응답 뒤에 들어오니 몇 번 다시 읽는다
+  useEffect(() => {
+    const onSent = () => {
+      void loadThreads()
+      cancelReloads.current?.()
+      cancelReloads.current = reloadsAfterSend(() => void loadThreads())
+    }
+    window.addEventListener(MAIL_SENT_EVENT, onSent)
+    return () => window.removeEventListener(MAIL_SENT_EVENT, onSent)
+  }, [loadThreads])
+
   // 연결돼 있으면 캐시를 먼저 그리고, 새 메일을 가져와 다시 그린다. 첫 응답에 목록이 실려 왔으면 그것이 캐시다
   useEffect(() => {
     if (!status.connected) return
@@ -216,6 +235,12 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                 </div>
               )}
               <nav aria-label="메일 스레드" className="min-h-0 flex-1 overflow-y-auto pb-24">
+                {saved && (
+                  <button type="button" data-mail-saved-draft onClick={reopenSaved} className="flex w-full flex-col gap-0.5 border-b border-border/50 px-4 py-3 text-left transition-colors hover:bg-muted/50">
+                    <span className="text-[12.5px] font-semibold text-destructive">임시 저장</span>
+                    <span className="truncate text-[13.5px]">{saved.subject.trim() || saved.to.trim() || "(제목 없음)"}</span>
+                  </button>
+                )}
                 {shown === null ? (
                   <div aria-busy className="flex flex-col">
                     {Array.from({ length: 7 }).map((_, i) => (
@@ -264,7 +289,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
               <button
                 type="button"
                 data-mail-new
-                onClick={() => go({ compose: true })}
+                onClick={() => openDraft(emptyDraft())}
                 aria-label="새 메일"
                 className="glass absolute! right-4 bottom-4 z-[var(--z-dock)] flex size-[60px] items-center justify-center rounded-full text-foreground transition-transform duration-150 active:scale-[0.94] max-md:size-14"
               >
@@ -281,17 +306,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
         </aside>
 
         <section className={cn("relative min-h-0 min-w-0 flex-1 flex-col md:flex", atList ? "hidden" : "flex")}>
-          {status.connected && composing ? (
-            <MailCompose
-              onBack={() => go({})}
-              onSent={(id) => {
-                void loadThreads()
-                cancelReloads.current?.()
-                cancelReloads.current = reloadsAfterSend(() => void loadThreads())
-                go(id ? { t: id } : {})
-              }}
-            />
-          ) : status.connected && threadId ? (
+          {status.connected && threadId ? (
             <MailThread key={threadId} threadId={threadId} onBack={() => go({})} onSent={() => void loadThreads()} onUnreadChange={(unread) => markThread(threadId, unread)} />
           ) : (
             <div className="flex flex-1 items-center justify-center text-muted-foreground/40">

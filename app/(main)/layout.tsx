@@ -7,6 +7,7 @@ import { RETURN_HEADER } from "@/lib/login-return"
 import { INTERN_HOME, internPageAllowed } from "@/lib/access/intern-policy"
 import { prisma } from "@/lib/db"
 import { FloatingNav } from "@/components/layout/floating-nav"
+import { MailComposeHost } from "@/components/mail/compose-host"
 import { CurrentUserProvider } from "@/components/layout/current-user"
 import { MainWithChat } from "@/components/layout/main-with-chat"
 import { RightPanelProvider } from "@/components/layout/right-panel-context"
@@ -98,6 +99,7 @@ async function MainShell({
           </MainWithChat>
         </main>
         <FloatingNav />
+        <MailComposeHost />
         {/* 앱 설치 · 기기 알림 권유 — 사용 안내가 끝난 뒤에만 뜬다 */}
         <AppNudge />
         {password.showNotice && <PasswordResetNotice />}

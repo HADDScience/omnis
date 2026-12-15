@@ -219,6 +219,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "mail/seen POST": system(MAIL),
   "mail/threads/[threadId] GET": system(MAIL),
   "mail/send POST": system(MAIL),
+  "mail/contacts GET": system(MAIL),
   "mail/attachments/[messageId]/[index] GET": system(UPLOAD),
   "meeting-notes POST": ["create_meeting_note"],
   // 회의록 한 건 PDF — 같은 내용을 AI 는 get_object(type meeting, 같은 코어 읽기 층 · 같은 권한)로 읽는다
