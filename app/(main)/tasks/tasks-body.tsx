@@ -91,6 +91,7 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
         productColor: t.productColor,
         parentPath: t.parentPath ?? null,
         deadline: t.deadline,
+        completedAt: t.completedAt ?? null,
       })),
     [cards]
   )

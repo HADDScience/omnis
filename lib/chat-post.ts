@@ -23,6 +23,7 @@ import { recordTaskEvents } from "@/lib/task-events"
 import { queueChatPush, type ChatPushRoom } from "@/lib/chat-push"
 import { describePhotosSafe } from "@/lib/photo-describe"
 import { PUBLIC_FILE_WHERE } from "@/lib/file-access"
+import { completionPatch } from "@/lib/task-completion"
 
 export interface PostMessageInput {
   user: { id: string; name: string }
@@ -303,7 +304,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
       } else if (result.action === "pause") {
         await prisma.task.update({
           where: { id: task.id },
-          data: { status: "TODO" },
+          data: { status: "TODO", ...completionPatch(task.status, "TODO") },
         })
         await recordTaskEvents(task.id, systemUserId, "chat-ai", [{ field: "status", before: task.status, after: "TODO" }])
         taskUpdate = { action: "pause", statusLabel: "할 일", summary: `#${task.slug} 업무 '할 일'로 되돌림` }
@@ -312,7 +313,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
       } else if (result.action === "resume") {
         await prisma.task.update({
           where: { id: task.id },
-          data: { status: "IN_PROGRESS", workStart: new Date() },
+          data: { status: "IN_PROGRESS", workStart: new Date(), ...completionPatch(task.status, "IN_PROGRESS") },
         })
         await recordTaskEvents(task.id, systemUserId, "chat-ai", [{ field: "status", before: task.status, after: "IN_PROGRESS" }])
         taskUpdate = { action: "resume", statusLabel: "진행 중", summary: `#${task.slug} 업무 재개` }
@@ -331,6 +332,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
         // 재구성(보고·피드백)은 곧 업무가 진행 중이라는 신호 → 진행 중이 아니면(할 일/검토/완료) '진행 중'으로 전진
         if (task.status !== "IN_PROGRESS") {
           updateData.status = "IN_PROGRESS"
+          Object.assign(updateData, completionPatch(task.status, "IN_PROGRESS"))
         }
 
         if (Object.keys(updateData).length > 0) {
