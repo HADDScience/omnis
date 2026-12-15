@@ -1,7 +1,7 @@
 "use client"
 
 import { UNASSIGNED_LABEL } from "@/lib/task-unassigned"
-import { useMemo, useState, type SyntheticEvent } from "react"
+import { useEffect, useMemo, useState, type SyntheticEvent } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -27,6 +27,7 @@ import { AssigneeStack } from "@/components/tasks/assignee-stack"
 import { StartWithOmnisIcon } from "@/components/tasks/start-with-omnis"
 import { useProgressiveCount } from "@/hooks/use-progressive-count"
 import { CompletedAt } from "@/components/tasks/completed-at"
+import { addMove, applyMoves, dropMove, pruneMoves, type BoardMoves } from "@/lib/board-moves"
 
 /** 열마다 처음 그리는 카드 수 · 내릴 때 더 그리는 수 — 폰 한 화면이 카드 8~9장이다 */
 const COLUMN_FIRST = 30
@@ -338,13 +339,15 @@ interface TasksBoardProps {
 }
 
 export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps) {
-  const [tasks, setTasks] = useState(initialTasks)
-  // 빠른 필터(?filter=)로 서버가 새 목록을 내려도 처음 받은 목록을 계속 그리고 있었다 — 바뀌면 갈아 끼운다
-  const [prevInitial, setPrevInitial] = useState(initialTasks)
-  if (prevInitial !== initialTasks) {
-    setPrevInitial(initialTasks)
-    setTasks(initialTasks)
-  }
+  // 옮긴 카드는 서버 목록과 따로 들고 있다가 서버가 같은 상태를 내리면 걷는다(lib/board-moves.ts).
+  // 서버 목록을 통째로 상태에 복사해 두면, 받은 목록이 바뀔 때(필터 · 다른 저장 뒤 새로고침) 옮긴 카드가 옛 칸으로 돌아갔다
+  const [moves, setMoves] = useState<BoardMoves<Status>>({})
+  useEffect(() => setMoves((m) => pruneMoves(m, initialTasks)), [initialTasks])
+  // 완료로 옮기면 완료 시각도 그 자리에서 — 서버 값(completionPatch)이 오면 그것으로 바뀐다
+  const tasks = useMemo(
+    () => applyMoves(initialTasks, moves, (t, status) => ({ ...t, status, completedAt: status === "DONE" ? (t.completedAt ?? new Date().toISOString()) : null })),
+    [initialTasks, moves],
+  )
   const [dragging, setDragging] = useState<KanbanTask | null>(null)
   const [activeStatus, setActiveStatus] = useState<Status>("TODO")
   const router = useRouter()
@@ -378,17 +381,19 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
     const task = tasks.find((t) => t.id === taskId)
     if (!task || task.status === newStatus) return
 
-    setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: newStatus, completedAt: newStatus === "DONE" ? new Date().toISOString() : null } : t)))
+    // 받은 열 맨 앞으로 — 응답을 기다리지 않는다
+    setMoves((m) => addMove(m, taskId, newStatus))
 
     const res = await fetch(apiUrl(`/api/tasks/${taskId}`), {
       method: "PATCH",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ status: newStatus }),
-    })
-    if (!res.ok) {
+    }).catch(() => null)
+    if (!res?.ok) {
       // 401 은 로그인이 끝난 것 — 알림 · 로그인 화면 이동은 셸(SessionExpiryWatch)이 한 번만 한다
-      if (res.status !== 401) toast.error("상태 변경 실패")
-      setTasks((prev) => prev.map((t) => (t.id === taskId ? { ...t, status: task.status } : t)))
+      if (res?.status !== 401) toast.error("상태 변경 실패")
+      // 그 사이 다시 옮겼으면 그 이동이 이긴다
+      setMoves((m) => (m[taskId] === newStatus ? dropMove(m, taskId) : m))
     } else {
       router.refresh()
     }
@@ -431,7 +436,9 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
           />
         ))}
       </div>
-      <DragOverlay>
+      {/* 놓으면 카드는 이미 새 칸 맨 앞에 있다 — 끌던 모양을 원래 자리로 날려 보내지 않는다.
+          기본 내려앉기는 새 칸에 카드가 그려지지 않으면(폰은 다른 탭의 열) 옛 자리로 날아가 「돌아온 듯」 보였다 */}
+      <DragOverlay dropAnimation={null}>
         {dragging && (
           <div className="rotate-2 rounded-md border bg-card p-2.5 shadow-xl">
             <div className="text-[12.5px] font-medium">{dragging.name}</div>
