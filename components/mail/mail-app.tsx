@@ -195,7 +195,8 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   const shown = threads && needle ? threads.filter((t) => [t.subject, t.preview, ...t.people].some((x) => x.toLowerCase().includes(needle))) : threads
 
   return (
-    <div data-messenger data-mail-app className="flex h-full min-h-0 flex-col md:pt-12">
+    // 폰: 연결된 메일은 채팅 목록처럼 nav 뒤로 흐른다(main-with-chat 이 data-mail-flow 를 보고 끝 여백을 걷는다). 끝 여백은 목록 · 새 메일 단추 · 읽기가 스스로 둔다
+    <div data-messenger data-mail-app data-mail-flow={status.connected ? "" : undefined} className="flex h-full min-h-0 flex-col md:pt-12">
       <div className="flex min-h-0 flex-1">
         <aside aria-label="메일 목록" className={cn("relative min-h-0 w-full flex-col border-r md:flex md:w-[340px] md:shrink-0 lg:w-[360px]", atList ? "flex" : "hidden")}>
           <div className="flex shrink-0 items-center gap-1 pt-[var(--safe-top)] pr-1.5 pl-4 md:px-4 md:pt-3 md:pb-2">
@@ -261,7 +262,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                   ))}
                 </div>
               )}
-              <nav aria-label={folder === "drafts" ? "임시보관함" : "메일 스레드"} className="min-h-0 flex-1 overflow-y-auto pb-24">
+              <nav aria-label={folder === "drafts" ? "임시보관함" : "메일 스레드"} className="min-h-0 flex-1 overflow-y-auto pb-24 max-md:pb-[calc(var(--nav-offset-bottom)+84px+var(--notice-reserve,0px))]">
                 {folder === "drafts" ? (
                   drafts && <MailDraftRows drafts={drafts} when={when} onRemove={(uid) => setDrafts((l) => l && l.filter((x) => x.uid !== uid))} />
                 ) : (
@@ -324,7 +325,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                 data-mail-new
                 onClick={() => openDraft(emptyDraft())}
                 aria-label="새 메일"
-                className="glass absolute! right-4 bottom-4 z-[var(--z-dock)] flex size-[60px] items-center justify-center rounded-full text-foreground transition-transform duration-150 active:scale-[0.94] max-md:size-14"
+                className="glass absolute! right-4 bottom-4 z-[var(--z-dock)] max-md:bottom-[calc(var(--nav-offset-bottom)+12px+var(--notice-reserve,0px))] flex size-[60px] items-center justify-center rounded-full text-foreground transition-transform duration-150 active:scale-[0.94] max-md:size-14"
               >
                 <HugeiconsIcon icon={PencilEdit02Icon} size={24} aria-hidden />
               </button>
