@@ -36,6 +36,8 @@ import { ArchiveTabs, NavPill } from "./archive-tab-bar"
 import { useNavCollapse } from "./nav-collapse"
 import { ChatMailMenu, SIDE_HREF, SIDE_ICON, SIDE_LABEL, UnreadDot, useChatMailSide, type ChatMailSide } from "./chat-mail-nav"
 import { atSideRoot } from "@/lib/chat-mail-side"
+import { taskDetailId } from "@/lib/task-back"
+import { markTaskBack, useTaskBackHref, useTaskOriginTracker } from "@/hooks/use-task-back"
 
 /** 폰에서 이만큼 누르고 있으면 채팅 · 메일 메뉴 */
 const LONG_PRESS_MS = 450
@@ -207,6 +209,7 @@ export function FloatingNav() {
   }, [online])
 
   useRscFailureReport()
+  useTaskOriginTracker()
 
   // ─── 폰 아카이브 막대(토스 증권 탭처럼) — 아카이브에 들어가면 같은 막대가 하위 탭 막대로 모양을 바꾼다 ───
   // 누른 순간(pending)부터 바꾼다 — 화면 도착을 기다리지 않는다. ← 는 들어오기 전의 탭으로 돌아간다
@@ -221,6 +224,20 @@ export function FloatingNav() {
       setBackTab({ key: tab.key, href: tab.href })
     }
   }, [routeKey])
+
+  // 업무 상세도 같은 ← 원 — 들어온 곳으로(hooks/use-task-back.ts). 홈 화면 앱은 밀어서 뒤로 가기가 없다.
+  // 다른 탭을 누른 순간(pending)부터는 거둔다
+  const taskId = pending ? null : taskDetailId(pathname)
+  const taskBack = useTaskBackHref(taskId)
+  const back = archiveMode
+    ? {
+        href: backTab.href,
+        key: backTab.key,
+        label: `아카이브에서 나가기 — ${TABS.find((t) => t.key === backTab.key)?.label ?? "채팅"}`,
+      }
+    : taskId
+      ? { href: taskBack, key: TABS.find((t) => isActive(t, taskBack.split(/[?#]/)[0]))?.key ?? "tasks", label: "뒤로" }
+      : null
 
   return (
     <>
@@ -270,10 +287,10 @@ export function FloatingNav() {
         )}
         data-archive-mode={archiveMode ? "" : undefined}
       >
-        {/* ← 원 — 아카이브에서만. 캡슐 왼쪽 끝(아래 TabCapsule 의 nav-back 자리)과 layoutId 를 나눠 써서
+        {/* ← 원 — 아카이브 · 업무 상세에서만. 캡슐 왼쪽 끝(아래 TabCapsule 의 nav-back 자리)과 layoutId 를 나눠 써서
             막대에서 떨어져 나오듯 왼쪽으로 빠져나온다. 캡슐은 layout 으로 그만큼 좁아진다 */}
         <AnimatePresence initial={false} mode="popLayout">
-          {archiveMode && (
+          {back && (
             <motion.div
               key="back"
               layoutId="nav-back"
@@ -282,14 +299,16 @@ export function FloatingNav() {
               exit={{ opacity: 0, scale: 0.7 }}
             >
               <MotionLink
-                href={backTab.href}
-                data-archive-back
-                aria-label={`아카이브에서 나가기 — ${TABS.find((t) => t.key === backTab.key)?.label ?? "채팅"}`}
+                href={back.href}
+                data-archive-back={archiveMode ? "" : undefined}
+                data-task-back={archiveMode ? undefined : ""}
+                aria-label={back.label}
                 whileTap={{ scale: PRESS_SCALE }}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return
                   tapHaptic()
-                  select(backTab.key, backTab.href)
+                  if (!archiveMode) markTaskBack(back.href)
+                  select(back.key, back.href)
                 }}
                 className={cn(CIRCLE_BASE, "size-auto h-full aspect-square")}
               >
@@ -306,6 +325,7 @@ export function FloatingNav() {
           onSelect={select}
           archiveHref={archiveHref}
           chatSide={chatSide}
+          backOut={!!back}
           archive={
             archiveMode ? (
               <ArchiveTabs slots={archiveSlots} active={activeArchiveKey(pathname)} onSave={(next) => void saveArchiveSlots(next)} />
@@ -313,9 +333,9 @@ export function FloatingNav() {
           }
         />
         {/* 원의 지름 = 캡슐 높이. nav 높이를 54px 로 고정해야 정사각이 된다 — 높이가 내용으로 정해지면
-            aspect-square 가 폭을 못 잡아 26px 막대가 됐다(2026-10-29 실측). 아카이브에서는 ← 원에 자리를 내준다 */}
+            aspect-square 가 폭을 못 잡아 26px 막대가 됐다(2026-10-29 실측). ← 원이 나오면 자리를 내준다 */}
         <AnimatePresence initial={false} mode="popLayout">
-          {!archiveMode && (
+          {!back && (
             <motion.div
               key="me"
               layout
@@ -399,6 +419,7 @@ function TabCapsule({
   archive = null,
   archiveHref,
   chatSide,
+  backOut = false,
 }: {
   variant: "top" | "bottom"
   activeKey: string | null
@@ -413,6 +434,8 @@ function TabCapsule({
   archiveHref?: string
   /** 「채팅」 칸이 가리키는 쪽(채팅 · 메일) */
   chatSide: ChatMailSide
+  /** ← 원이 막대 밖에 나와 있다 — 같은 layoutId 의 자리 표시를 그리지 않는다 */
+  backOut?: boolean
 }) {
   const rightPanel = useRightPanel()
   const { intern } = useCurrentUser()
@@ -658,7 +681,7 @@ function TabCapsule({
       className="glass relative flex min-w-0 flex-1 items-stretch overflow-x-auto p-1 [scrollbar-width:none]"
     >
       {/* ← 원이 떨어져 나오는 자리 — 막대 왼쪽 끝. 보이지 않고, 아카이브에 들어가면 ← 원이 여기서 왼쪽으로 빠져나온다 */}
-      {!archive && (
+      {!archive && !backOut && (
         <motion.span
           layoutId="nav-back"
           aria-hidden
