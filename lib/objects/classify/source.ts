@@ -83,11 +83,13 @@ export async function loadClassifyInput(
     sources?: readonly ClassifySource[]
     /** 이 글들만(글마다 처리, C2). 원천 조건은 그대로 건다 — 원천 밖 글이면 비어 나온다 */
     onlyIds?: readonly string[]
+    /** 채팅 글이 아닌 원천(메일, lib/objects/collect/mail.ts) — 채팅을 읽지 않고 이 글들을 쓴다. 원천 밖 글 수는 세지 않는다 */
+    msgs?: readonly ClassifyMsg[]
   }
 ): Promise<ClassifyInput> {
   const { since, until, now } = opts
   const source = sourceWhere(opts.sources ?? ["company"])
-  const rows = await db.chatMessage.findMany({
+  const rows = opts.msgs ? [] : await db.chatMessage.findMany({
     // 원천 글만 — 다른 방 글은 참여자만 본다. 제안 목록은 근거 범위로 거르지만 모델에 넘기지 않는 편이 낫다
     where: { AND: [source, { createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null }, ...(opts.onlyIds ? [{ id: { in: [...opts.onlyIds] } }] : [])] },
     orderBy: { createdAt: "asc" },
@@ -102,7 +104,7 @@ export async function loadClassifyInput(
       room: { select: { id: true, kind: true } },
     },
   })
-  const msgs: ClassifyMsg[] = rows.map((m) => ({
+  const msgs: ClassifyMsg[] = opts.msgs ? [...opts.msgs] : rows.map((m) => ({
     id: m.id,
     at: m.createdAt,
     author: m.externalSpeaker?.name ?? m.author.name,
@@ -151,7 +153,7 @@ export async function loadClassifyInput(
 
   const prev = lastUntil(runs.map((r) => r.metadata))
   // 원천 밖 글 수(C0)는 새벽 분류의 기록에만 — 글마다 처리는 세지 않는다
-  const outside = opts.onlyIds ? undefined : await countOutside(db, since, until, prev, source)
+  const outside = opts.onlyIds || opts.msgs ? undefined : await countOutside(db, since, until, prev, source)
 
   const seen = new Set<string>()
   for (const r of runs) for (const id of ((r.metadata as { seen?: unknown } | null)?.seen as string[] | undefined) ?? []) if (typeof id === "string") seen.add(id)

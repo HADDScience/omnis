@@ -33,11 +33,19 @@ export const FLAG_DEFS: readonly FlagDef[] = [
   {
     key: "OMNIS_CLASSIFY_SOURCES",
     label: "분류가 읽는 곳",
-    values: ["company", "company,omnis"],
+    values: ["company", "company,omnis", "company,mail", "company,omnis,mail"],
     fallback: "company",
-    valueLabels: { company: "전사방", "company,omnis": "전사방 + 옴니스 1:1 본인 글" },
-    // classifySources 와 같은 규칙 — 모르는 이름은 버리고 company 는 늘 넣는다
-    normalize: (raw) => (raw.split(",").map((s) => s.trim().toLowerCase()).includes("omnis") ? "company,omnis" : "company"),
+    valueLabels: {
+      company: "전사방",
+      "company,omnis": "전사방 + 옴니스 1:1 본인 글",
+      "company,mail": "전사방 + 메일(글마다 처리 · 대상자만)",
+      "company,omnis,mail": "전사방 + 옴니스 1:1 본인 글 + 메일(글마다 처리 · 대상자만)",
+    },
+    // classifySources 와 같은 규칙 — 모르는 이름은 버리고 company 는 늘 넣는다. 순서는 company · omnis · mail
+    normalize: (raw) => {
+      const want = new Set(raw.split(",").map((s) => s.trim().toLowerCase()))
+      return ["company", ...["omnis", "mail"].filter((s) => want.has(s))].join(",")
+    },
   },
   { key: "OMNIS_COLLECT", label: "글마다 처리", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
   // relateSwitch 와 같은 규칙 — off · gemini 말고는 jev(기본, 2026-12-14). jev 는 실패한 건만 Gemini 로 되돌아간다
@@ -61,6 +69,8 @@ export const PEOPLE_DEFS: readonly PeopleDef[] = [
   { key: "ai_survey.users", label: "AI 활용 설문 대상", env: "AI_SURVEY_ALLOW_USER_IDS", allowAll: true },
   // 메일 탭(웍스 메일) — 처음엔 정우창만(운영 env 에 그 id). 전원 공개는 "*"
   { key: "mail.users", label: "메일 탭을 쓰는 사람", env: "MAIL_ALLOW_USER_IDS", allowAll: true },
+  // 글마다 처리의 메일 원천(OMNIS_CLASSIFY_SOURCES 에 mail) — 메일 주인 한 사람씩. 기본 없음, 처음엔 정우창(2026-12-15). 전원 불가
+  { key: "collect.mail.users", label: "글마다 처리 — 메일을 읽을 사람", env: null, allowAll: false },
 ]
 
 /** Global Config 항목 이름(키 규칙 ^[\w-]+$) */

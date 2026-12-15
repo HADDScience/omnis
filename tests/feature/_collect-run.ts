@@ -3,11 +3,14 @@
 //   npx tsx tests/feature/_collect-run.ts collect --id <글> --times 5 --tag <표시>
 //   npx tsx tests/feature/_collect-run.ts nightly --since <ISO>
 //   npx tsx tests/feature/_collect-run.ts limits --author <사람 id>      — 글분류 시스템 월 상한 · 이번 달 글마다 누적 · 그 사람의 하루 상한
+//   npx tsx tests/feature/_collect-run.ts mail --id <메일> --tag <표시> --owner <대상 id> [--times 3] [--sources company,mail] [--mode dry|on]
+//   npx tsx tests/feature/_collect-run.ts mail-after --user <id> --started <ISO> --folders INBOX,SENT   — 가져오기 뒤 고르는 메일(처리는 흉내)
 //   npx tsx tests/feature/_collect-run.ts real --id <글>                 — 모델 대신 Gemini 응답만 흉내 내고(fetch), callGemini → AiUsage 기록은 실제로
 import { prisma } from "../../lib/db"
 import { classifySpend, loadBudget } from "../../lib/ai-budget"
 import { userDailyLimit } from "../../lib/ai-budget-rules"
 import { collectMessage } from "../../lib/objects/collect"
+import { collectMail, collectMailAfterSync } from "../../lib/objects/collect/mail"
 import type { Caller } from "../../lib/objects/classify/pipeline"
 import { loadClassifyInput } from "../../lib/objects/classify/source"
 
@@ -42,6 +45,19 @@ async function main() {
     const times = Number(arg("--times") ?? 1)
     const outs = await Promise.all(Array.from({ length: times }, () => collectMessage(id, { caller: fake(arg("--tag")!), env })))
     console.log(JSON.stringify({ outs: outs.map((o) => ({ runId: o.runId, skipped: o.skipped, outcomes: o.outcomes ?? null, context: o.context ?? null, seen: o.seen ?? null })) }))
+  } else if (process.argv[2] === "mail") {
+    const times = Number(arg("--times") ?? 1)
+    const menv = { ...env, OMNIS_COLLECT: arg("--mode") ?? "dry", OMNIS_CLASSIFY_SOURCES: arg("--sources") ?? "company,mail", OMNIS_COLLECT_RELATE: "off" }
+    const mailPeople = { ids: (arg("--owner") ?? "").split(",").filter(Boolean), all: false }
+    const outs = await Promise.all(Array.from({ length: times }, () => collectMail(arg("--id")!, { caller: fake(arg("--tag")!), env: menv, mailPeople, skipBudget: true })))
+    console.log(JSON.stringify({ outs: outs.map((o) => ({ runId: o.runId, skipped: o.skipped, outcomes: o.outcomes ?? null })) }))
+  } else if (process.argv[2] === "mail-after") {
+    const picked: string[] = []
+    await collectMailAfterSync(arg("--user")!, { startedAt: new Date(arg("--started")!), folders: arg("--folders")!.split(",") }, async (id) => {
+      picked.push(id)
+      return { runId: null, skipped: "시험" }
+    })
+    console.log(JSON.stringify({ picked }))
   } else if (process.argv[2] === "limits") {
     const [b, spent] = await Promise.all([loadBudget(), classifySpend()])
     console.log(JSON.stringify({ collect: b.collectMonthlyKrw, collectUsed: spent.collectKrw, authorDaily: userDailyLimit(b, arg("--author")!) }))
