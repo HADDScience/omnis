@@ -9,13 +9,13 @@
 
 export const SURVEY_ALLOW_ENV = "AI_SURVEY_ALLOW_USER_IDS"
 
-/** env 를 인자로 받는다 — 시험이 process.env 를 건드리지 않게 */
-export function surveyAllowList(env: Record<string, string | undefined> = process.env): { all: boolean; ids: Set<string> } {
+/** env 는 flagEnv() 로 받는다(access-server.ts) — process.env 를 직접 보면 Global Config 대상이 먹지 않는다 */
+export function surveyAllowList(env: Record<string, string | undefined>): { all: boolean; ids: Set<string> } {
   const parts = (env[SURVEY_ALLOW_ENV] ?? "").split(/[\s,]+/).filter(Boolean)
   return { all: parts.includes("*"), ids: new Set(parts.filter((p) => p !== "*")) }
 }
 
-export function surveyAllowed(userId: string | null | undefined, env: Record<string, string | undefined> = process.env): boolean {
+export function surveyAllowed(userId: string | null | undefined, env: Record<string, string | undefined>): boolean {
   if (!userId) return false
   const list = surveyAllowList(env)
   return list.all || list.ids.has(userId)

@@ -13,7 +13,7 @@ export type RelateSwitch = "off" | "gemini" | "jev"
  * OMNIS_COLLECT_RELATE — jev(기본, 2026-12-14 정우창 「제브로 바꿔줘」) | gemini | off. off 면 C2 처럼 규칙(isSameEvent)만 쓴다.
  * jev: Vercel AI Gateway 의 typesafe-ai/jev-1.14.0(ZDR). 실패 · 시간 초과면 그 건만 Gemini 로 되돌아간다. 모르는 값은 jev
  */
-export function relateSwitch(v: string | undefined = process.env.OMNIS_COLLECT_RELATE): RelateSwitch {
+export function relateSwitch(v: string | undefined): RelateSwitch {
   const s = (v ?? "").trim().toLowerCase()
   return s === "off" || s === "gemini" ? s : "jev"
 }
