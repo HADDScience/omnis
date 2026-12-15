@@ -11,11 +11,15 @@ import { quickLogin } from "./_setup"
 const PATCH_DELAY_MS = 2500
 
 let me: string | null = null
+/** 만든 업무 — 끝나면 보관한다. 다른 시험(tasks-overview 의 열 머리 붙기)이 같은 DB 의 보드를 길게 보지 않게 */
+const made: string[] = []
 async function makeTask(page: Page, name: string) {
   me ??= ((await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]).find((u) => u.name === "팀장")!.id
   const res = await page.request.post("/api/tasks", { data: { name, ownerIds: [me] } })
   expect(res.ok(), await res.text()).toBe(true)
-  return ((await res.json()) as { id: string }).id
+  const id = ((await res.json()) as { id: string }).id
+  made.push(id)
+  return id
 }
 
 async function setStatus(page: Page, id: string, status: string) {
@@ -54,6 +58,11 @@ test.describe("업무 보드 칸 옮기기", () => {
   test.beforeEach(async ({ page }) => {
     await page.addInitScript(() => localStorage.setItem("omnis:tasks-view", "board"))
     await quickLogin(page, "팀장")
+  })
+
+  test.afterEach(async ({ page }) => {
+    await page.unrouteAll({ behavior: "ignoreErrors" })
+    for (const id of made.splice(0)) await page.request.delete(`/api/tasks/${id}`)
   })
 
   test("완료로 옮기면 응답 전에도 완료 칸에 머물고, 원래 칸으로 돌아오지 않는다", async ({ page }) => {
