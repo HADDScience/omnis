@@ -137,13 +137,14 @@ test("안 읽은 점 — 안 보이는 쪽(채팅을 보면 메일, 메일을 �
     await page.goto("/mail")
     await expect(page.locator("[data-mail-thread-row]").first()).toBeVisible({ timeout: 30_000 })
 
+    const acc = await prisma.mailAccount.findFirstOrThrow({ where: { address: ADDR } })
+    const inboxIds = (await prisma.mailMessage.findMany({ where: { userId: acc.userId, folder: "INBOX" }, select: { id: true } })).map((r) => r.id)
+    const threadIds = await page.locator("[data-mail-thread-row]").evaluateAll((els) => els.map((e) => e.getAttribute("data-mail-thread-row")!))
     for (const [kind, viewport] of VIEWPORTS) {
       await page.setViewportSize(viewport)
       const tab = sideTab(page, kind)
-      // 이 기기에서 본 때를 예전으로 — 채팅 화면의 칸에 메일 점
-      await page.evaluate(() => {
-        for (const k of Object.keys(localStorage)) if (k.startsWith("omnis:mail-seen:")) localStorage.setItem(k, "2026-01-01T00:00:00.000Z")
-      })
+      // 받은 메일을 안 읽음으로 — 채팅 화면의 칸에 메일 점(웍스와 맞춘 안 읽은 수가 0 이 아니면)
+      expect((await page.request.post("/api/mail/seen", { data: { messageIds: inboxIds, seen: false } })).ok()).toBe(true)
       await page.goto("/chat")
       await expect(tab.locator("[data-nav-unread-dot]")).toBeVisible({ timeout: 20_000 })
       await shot(page, `${kind}-10-nav-dot`)
@@ -154,7 +155,8 @@ test("안 읽은 점 — 안 보이는 쪽(채팅을 보면 메일, 메일을 �
       await expect(tab).toHaveAttribute("data-nav-side", "mail")
       await expect(tab.locator("[data-nav-unread-dot]")).toBeVisible({ timeout: 20_000 })
       await page.unroute("**/api/chat/rooms")
-      // 다시 채팅으로 — 메일은 이미 봤으니 점이 없다
+      // 스레드를 모두 읽고 다시 채팅으로 — 안 읽은 메일이 없으니 점이 없다
+      for (const id of threadIds) expect((await page.request.post("/api/mail/seen", { data: { threadId: id, seen: true } })).ok()).toBe(true)
       await page.goto("/chat")
       await expect(tab).toHaveAttribute("data-nav-side", "chat")
       await page.waitForTimeout(1500)

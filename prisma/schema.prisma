@@ -3207,6 +3207,8 @@ model MailMessage {
   html        String?
   /// [{ index, filename, size, contentType }]
   attachments Json
+  /// 웍스의 읽음(\\Seen) — 가져올 때 FLAGS 로 채우고, 가져오기마다 최근 메일의 FLAGS 로 다시 맞춘다. 옴니스에서 열면 웍스에도 남긴다
+  seen        Boolean  @default(false)
   createdAt   DateTime @default(now())
 
   @@unique([userId, folder, uidValidity, uid])

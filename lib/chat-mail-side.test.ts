@@ -21,10 +21,10 @@ test("atSideRoot — 방 · 스레드 · 쓰기 안에서는 아니다", () => {
 })
 
 test("mailUnread · chatUnread", () => {
-  assert.equal(mailUnread("2026-12-14T02:00:00.000Z", "2026-12-14T01:00:00.000Z"), true)
-  assert.equal(mailUnread("2026-12-14T01:00:00.000Z", "2026-12-14T01:00:00.000Z"), false)
-  assert.equal(mailUnread("2026-12-14T02:00:00.000Z", null), false)
-  assert.equal(mailUnread(null, "2026-12-14T01:00:00.000Z"), false)
+  assert.equal(mailUnread(3), true)
+  assert.equal(mailUnread(0), false)
+  // 예전 서버(배포 사이)가 unread 를 주지 않으면 점을 달지 않는다
+  assert.equal(mailUnread(undefined), false)
   assert.equal(chatUnread([{ unread: 0 }, { unread: 2, muted: true }]), false)
   assert.equal(chatUnread([{ unread: 0 }, { unread: 1 }]), true)
 })

@@ -3,9 +3,6 @@
 export type Side = "chat" | "mail"
 
 export const sideKey = (userId: string) => `omnis:chat-mail-side:${userId}`
-export const mailSeenKey = (userId: string) => `omnis:mail-seen:${userId}`
-/** 메일 화면이 「여기까지 봤다」 를 남기면 nav 가 점을 다시 본다 */
-export const MAIL_SEEN_EVENT = "omnis:mail-seen"
 
 /** 지금 주소가 정하면 그쪽, 아니면 마지막으로 고른 쪽 */
 export function sideFor(pathname: string, stored: string | null): Side {
@@ -22,10 +19,12 @@ export function atSideRoot(pathname: string, search: string): boolean {
   return !q.get("t") && !q.get("compose")
 }
 
-/** 메일 점 — 본 때보다 새 받은 메일이 있으면. 본 적이 없으면(처음) 점을 달지 않는다 */
-export function mailUnread(latestAt: string | null, seenAt: string | null): boolean {
-  if (!latestAt || !seenAt) return false
-  return latestAt > seenAt
+/**
+ * 메일 점 — 받은함에 안 읽은 메일(웍스의 읽음과 맞춘 값)이 하나라도 있으면. 스레드 목록의 굵은 줄과 같은 기준이다.
+ * 2026-12-15 까지는 「이 기기에서 본 날짜」 보다 새 메일이 있으면 켰다 — 웍스에서 읽은 메일에도 켜지고, 열지 않은 메일에도 꺼졌다
+ */
+export function mailUnread(unread: number | null | undefined): boolean {
+  return (unread ?? 0) > 0
 }
 
 /** 채팅 점 — 알림을 끈 방은 빼고 안 읽은 방이 하나라도 있으면 */
@@ -46,13 +45,4 @@ export function writeStore(key: string, value: string) {
   } catch {
     // 사생활 보호 모드 등 — 기억하지 못할 뿐이다
   }
-}
-
-/** 메일 화면에서 — 이 날짜까지 봤다. 더 늦은 값만 남긴다 */
-export function markMailSeen(userId: string | null, latestAt: string | null) {
-  if (!userId || !latestAt) return
-  const prev = readStore(mailSeenKey(userId))
-  if (prev && prev >= latestAt) return
-  writeStore(mailSeenKey(userId), latestAt)
-  window.dispatchEvent(new Event(MAIL_SEEN_EVENT))
 }

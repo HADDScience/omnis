@@ -11,6 +11,7 @@ import {
   Forward01Icon,
   MailReply01Icon,
   MailReplyAll01Icon,
+  Mail01Icon,
   MoreHorizontalIcon,
   MoreVerticalIcon,
 } from "@hugeicons/core-free-icons"
@@ -65,6 +66,8 @@ interface ItemProps {
   open: boolean
   onToggle: () => void
   onAction: (kind: Mode["kind"]) => void
+  /** 받은 메일만 — 「안 읽음으로 표시」 */
+  onMarkUnread?: () => void
 }
 
 /** 받는사람 한 줄 — 「받는사람: 나, 김민수 외 2」. 누르면 보낸사람 · 받는사람 · 참조 · 날짜 전체 */
@@ -109,7 +112,7 @@ function Recipients({ m, me }: { m: ThreadMessage; me: string }) {
 }
 
 /** 스레드의 한 통 — 접히면 한 줄(아바타 · 보낸 사람 · 날짜 · 첫 줄), 펼치면 머리 · 본문 · 인용(•••) · 첨부 */
-function MessageItem({ m, me, open, onToggle, onAction }: ItemProps) {
+function MessageItem({ m, me, open, onToggle, onAction, onMarkUnread }: ItemProps) {
   const [quoteOpen, setQuoteOpen] = useState(false)
   const sender = m.fromMe ? "나" : who({ name: m.fromName, address: m.fromAddress })
   const hasQuote = m.html ? !!m.htmlQuoted : !!m.quoted
@@ -163,6 +166,12 @@ function MessageItem({ m, me, open, onToggle, onAction }: ItemProps) {
                 <HugeiconsIcon icon={Forward01Icon} size={16} aria-hidden />
                 전달
               </DropdownMenuItem>
+              {onMarkUnread && (
+                <DropdownMenuItem data-mail-mark-unread onClick={onMarkUnread}>
+                  <HugeiconsIcon icon={Mail01Icon} size={16} aria-hidden />
+                  안 읽음으로 표시
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -336,7 +345,18 @@ function Composer({ threadId, mode, data, onClose, onSent }: { threadId: string;
  * 많으면(FOLD_FROM 통 이상) 가운데를 「n개 더 보기」 로 접는다. 아래에 답장 · 전체답장 · 전달 막대가 떠 있다.
  * 웍스에 보관 · 삭제 · 안 읽음 표시를 하는 길은 아직 없어 그 단추는 두지 않는다.
  */
-export function MailThread({ threadId, onBack, onSent }: { threadId: string; onBack: () => void; onSent: () => void }) {
+export function MailThread({
+  threadId,
+  onBack,
+  onSent,
+  onUnreadChange,
+}: {
+  threadId: string
+  onBack: () => void
+  onSent: () => void
+  /** 열어서 읽음이 됐거나(false) 「안 읽음으로 표시」 했을 때(true) — 목록의 굵은 줄을 바로 바꾼다 */
+  onUnreadChange?: (unread: boolean) => void
+}) {
   const [data, setData] = useState<ThreadData | null>(null)
   const [missing, setMissing] = useState(false)
   const [openIds, setOpenIds] = useState<Set<string>>(new Set())
@@ -361,6 +381,11 @@ export function MailThread({ threadId, onBack, onSent }: { threadId: string; onB
     if (onlyIfGrown && d.messages.length === dataLen.current) return
     dataLen.current = d.messages.length
     setData(d)
+    // 열면 읽음 — 옴니스는 바로, 웍스(\Seen)에는 서버가 응답 뒤에 남긴다. 실패해도 화면은 그대로(다음 가져오기가 다시 남긴다)
+    if (d.messages.some((m) => m.unread)) {
+      onUnreadChange?.(false)
+      void fetch(apiUrl("/api/mail/seen"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ threadId: id, seen: true }) }).catch(() => {})
+    }
     // 가장 최근 메일만 펼친 채로
     setOpenIds(new Set(d.messages.length ? [d.messages[d.messages.length - 1].id] : []))
   }
@@ -389,11 +414,28 @@ export function MailThread({ threadId, onBack, onSent }: { threadId: string; onB
       return n
     })
   const act = (kind: Mode["kind"], messageId: string) => setMode({ kind, messageId })
+  /** 받은 메일 한 통을 안 읽음으로 — 목록으로 돌아간다(이 화면에 머물면 다시 열린 것과 같아서) */
+  async function markUnread(messageId: string) {
+    const res = await fetch(apiUrl("/api/mail/seen"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messageIds: [messageId], seen: false }) }).catch(() => null)
+    if (!res?.ok) {
+      toast.error("안 읽음으로 바꾸지 못했습니다")
+      return
+    }
+    onUnreadChange?.(true)
+    onBack()
+  }
   const last = msgs[msgs.length - 1]
 
   const item = (m: ThreadMessage) => (
     <div key={m.id} ref={m.id === last?.id ? lastRef : undefined}>
-      <MessageItem m={m} me={data!.me} open={openIds.has(m.id)} onToggle={() => toggle(m.id)} onAction={(k) => act(k, m.id)} />
+      <MessageItem
+        m={m}
+        me={data!.me}
+        open={openIds.has(m.id)}
+        onToggle={() => toggle(m.id)}
+        onAction={(k) => act(k, m.id)}
+        onMarkUnread={m.fromMe ? undefined : () => void markUnread(m.id)}
+      />
     </div>
   )
 

@@ -2,6 +2,7 @@
 // MAIL_TRANSPORT=mock 이면 목을 쓴다(단위 · e2e). 실제 웍스로 시험 접속 · 발송하지 않는다.
 import { ImapFlow } from "imapflow"
 import nodemailer from "nodemailer"
+import { chunks, FLAGS_CHUNK, uidRanges } from "./flags"
 
 export const WORKS = {
   imap: { host: "imap.worksmobile.com", port: 993, secure: true },
@@ -21,6 +22,18 @@ export type VerifyResult = { ok: true } | { ok: false; reason: "auth" | "imap-of
 export interface FetchedMessage {
   uid: number
   source: Buffer
+  /** 웍스의 읽음(\Seen) — 원문과 함께 FLAGS 로 받는다 */
+  seen?: boolean
+}
+
+/** FLAGS 만 읽은 결과 — 서버가 답한 UID 만 */
+export interface FlagsResult {
+  seen: number[]
+  unseen: number[]
+  /** HIGHESTMODSEQ(CONDSTORE 가 될 때만) */
+  modseq: string | null
+  /** 이번 읽기를 CONDSTORE(changedSince)로 했는가 */
+  condstore: boolean
 }
 
 export interface MailTransport {
@@ -49,6 +62,12 @@ export interface MailTransport {
 export interface MailSession {
   list(folder: Folder, q: { since?: Date; afterUid?: number }): Promise<{ uidValidity: string; uids: number[] }>
   fetchUids(folder: Folder, uids: number[]): Promise<{ messages: FetchedMessage[]; tried: number[] }>
+  /**
+   * 원문 없이 FLAGS 만 — uids 를 주면 그 UID, changedSince 를 주고 서버가 CONDSTORE 를 하면 그 뒤에 바뀐 것, 아니면 since 이후 전부
+   */
+  flags(folder: Folder, q: { uids?: number[]; since?: Date; changedSince?: string }): Promise<FlagsResult>
+  /** 읽음 표시를 바꾼다(STORE +FLAGS / -FLAGS \Seen) — 폴더를 쓰기로 연다 */
+  store(folder: Folder, uids: number[], seen: boolean): Promise<void>
 }
 
 /** IMAP · SMTP 오류를 사람이 고칠 수 있는 이유로 */
@@ -112,9 +131,9 @@ export const worksTransport: MailTransport = {
       await client.mailboxOpen(WORKS.folders[folder], { readOnly: true })
       for (const uid of uids) {
         if (deadline && tried.length && Date.now() > deadline) break
-        const m = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true })
+        const m = await client.fetchOne(String(uid), { uid: true, source: true, flags: true }, { uid: true })
         tried.push(uid)
-        if (m && m.source) messages.push({ uid, source: m.source })
+        if (m && m.source) messages.push({ uid, source: m.source, seen: !!m.flags?.has("\\Seen") })
       }
       return { messages, tried }
     } finally {
@@ -125,10 +144,13 @@ export const worksTransport: MailTransport = {
   async session(c, fn) {
     const client = imap(c)
     await client.connect()
-    // 지금 열린 폴더와 그 uidValidity — 같은 폴더를 다시 열지 않는다
-    let open: { folder: Folder; uidValidity: string } | null = null
-    const select = async (folder: Folder) => {
-      if (open?.folder !== folder) open = { folder, uidValidity: String((await client.mailboxOpen(WORKS.folders[folder], { readOnly: true })).uidValidity) }
+    // 지금 열린 폴더 — 같은 폴더를 다시 열지 않는다. 읽기만 할 때는 EXAMINE(readOnly), 읽음을 바꿀 때만 SELECT 로 다시 연다
+    let open: { folder: Folder; uidValidity: string; readOnly: boolean; modseq: string | null; noModseq: boolean } | null = null
+    const select = async (folder: Folder, write = false) => {
+      if (open?.folder !== folder || (write && open.readOnly)) {
+        const box = await client.mailboxOpen(WORKS.folders[folder], { readOnly: !write })
+        open = { folder, uidValidity: String(box.uidValidity), readOnly: !write, modseq: box.highestModseq ? box.highestModseq.toString() : null, noModseq: !!box.noModseq }
+      }
       return open
     }
     try {
@@ -145,10 +167,37 @@ export const worksTransport: MailTransport = {
           if (!uids.length) return { messages: [], tried: [] }
           await select(folder)
           const messages: FetchedMessage[] = []
-          for await (const m of client.fetch(uids.join(","), { uid: true, source: true }, { uid: true })) {
-            if (m.source) messages.push({ uid: m.uid, source: m.source })
+          for await (const m of client.fetch(uids.join(","), { uid: true, source: true, flags: true }, { uid: true })) {
+            if (m.source) messages.push({ uid: m.uid, source: m.source, seen: !!m.flags?.has("\\Seen") })
           }
           return { messages, tried: uids }
+        },
+        async flags(folder, q) {
+          const box = await select(folder)
+          const condstore = !!q.changedSince && client.enabled.has("CONDSTORE") && !!box.modseq && !box.noModseq
+          const seen: number[] = []
+          const unseen: number[] = []
+          const read = async (range: string, changedSince?: bigint) => {
+            for await (const m of client.fetch(range, { uid: true, flags: true }, { uid: true, ...(changedSince ? { changedSince } : {}) })) {
+              ;(m.flags?.has("\\Seen") ? seen : unseen).push(m.uid)
+            }
+          }
+          if (condstore) await read("1:*", BigInt(q.changedSince!))
+          else {
+            const uids = q.uids ?? ((await client.search(q.since ? { since: q.since } : { all: true }, { uid: true })) || [])
+            for (const part of chunks(uids, FLAGS_CHUNK)) await read(uidRanges(part))
+          }
+          return { seen, unseen, modseq: box.modseq, condstore }
+        },
+        async store(folder, uids, seen) {
+          if (!uids.length) return
+          await select(folder, true)
+          for (const part of chunks(uids, FLAGS_CHUNK)) {
+            const ok = seen
+              ? await client.messageFlagsAdd(uidRanges(part), ["\\Seen"], { uid: true, silent: true })
+              : await client.messageFlagsRemove(uidRanges(part), ["\\Seen"], { uid: true, silent: true })
+            if (!ok) throw new Error("STORE 가 거절됐습니다")
+          }
         },
       })
     } finally {

@@ -1,7 +1,9 @@
 // 메일 가져오기 계획 — 폴더마다 「아직 받을 UID」(pending)를 남겨 두고 한 번에 몇 통씩 받는다.
 // 한 요청이 오래 걸리지 않게(서버리스 시간 제한) 하고, 중간에 끊겨도 다음 요청이 이어 받는다. 서버 · 시험 공용(입출력 없음).
+import type { FlagsState } from "./flags"
 
-export interface FolderState {
+/** 읽음 맞추기 칸(flagsFull · flagsAt · modseq · storeQueue)은 lib/mail/flags.ts */
+export interface FolderState extends FlagsState {
   uidValidity: string
   /** 목록에서 본 가장 큰 UID — 다음엔 이 뒤만 묻는다 */
   lastUid: number

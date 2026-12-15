@@ -9,8 +9,8 @@ export const runtime = "nodejs"
 export const maxDuration = 60
 
 /**
- * 받은함 · 보낸함에서 새 메일을 가져온다(읽음 표시는 그대로). 한 번에 다 받지 않는다 —
- * { added, remaining } 를 돌려주고, 화면은 remaining 이 0 이 될 때까지 다시 부른다.
+ * 받은함 · 보낸함에서 새 메일을 가져오고 받은함의 읽음을 웍스와 맞춘다(원문은 웍스 읽음을 바꾸지 않고 받는다). 한 번에 다 받지 않는다 —
+ * { added, remaining, flagged } 를 돌려주고, 화면은 remaining 이 0 이 될 때까지 다시 부른다.
  */
 export async function POST() {
   const me = await mailUser()
