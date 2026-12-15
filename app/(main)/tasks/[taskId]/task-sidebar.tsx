@@ -2,7 +2,7 @@
 
 import { visibleBody } from "@/lib/attachment-text"
 import { useRoomListNudge } from "@/hooks/use-room-list-nudge"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
@@ -35,6 +35,8 @@ import { isKakaoMessage } from "@/lib/message-edit"
 import { apiUrl } from "@/lib/base-path"
 import { writeSnapshot } from "@/lib/room-snapshot"
 import { anchoredMessageId } from "@/lib/answer-actions"
+import { arrivals, followOnAppend, unseenLabel } from "@/lib/chat-follow"
+import { isStuckToBottom } from "@/lib/agent/scroll-follow"
 
 interface Message {
   id: string
@@ -227,12 +229,60 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
     refresh()
   }
 
-  // 채팅처럼 최신 메시지가 보이게 — 열 때와 새 메시지가 붙을 때 맨 아래로 내린다
+  // 채팅처럼 최신 메시지가 보이게 — 열 때는 맨 아래로. 새 글이 붙으면 전사방과 같은 규칙(lib/chat-follow.ts):
+  // 맨 아래에 붙어 있었거나 내가 쓴 글이면 따라 내려가고, 위로 올려 읽는 중이면 자리를 지키고 센다.
+  // 예전에는 글 수가 바뀌면 무조건 맨 아래로 내려 읽던 자리를 잃었다
   const listRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  const stuckRef = useRef(true)
+  const lastTopRef = useRef(0)
+  const prevIdsRef = useRef<Set<string> | null>(null)
+  const [unseen, setUnseen] = useState(0)
+  useLayoutEffect(() => {
     const el = listRef.current
-    if (el) el.scrollTop = el.scrollHeight
-  }, [threadMessages.length, showPending.length, rebuildWait])
+    const added = arrivals(prevIdsRef.current, threadMessages)
+    prevIdsRef.current = new Set(threadMessages.map((m) => m.id))
+    if (!el) return
+    if (added === null) {
+      el.scrollTop = el.scrollHeight
+      stuckRef.current = true
+      return
+    }
+    const { follow, unseen: more } = followOnAppend(added, stuckRef.current, (m) => m.author.id === currentUserId)
+    if (follow) {
+      el.scrollTop = el.scrollHeight
+      setUnseen(0)
+    } else if (more > 0) setUnseen((n) => n + more)
+  }, [threadMessages, currentUserId])
+  // 보내는 중 말풍선은 내 글이다 — 늘 따라간다. 「갱신 중」 한 줄은 맨 아래에 있을 때만
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (el && showPending.length > 0) {
+      el.scrollTop = el.scrollHeight
+      stuckRef.current = true
+      setUnseen(0)
+    }
+  }, [showPending.length])
+  useLayoutEffect(() => {
+    const el = listRef.current
+    if (el && rebuildWait && stuckRef.current) el.scrollTop = el.scrollHeight
+  }, [rebuildWait])
+  function onListScroll() {
+    const el = listRef.current
+    if (!el) return
+    const atBottom = isStuckToBottom(el)
+    if (atBottom && unseen > 0) setUnseen(0)
+    // 사진이 늘어나면 스크롤 없이도 바닥에서 멀어진다 — 위로 올린 때에만 떨어진 것으로 본다(message-list 와 같다)
+    const movedUp = el.scrollTop < lastTopRef.current - 1
+    lastTopRef.current = el.scrollTop
+    stuckRef.current = atBottom || (stuckRef.current && !movedUp)
+  }
+  function jumpToLatest() {
+    const el = listRef.current
+    if (!el) return
+    stuckRef.current = true
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
+    setUnseen(0)
+  }
 
   // 주소가 스레드의 글 하나를 가리키면(#m-<id>) 그 글을 가운데 두고 잠시 강조 — 옴니스 답의 각주 · 파일 카드 「원문 글로」.
   // 맨 아래로 내리는 위 효과 뒤에 돈다(선언 순서). 스레드에 없는 글(오래돼 안 받은 글)이면 그대로 둔다
@@ -271,11 +321,24 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
         </TabsList>
 
         <TabsContent value="thread" className="mt-0 flex min-h-0 flex-1 flex-col p-0">
-          <div ref={listRef} data-keep-bottom className="flex-1 overflow-auto p-3 in-data-[messenger]:py-4">
+          <div className="relative flex min-h-0 flex-1 flex-col">
+          {unseen > 0 && (
+            // 위로 올려 읽는 중에 붙은 글 — 끌어내리지 않고 알린다(전사방 message-list 와 같은 알약)
+            <button
+              type="button"
+              data-thread-unseen
+              onClick={jumpToLatest}
+              aria-live="polite"
+              className="absolute bottom-3 left-1/2 z-10 inline-flex min-h-11 -translate-x-1/2 items-center gap-1 rounded-full bg-primary px-4 text-[12px] font-medium text-primary-foreground shadow-md hover:bg-primary/90 in-data-[messenger]:text-[14px]"
+            >
+              {unseenLabel(unseen)} ↓
+            </button>
+          )}
+          <div ref={listRef} data-keep-bottom onScroll={onListScroll} className="flex-1 overflow-auto p-3 in-data-[messenger]:py-4">
             <div role="log" aria-label="업무 스레드" className="flex flex-col">
               {threadMessages.length === 0 && (
                 <div className="rounded-md border border-dashed p-4 text-center text-[11px] text-muted-foreground in-data-[messenger]:text-[14px]">
-                  스레드 메시지 없음 · 아래 입력창에 답장하세요. 파일은 붙여넣거나 끌어다 놓으면 됩니다.
+                  스레드 메시지 없음
                 </div>
               )}
               {rows.map((row) => {
@@ -470,11 +533,11 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                   <Spinner className="h-3.5 w-3.5 text-primary" />
                   <span className="break-keep">
                     <span className="font-medium text-foreground/80">옴니스</span>가 업무를 갱신하고 있어요
-                    <span className="text-muted-foreground/80"> · 계속 입력하셔도 됩니다</span>
                   </span>
                 </div>
               )}
             </div>
+          </div>
           </div>
           {/* #10: Composer 내장 (규칙 18 — List는 Composer 동반 필수). 채팅 입력창과 같은 기능 */}
           <ThreadComposer

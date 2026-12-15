@@ -407,9 +407,6 @@ export function OmnisAsk({ variant = "page" }: { variant?: "page" | "dock" }) {
             className="block w-full resize-none bg-transparent px-4 pt-3.5 text-[14px] outline-none placeholder:text-muted-foreground disabled:opacity-60"
           />
           <div className="flex items-center justify-between gap-2 px-3 pb-3 pt-1">
-            <span className="hidden text-[11px] text-muted-foreground sm:block">
-              Enter로 질문 · Shift+Enter 줄바꿈
-            </span>
             <Button
               size="lg"
               onClick={() => ask(question)}

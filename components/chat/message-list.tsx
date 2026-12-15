@@ -400,7 +400,7 @@ export function MessageList({
   if (messages.length === 0) {
     return (
       <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-        아직 메시지가 없습니다. 대화를 시작해보세요.
+        아직 메시지가 없습니다
       </div>
     )
   }

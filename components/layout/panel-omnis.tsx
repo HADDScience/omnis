@@ -68,7 +68,7 @@ export function PanelOmnis({
     <div className="flex min-h-0 flex-1 flex-col">
       <RoomHeader
         title={title}
-        subtitle={isNew ? "옴니스와 1:1 · 첫 글을 보내면 대화방이 생깁니다" : origin ? `공유됨 · ${origin.title}` : "옴니스와 1:1"}
+        subtitle={isNew ? "옴니스와 1:1" : origin ? `공유됨 · ${origin.title}` : "옴니스와 1:1"}
         roomKey={target ? `room:${target}` : undefined}
         actions={
           <Link

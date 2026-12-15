@@ -56,7 +56,7 @@ export function CompanyRoom({
       <RoomHeader
         capsule
         title={roomName}
-        subtitle="전사방 · 구성원 모두 · #업무 로 업무 스레드에 글을 남깁니다"
+        subtitle="전사방 · 구성원 모두"
         actions={
           <>
             <RoomMuteButton roomKey={`room:${roomId}`} initialMuted={muted} />

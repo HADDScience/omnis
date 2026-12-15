@@ -16,7 +16,7 @@ export function TaskRoom({ room, currentUserId, onChanged }: { room: TaskRoomDat
     <div className="flex min-h-0 flex-1 flex-col">
       <RoomHeader
         title={<><span className="mr-0.5 text-muted-foreground">#</span>{task.name}</>}
-        subtitle={`업무방 · ${TASK_STATUS_LABELS[task.status] ?? task.status} · 글을 남기면 옴니스가 업무 카드를 갱신합니다`}
+        subtitle={`업무방 · ${TASK_STATUS_LABELS[task.status] ?? task.status}`}
         actions={<RoomMuteButton roomKey={`task:${task.id}`} initialMuted={muted} />}
         link={{ href: `/tasks/${task.id}`, label: "업무 열기" }}
         roomKey={`task:${task.id}`}
