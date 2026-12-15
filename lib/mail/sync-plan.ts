@@ -7,6 +7,24 @@ export interface FolderState {
   lastUid: number
   /** 아직 받지 않은 UID — 최근 것부터 */
   pending?: number[]
+  /** 빈 UID 메우기를 이 판으로 마쳤다(FILL_VERSION) — 다르면 한 번 더 메운다 */
+  filled?: number
+}
+
+/**
+ * 빈 UID 메우기 판. 올리면 모든 계정이 다음 가져오기에서 한 번 메운다.
+ * 1: 2026-12-15 — 첫 가져오기 200통 상한 · 연결 끊기 경합으로 건너뛴 받은편지함 메일
+ */
+export const FILL_VERSION = 1
+
+/**
+ * 메일 서버에 있는데(listed) 캐시에 없는(have) UID 를 받을 목록에 더한다 — 상한이나 끊기로 건너뛴 것을 다시 받는다.
+ * 이미 받을 목록에 있는 것은 그대로, 최근 것부터
+ */
+export function fillGaps(state: FolderState, listed: number[], have: Iterable<number>): FolderState {
+  const h = new Set(have)
+  const missing = listed.filter((u) => !h.has(u) && u <= state.lastUid)
+  return { ...state, pending: [...new Set([...(state.pending ?? []), ...missing])].sort((a, b) => b - a), filled: FILL_VERSION }
 }
 
 /**
@@ -23,7 +41,7 @@ export function mergeListed(prev: FolderState | undefined, listed: { uidValidity
   }
   const fresh = listed.uids.filter((u) => u > prev.lastUid)
   return {
-    state: { uidValidity: prev.uidValidity, lastUid: Math.max(prev.lastUid, ...fresh), pending: desc([...fresh, ...(prev.pending ?? [])]) },
+    state: { ...prev, lastUid: Math.max(prev.lastUid, ...fresh), pending: desc([...fresh, ...(prev.pending ?? [])]) },
     reset: false,
   }
 }

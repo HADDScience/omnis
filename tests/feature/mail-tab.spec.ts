@@ -448,6 +448,43 @@ test("가져오기 실패 — 이유와 「다시 시도」 를 보여 주고 �
   }
 })
 
+test("빈 UID 메우기 — 캐시에서 빠진 받은편지함 메일을 다음 가져오기가 다시 받는다(상한 · 끊기 경합으로 건너뛴 것)", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 읽고 고친다")
+  await login(page, "팀장")
+  const GAP = "gap-fill-mail@haddscience.example"
+  const syncAll = async () => {
+    for (let i = 0; i < 10; i++) {
+      const r = await page.request.post("/api/mail/sync")
+      expect(r.ok()).toBe(true)
+      if (!(await r.json()).remaining) return
+    }
+  }
+  try {
+    expect((await page.request.post("/api/mail/connect", { data: { address: GAP, password: "mock-ok" } })).ok()).toBe(true)
+    await syncAll()
+    const acc = await prisma.mailAccount.findFirstOrThrow({ where: { address: GAP } })
+    const inbox = () => prisma.mailMessage.findMany({ where: { userId: acc.userId, folder: "INBOX" }, select: { uid: true }, orderBy: { uid: "asc" } })
+    const before = (await inbox()).map((r) => r.uid)
+    expect(before.length).toBeGreaterThan(2)
+    // 12/14 운영에서 생긴 상태를 만든다 — 받은 것으로 표시됐는데 캐시에는 없는 UID, 메우기 판 없음
+    const gone = before.slice(1, 3)
+    await prisma.mailMessage.deleteMany({ where: { userId: acc.userId, folder: "INBOX", uid: { in: gone } } })
+    const st = acc.syncState as Record<string, { filled?: number }>
+    delete st.INBOX.filled
+    await prisma.mailAccount.update({ where: { userId: acc.userId }, data: { syncState: st } })
+    await syncAll()
+    expect((await inbox()).map((r) => r.uid)).toEqual(before)
+    // 한 번 메운 뒤에는 다시 메우지 않는다(판이 남는다)
+    const after = await prisma.mailAccount.findFirstOrThrow({ where: { address: GAP } })
+    expect((after.syncState as Record<string, { filled?: number; pending?: number[] }>).INBOX.filled).toBeGreaterThan(0)
+    expect((after.syncState as Record<string, { pending?: number[] }>).INBOX.pending ?? []).toEqual([])
+  } finally {
+    await page.request.delete("/api/mail/connect")
+    await prisma.mailAccount.deleteMany({ where: { address: GAP } }).catch(() => {})
+    await prisma.user.updateMany({ where: { email: GAP }, data: { email: null } }).catch(() => {})
+  }
+})
+
 test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safari · Firefox)는 이 창 안의 단계 카드", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await login(page, "팀장")
