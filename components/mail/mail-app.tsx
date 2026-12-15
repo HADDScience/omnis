@@ -79,7 +79,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
 
   /**
    * 새 메일 가져오기 — 서버는 한 번에 조금씩 받고 남은 수를 알려 준다. 0 이 될 때까지 다시 부르며 목록을 그때그때 그린다.
-   * 한 요청은 SYNC_REQUEST_MS, 전체는 SYNC_TOTAL_MS 를 넘기면 멈추고 이유와 「다시 시도」 를 보여 준다(받은 것은 남는다).
+   * 한 요청이 SYNC_REQUEST_MS 를 넘기면 멈추고 이유와 「다시 시도」 를 보여 준다. 전체가 SYNC_TOTAL_MS 를 넘기면 조용히 멈춘다(다음에 잇는다).
    */
   const sync = useCallback(async () => {
     if (syncingRef.current) return
@@ -110,7 +110,8 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
         // 새로 받은 것이 없으면 목록을 다시 묻지 않는다
         if (data.added) await loadThreads()
         if (!remaining) break
-        if (Date.now() > until) throw new Error("메일이 많아 시간이 오래 걸립니다")
+        // 오래 받을 것(첫 가져오기 · 빈 UID 메우기)은 여기서 멈추고 다음에 열 때 잇는다 — 받은 데까지는 남고, 남은 것은 서버가 기억한다
+        if (Date.now() > until) break
       }
       setProgress(null)
     } catch (e) {
