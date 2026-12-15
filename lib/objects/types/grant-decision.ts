@@ -1,15 +1,17 @@
-// 국가과제 결정 — public.GrantDecision 에 기댄다. 쓰기는 기존 도구(add · update · remove_grant_decision)로만.
+// 수행과제 — public.GrantDecision 에 기댄다. 쓰기는 기존 도구(add · update · remove_grant_decision)로만.
+// 2026-12-15 정우창 결정: 이 유형은 선정 뒤 실제로 수행하는 과제(협약 · 수행 · 정산)를 담는다. 신청 · 선정 같은 사건은 연혁(record)으로 간다.
+// 표 · 맞춤 화면(/omnis/grants)은 그대로 — 바꾼 것은 유형 이름과 분류 · 라우팅이 읽는 설명뿐이다.
 import { defineType } from "../define"
 
 export const grantDecisionType = defineType({
   key: "grant_decision",
-  label: "국가과제",
-  labelPlural: "국가과제",
+  label: "수행과제",
+  labelPlural: "수행과제",
   storage: "table",
   backing: "public.GrantDecision",
   llmDescription:
-    "회사가 지원할지 정했거나 지원한 국가 · 지자체 과제 한 건과 그 상태(준비 → 제출 완료 → 선정됨 / 미선정 → 수행 중 → 완료, 어디서든 중단). 공고 자체는 grant_notice 유형이다.",
-  examples: [{ text: "지금 준비 중인 과제 뭐 있어?" }, { text: "선정된 과제 지원금 합계", note: "stage = selected · in_progress · completed" }],
+    "선정된 뒤 실제로 수행하는 정부 · 지자체 과제 한 건과 그 운영 — 협약, 수행 기간, 중간 · 최종 보고, 사업비 집행 · 정산, 완료. 공고 · 신청 · 선정 통보 · 미선정 같은 사건은 이 유형이 아니라 record(연혁·실적)다. 공고 자체는 grant_notice 유형이다.",
+  examples: [{ text: "지금 수행 중인 과제 뭐 있어?", note: "stage = in_progress" }, { text: "수행 중인 과제 협약일 · 종료일" }],
   visibilityPolicy: "inherit",
   fields: [
     { key: "title", label: "과제명", dataType: "text", frame: "title", column: "title", required: true, filterable: true },

@@ -163,6 +163,8 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
   let pool: string[] | null = null
   const logs: PieceLog[] = []
   const links: { taskId: string; primary: boolean; piece: Piece; p: number | null }[] = []
+  // record 로 고른 조각 글(첨부 설명 포함) — 값 채우기는 글 본문이 아니라 이것을 읽는다(사진만 있는 글도 record 로 갈 수 있게)
+  const recordTexts: string[] = []
 
   for (let k = 0; k < pieces.length; k++) {
     const pc = pieces[k]
@@ -230,6 +232,7 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
         const choice = r.answers.kind.choice
         // 값 채우기 · 관계 가리기 · 제안은 record 만 길이 있다(글마다 처리 C2 와 같은 pipeline). 그 밖의 유형은 제안 틀이 없어 기록만
         log.kind = { choice, p: r.answers.kind.probabilities[choice] ?? null, outcome: choice === "record" ? "record_pipeline" : choice === "X" ? "card" : "no_proposal_type" }
+        if (choice === "record") recordTexts.push(pc.text)
       } catch (err) {
         log.error = err instanceof JevError ? err.message : "유형 고르기 실패"
       }
@@ -259,7 +262,7 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
   let record: { outcomes: Record<string, number>; created?: number } | null = null
   if (target && write && logs.some((l) => l.kind?.choice === "record")) {
     try {
-      record = await recordPipeline(msg.id, msg.createdAt, env, now)
+      record = await recordPipeline({ id: msg.id, at: msg.createdAt, author, roomId: msg.roomId, taskId: msg.taskId }, recordTexts.join("\n"), env, now)
     } catch (err) {
       console.error("[route] 지식 제안 실패", { messageId: msg.id, err })
     }
@@ -296,19 +299,44 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
   return out
 }
 
-/** record 하나 — loadClassifyInput(이 글만) → classify(on, 관계 가리기 Jev) → applyActions(제안 · 근거 · 자동 승인 규칙 그대로) */
-async function recordPipeline(messageId: string, at: Date, env: Record<string, string | undefined>, now: Date) {
+/** record 로 고른 조각 — 값 채우기 · 관계 가리기까지(제안은 만들지 않는다). 건식 스크립트도 이것을 부른다 */
+export interface RecordMsg {
+  id: string
+  at: Date
+  author: string
+  roomId: string
+  taskId: string | null
+}
+
+/**
+ * record 하나 — loadClassifyInput(이 글 하나, 본문 대신 record 로 고른 조각 글) → classify(on, 관계 가리기 Jev).
+ * 조각 글에는 첨부 설명이 들어 있다 — 사진만 있는 글(빈 본문)도 값 채우기가 읽을 것이 있다
+ */
+export async function recordClassify(m: RecordMsg, text: string, env: Record<string, string | undefined>, now: Date, db: Db = prisma) {
   const { classify } = await import("./pipeline")
   const { loadClassifyInput } = await import("./source")
-  const { applyActions } = await import("./store")
   const { geminiCaller } = await import("./index")
   const { loadRelatePool, recordedJev } = await import("../collect")
   const { gatewayJev } = await import("../collect/jev")
   const cfg = { ...classifyConfig(env), mode: "on" as const }
-  const input = await loadClassifyInput(prisma, { since: at, until: new Date(at.getTime() + 1), now, lookbackDays: cfg.lookbackDays, sources: cfg.sources, onlyIds: [messageId] })
-  if (!input.msgs.length) return { outcomes: {} }
-  const res = await classify({ ...input, seen: new Set() }, cfg, geminiCaller(cfg, COLLECT_FEATURE), { mode: "on", now, relatePool: await loadRelatePool(now), relateJev: recordedJev(gatewayJev()) })
-  const applied = await applyActions(res, routeRunId(messageId))
+  if (!text.trim()) return null
+  const [room, task] = await Promise.all([
+    db.chatRoom.findUnique({ where: { id: m.roomId }, select: { id: true, kind: true } }),
+    m.taskId ? db.task.findUnique({ where: { id: m.taskId }, select: { name: true } }) : null,
+  ])
+  if (!room) return null
+  const msgs = [{ id: m.id, at: m.at, author: m.author, content: text, task: task?.name ?? null, room }]
+  const input = await loadClassifyInput(db, { since: m.at, until: new Date(m.at.getTime() + 1), now, lookbackDays: cfg.lookbackDays, sources: cfg.sources, msgs })
+  if (!input.msgs.length) return null
+  return classify({ ...input, seen: new Set() }, cfg, geminiCaller(cfg, COLLECT_FEATURE), { mode: "on", now, relatePool: await loadRelatePool(now), relateJev: recordedJev(gatewayJev()) })
+}
+
+/** record 하나 — recordClassify → applyActions(제안 · 근거 · 자동 승인 규칙 그대로) */
+async function recordPipeline(m: RecordMsg, text: string, env: Record<string, string | undefined>, now: Date) {
+  const { applyActions } = await import("./store")
+  const res = await recordClassify(m, text, env, now)
+  if (!res) return { outcomes: {} }
+  const applied = await applyActions(res, routeRunId(m.id))
   return { outcomes: res.outcomes as Record<string, number>, created: applied.created }
 }
 
