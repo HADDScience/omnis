@@ -803,6 +803,8 @@ def run_import(key, csv_path, args, data_dir=None):
         cmd += ["--media", str(media), "--media-room", key, "--media-names-only"]
     if args.target == "prod":
         cmd += ["--target", "prod"]
+    if getattr(args, "insert_only", False):
+        cmd += ["--insert-only"]
     if data_dir:
         cmd += ["--dry"]
     log("이식:", " ".join(cmd[3:]))
@@ -894,6 +896,7 @@ def main():
     ap.add_argument("--target", choices=["local", "prod"], default="local")
     ap.add_argument("--when-idle", type=float, default=0, metavar="분")
     ap.add_argument("--no-import", action="store_true")
+    ap.add_argument("--insert-only", action="store_true", help="넣기만 — 대화 · 사진 · 파일만 옴니스 채팅에 넣는다(분류 · 구조화 · 사진 설명 · 카드 다듬기 건너뜀). import-config.json 의 insertOnly 와 같다")
     ap.add_argument("--dry", action="store_true", help="이식은 임시 폴더에서 건식으로만. 카톡에서 받는 것은 그대로 한다")
     ap.add_argument("--from-csv", metavar="DIR", help="카톡을 건드리지 않고 이 폴더의 CSV 로 건식만")
     ap.add_argument("--rebase", action="store_true", help="받지 않고 기준점만 지금으로 다시 잡는다")

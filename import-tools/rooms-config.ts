@@ -51,6 +51,8 @@ export interface ImportConfig {
   externals: Record<string, ExternalDef>
   me?: string
   syncFolder?: string
+  /** 넣기만 — 대화 · 사진 · 파일을 옴니스 채팅에 넣고 끝낸다(분류 · 구조화 · 카드 다듬기 · 사진 설명을 건너뛴다). 없으면 false(지금 동작) */
+  insertOnly?: boolean
 }
 
 export const EMPTY_CONFIG: ImportConfig = { rooms: {}, speakers: {}, externals: {} }
@@ -76,7 +78,8 @@ export function parseImportConfig(raw: unknown): ImportConfig {
     if (e.id !== undefined && !/^ext-[0-9a-z]+$/.test(e.id)) throw new Error(`외부 발화자 ${key}: id 는 ext-로 시작한다`)
     if (speakers[key]) throw new Error(`${key}: 계정(speakers)과 외부 발화자(externals)에 함께 있다`)
   }
-  return { rooms, speakers, externals, me: c.me, syncFolder: c.syncFolder }
+  if (c.insertOnly !== undefined && typeof c.insertOnly !== "boolean") throw new Error("insertOnly 는 true · false")
+  return { rooms, speakers, externals, me: c.me, syncFolder: c.syncFolder, insertOnly: c.insertOnly === true }
 }
 
 // ─── 표시명 → 옴니스 이름 ───────────────────────────

@@ -14,6 +14,9 @@ npm run kakao -- <csv...> --target prod      # 프로덕션(Neon). 먼저 로컬
 옵션: `--no-structure` (카드 안 만듦) · `--no-embed` (색인 안 함) · `--workers N` (분류 동시 수, 기본 4) ·
 `--classify-model` (기본 sonnet) · `--structure-model` (기본 opus)
 
+**넣기만** `--insert-only` (또는 `import-config.json` 의 `"insertOnly": true`) — 메시지 · 첨부 · 임베딩만 하고 분류(2) · 구조화(4) · 사진 설명(6) · 카드 다듬기(7)를 건너뛴다.
+업무 · 지식 판단은 옴니스 앱의 글마다 처리(방별 시간 순서로 하나씩, `lib/objects/collect/backlog.ts`)가 맡는다. 기본은 꺼져 있다(지금 동작 그대로). `kakao-sync.py --insert-only` 도 그대로 넘긴다.
+
 ## 계속 받기 — `kakao-sync.py`
 
 카톡 Mac 앱을 조작해 CSV 내보내기와 새 사진 · 파일 받기를 하고 `kakao.ts` 를 부른다. 사람 손이 필요 없다. 자동 실행은 넣지 않았다 — 사람이 돌린다.

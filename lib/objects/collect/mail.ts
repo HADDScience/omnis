@@ -155,6 +155,13 @@ export async function withMailCollect<T extends { added: number }>(
  */
 export async function collectMailAfterSync(userId: string, before: { startedAt: Date; folders: string[] }, run: (id: string, deps: { deadline: number }) => Promise<MailCollectOut> = collectMail): Promise<void> {
   const stop = Date.now() + AFTER_LIMIT_MS
+  // 한 사람의 메일은 한 실행만 — 두 가져오기가 겹치면 뒤 것은 돌아가고, 남은 메일은 다음 가져오기가 받는다
+  const { mailLockId, releaseLock, takeLock } = await import("./backlog")
+  const lockId = mailLockId(userId)
+  if (!(await takeLock(lockId, new Date()).catch(() => false))) {
+    console.info("[collect:mail] 다른 처리가 도는 중 — 다음 가져오기에")
+    return
+  }
   try {
     const now = new Date()
     const rows = await prisma.mailMessage.findMany({
@@ -175,5 +182,7 @@ export async function collectMailAfterSync(userId: string, before: { startedAt: 
     }
   } catch (err) {
     console.error("[collect:mail] 가져오기 뒤 처리 실패", err instanceof Error ? err.name : "error")
+  } finally {
+    await releaseLock(lockId)
   }
 }

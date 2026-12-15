@@ -7,6 +7,7 @@
 // 새벽 분류는 끄지 않는다. 글마다 처리가 본 글은 같은 실행 기록(classify.run)의 seen 에 남아 새벽 분류가 건너뛴다.
 // 놓친 글 — 시스템 상한을 넘은 달의 글, 40초를 넘긴 글, 잠금 뒤 멈춘 글, 큐로 보낸 옴니스 글 — 은 새벽 분류가 받는다.
 import { prisma } from "@/lib/db"
+import { runAfterResponse } from "@/lib/after-response"
 import { classifySpend, loadBudget } from "@/lib/ai-budget"
 import { COLLECT_FEATURE, collectBudgetOpen } from "@/lib/ai-budget-rules"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
@@ -225,12 +226,29 @@ export function recordedJev(call: JevCall): JevCall {
   }
 }
 
+/** 글 쓰기 뒤 처리의 기한 — 글 쓰기 라우트 수명(60초) 안. 한 글(최대 40초)이 겨우 들어간다 */
+export const AFTER_POST_MS = 55_000
+
+/** 그 글이 있는 방의 차례를 돈다(./backlog.ts collectRoom) — 앞에 밀린 글이 있으면 그 글부터 */
+async function collectRoomOf(messageId: string): Promise<unknown> {
+  const msg = await prisma.chatMessage.findUnique({ where: { id: messageId }, select: { roomId: true } })
+  if (!msg) return null
+  const { collectRoom } = await import("./backlog")
+  return collectRoom(msg.roomId, { deadline: Date.now() + AFTER_POST_MS })
+}
+
 /**
- * 라우트용 — off 면 아무것도 하지 않고, 오류는 기록만 한다.
+ * 수집 입구 — 글 쓰기 길(lib/chat-post · lib/chat-people · 업무 만들기 · 옴니스 질문)이 저장 뒤에 부른다.
+ * off 면 아무것도 하지 않고, 오류는 기록만 한다. 원천 밖 방이면 collectRoom 이 잠금 없이 돌아간다.
  * 스위치는 collectOn 과 같은 곳(Global Config → 환경변수 → 기본값)에서 읽는다. 환경변수만 보면 Global Config 의 dry 가 먹지 않는다(12/4~12/15 운영에서 한 번도 안 돈 까닭).
  * run 은 시험용
  */
-export async function collectAfterPost(messageId: string, run: (id: string) => Promise<unknown> = collectMessage): Promise<void> {
+export async function collectAfterPost(messageId: string, run: (id: string) => Promise<unknown> = collectRoomOf): Promise<void> {
   if (!(await collectOn())) return
-  await run(messageId).catch((err) => console.error("[collect] 글마다 처리 실패", { messageId, err }))
+  await run(messageId).catch((err) => console.error("[collect] 글마다 처리 실패", { messageId, err: err instanceof Error ? err.name : "error" }))
+}
+
+/** 응답 뒤로 넘긴다 — 글 쓰기 함수 안에서 부른다(요청 밖이면 그 자리에서 돌리고 기다리지 않는다) */
+export function queueCollect(messageId: string): void {
+  runAfterResponse("collect", () => collectAfterPost(messageId))
 }

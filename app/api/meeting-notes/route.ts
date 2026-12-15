@@ -5,7 +5,6 @@ import { auth } from "@/lib/auth"
 import { runTaskRebuild } from "@/lib/chat-post"
 import { createMeetingNote } from "@/lib/meeting-notes"
 import { CreateMeetingNoteSchema } from "@/lib/schemas/meeting-note"
-import { collectAfterPost, collectOn } from "@/lib/objects/collect"
 
 export async function POST(req: NextRequest) {
   const session = await auth()
@@ -20,7 +19,6 @@ export async function POST(req: NextRequest) {
   // 업무 스레드에 쓴 회의록은 채팅 글과 같이 응답 뒤에 업무 카드를 다시 정리한다
   const rebuild = result.rebuild
   if (rebuild) after(() => runTaskRebuild(rebuild))
-  // 글마다 처리(옴니스 코어 C2) — 전사방 글만, OMNIS_COLLECT 가 off(기본)면 아무것도 걸지 않는다(채팅 글 API 와 같다)
-  if (result.company && (await collectOn())) after(() => collectAfterPost(result.messageId))
+  // 글마다 처리(수집 입구)는 글을 쓰는 postChatMessage · postPeopleMessage 안에서 건다
   return NextResponse.json({ id: result.noteId, messageId: result.messageId }, { status: 201 })
 }

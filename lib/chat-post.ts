@@ -24,6 +24,9 @@ import { queueChatPush, type ChatPushRoom } from "@/lib/chat-push"
 import { describePhotosSafe } from "@/lib/photo-describe"
 import { PUBLIC_FILE_WHERE } from "@/lib/file-access"
 import { completionPatch } from "@/lib/task-completion"
+import { queueCollect } from "@/lib/objects/collect"
+import { rebuildPaused } from "@/lib/objects/collect/config"
+import { flag } from "@/lib/flags"
 
 export interface PostMessageInput {
   user: { id: string; name: string }
@@ -204,6 +207,9 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
   if (fileIds && fileIds.length > 0) describePhotosSafe(fileIds, user.id)
 
 
+  // 수집 입구 — 업무 연결까지 끝난 뒤 응답 뒤에 방 차례로 처리한다(lib/objects/collect/backlog.ts). off 면 아무것도 하지 않는다
+  queueCollect(message.id)
+
   return { message: updatedMessage, taskUpdate, rebuild }
 }
 
@@ -218,6 +224,11 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
   let outcome = "none"
 
   try {
+    // 수집이 on 이고 TASK_REBUILD_ON_COLLECT 가 off 면 재구성을 쉰다 — 글은 업무에 이미 이어져 있고, 업무 반영은 수집(제안)이 맡는다
+    if (rebuildPaused(await flag("OMNIS_COLLECT"), await flag("TASK_REBUILD_ON_COLLECT"))) {
+      outcome = "paused_collect_on"
+      return null
+    }
     const task = await prisma.task.findUnique({ where: { id: job.taskId }, select: taskSelect })
     if (!task) {
       outcome = "task_missing"

@@ -38,6 +38,7 @@ import {
 import { migrateContent } from "@/lib/omnis-types"
 import { askOmnis, buildCrmOverview, SOURCE_LABEL } from "@/lib/omnis-ask"
 import { postChatMessage } from "@/lib/chat-post"
+import { queueCollect } from "@/lib/objects/collect"
 import {
   listWeeklyReports,
   updateWeeklyReport,
@@ -3091,6 +3092,8 @@ export async function runTool(
       })
       await persistMentions(raw.id, instruction).catch(() => {})
       await persistMentions(card.id, `#${task.slug}`).catch(() => {})
+      // 수집 입구 — 업무 지시 원문도 채팅 글이다
+      queueCollect(raw.id)
       await syncEmbeddingsSafe("TASK", task.id, caller.userId)
 
       return {

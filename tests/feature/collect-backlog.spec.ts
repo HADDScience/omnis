@@ -24,7 +24,8 @@ test.describe("글마다 처리 — 밀린 글(카톡 이식)", () => {
   }
   const run = (...extra: string[]) => helper("backlog", "--tag", tag, "--ids", Object.values(ids).join(","), ...extra)
   const runIds = () => Object.values(ids).map((id) => `collect-${id}`)
-  const cleanState = () => prisma.activityLog.deleteMany({ where: { id: { in: ["collect.backlog.state", "collect.backlog.lock"] } } })
+  let roomId = ""
+  const cleanState = () => prisma.activityLog.deleteMany({ where: { id: { in: [`collect.order.state.${roomId}`, `collect.order.lock.${roomId}`] } } })
 
   test.beforeAll(async () => {
     const [room, author, task] = await Promise.all([
@@ -33,6 +34,7 @@ test.describe("글마다 처리 — 밀린 글(카톡 이식)", () => {
       prisma.task.findFirstOrThrow({ select: { id: true } }),
     ])
     taskId = task.id
+    roomId = room.id
     const now = Date.now()
     const mk = async (k: string, content: string, ago: number, kakao = true, withTask = false) =>
       (ids[k] = (
@@ -90,7 +92,7 @@ test.describe("글마다 처리 — 밀린 글(카톡 이식)", () => {
     const again = run("--times", "2").outs
     expect(again.reduce((n, o) => n + o.done, 0)).toBe(0)
     expect(await prisma.activityLog.count({ where: { id: { in: runIds() } } })).toBe(3)
-    expect(await prisma.activityLog.count({ where: { id: "collect.backlog.lock" } })).toBe(0)
+    expect(await prisma.activityLog.count({ where: { id: `collect.order.lock.${roomId}` } })).toBe(0)
   })
 
   test("OMNIS_COLLECT 가 on 이어도 이식 글은 dry — 제안 · 근거를 만들지 않는다", async () => {
@@ -108,5 +110,32 @@ test.describe("글마다 처리 — 밀린 글(카톡 이식)", () => {
     expect(log.entityId).toBe("dry")
     expect((log.metadata as { applied: unknown }).applied).toBeNull()
     expect(await prisma.evidence.count({ where: { sourceId: ids.onMode } })).toBe(0)
+  })
+  test("방 차례 — 몰려 들어와 같은 때 여러 번 불러도 한 실행이 글 시각 순서대로 하나씩", async () => {
+    const author = await prisma.user.findFirstOrThrow({ where: { name: "사원1" }, select: { id: true } })
+    const now = Date.now()
+    const burst: string[] = []
+    // 늦게 만든 글이 앞 시각 — 3분 사이에 다섯 글이 몰렸다
+    for (const [k, ago] of [["b3", 60_000], ["b1", 180_000], ["b5", 10_000], ["b2", 120_000], ["b4", 30_000]] as const) {
+      ids[k] = (
+        await prisma.chatMessage.create({
+          data: { roomId, authorId: author.id, content: `시험 포럼 준비 ${k} 공유드립니다 ${tag}`, createdAt: new Date(now - ago), sourceId: `kakao:e2e-${tag}-${k}` },
+          select: { id: true },
+        })
+      ).id
+      burst.push(ids[k])
+    }
+    const outs = (JSON.parse(
+      execFileSync("npx", ["tsx", "tests/feature/_collect-run.ts", "room", "--tag", tag, "--room", roomId, "--ids", burst.join(","), "--times", "3", "--delay", "300"], { encoding: "utf8", env: process.env }).trim().split("\n").at(-1)!
+    ) as { outs: { skipped: string | null; done: number; order: string[] }[] }).outs
+    const worked = outs.filter((o) => o.done > 0)
+    expect(worked.length).toBe(1)
+    expect(outs.filter((o) => o.skipped === "다른 실행이 도는 중").length).toBe(2)
+    expect(worked[0].order).toEqual([ids.b1, ids.b2, ids.b3, ids.b4, ids.b5])
+    // 실행 기록도 그 순서로 — 뒤 글은 앞 글이 처리된 뒤에 앞 글을 맥락으로 본다
+    const logs = await prisma.activityLog.findMany({ where: { id: { in: burst.map((id) => `collect-${id}`) } }, orderBy: { createdAt: "asc" }, select: { id: true, metadata: true } })
+    expect(logs.map((l) => l.id)).toEqual(["b1", "b2", "b3", "b4", "b5"].map((k) => `collect-${ids[k]}`))
+    expect(((logs[4].metadata as { context?: string[] }).context ?? []).length).toBeGreaterThan(0)
+    expect(await prisma.activityLog.count({ where: { id: `collect.order.lock.${roomId}` } })).toBe(0)
   })
 })
