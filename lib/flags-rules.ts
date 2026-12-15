@@ -60,8 +60,11 @@ export const FLAG_DEFS: readonly FlagDef[] = [
       return s === "off" || s === "gemini" ? s : "jev"
     },
   },
-  // 글마다 처리 감시 — 하루 동안 원천(채팅 · 메일 · 카톡)별 실행 기록이 0건이면 collect.watch.users 에게 옴니스 알림 한 번(새벽 크론)
+  // 글마다 처리 감시 — 하루 동안 원천(채팅 · 메일)별 실행 기록이 0건이면 collect.watch.users 에게 옴니스 알림 한 번(새벽 크론)
   { key: "OMNIS_COLLECT_WATCH", label: "글마다 처리 — 0건 감시", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
+  // 「#업무 글 → 카드 재구성」 임시 경로(lib/chat-post runTaskRebuild). 글마다 처리가 on 일 때만 끌 수 있다 — dry · off 면 값과 상관없이 돈다.
+  // 기본 keep(지금 동작 그대로). 수집이 업무 연결 · 제안을 맡게 되면 off
+  { key: "TASK_REBUILD_ON_COLLECT", label: "수집 on 때 #업무 카드 재구성", values: ["keep", "off"], fallback: "keep", valueLabels: { keep: "그대로 돈다", off: "끈다" } },
   // 없으면 auto(채택률로 정한다) — 지금 동작. off · on 만 강제
   { key: "CARD_AUTO_APPLY", label: "카드 제안 자동 반영", values: ["auto", "on", "off"], fallback: "auto", valueLabels: { auto: "채택률로", on: "늘 자동", off: "늘 확인" } },
 ]

@@ -11,7 +11,7 @@ import { classifySpend, loadBudget } from "../../lib/ai-budget"
 import { userDailyLimit } from "../../lib/ai-budget-rules"
 import { collectMessage } from "../../lib/objects/collect"
 import { collectMail, collectMailAfterSync } from "../../lib/objects/collect/mail"
-import { collectBacklog } from "../../lib/objects/collect/backlog"
+import { collectBacklog, collectRoom } from "../../lib/objects/collect/backlog"
 import type { Caller } from "../../lib/objects/classify/pipeline"
 import { loadClassifyInput } from "../../lib/objects/classify/source"
 
@@ -60,6 +60,26 @@ async function main() {
     const outs = await Promise.all(
       Array.from({ length: times }, () =>
         collectBacklog({ deadline: Date.now() + 120_000, env: benv, onlyIds, run: (id, deadline) => collectMessage(id, { caller: fake(arg("--tag")!), env: benv, skipBudget: true, deadline }) })
+      )
+    )
+    console.log(JSON.stringify({ outs }))
+  } else if (process.argv[2] === "room") {
+    // 방 차례 — 글 쓰기 뒤 처리와 같은 길(collectRoom). --times 만큼 같은 때 부른다(몰려 들어온 글). 글마다 --delay 밀리초 기다려 겹치게 한다
+    const benv = { ...env, OMNIS_COLLECT: arg("--mode") ?? "dry", OMNIS_COLLECT_RELATE: "off" }
+    const times = Number(arg("--times") ?? 1)
+    const delay = Number(arg("--delay") ?? 0)
+    const onlyIds = arg("--ids")!.split(",")
+    const outs = await Promise.all(
+      Array.from({ length: times }, () =>
+        collectRoom(arg("--room")!, {
+          deadline: Date.now() + 120_000,
+          env: benv,
+          onlyIds,
+          run: async (id, deadline) => {
+            await new Promise((r) => setTimeout(r, delay))
+            return collectMessage(id, { caller: fake(arg("--tag")!), env: benv, skipBudget: true, deadline })
+          },
+        })
       )
     )
     console.log(JSON.stringify({ outs }))

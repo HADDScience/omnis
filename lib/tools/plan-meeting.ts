@@ -206,10 +206,6 @@ export const planCreateMeetingNote: Planner = async (args, caller: Caller) => {
         const { runTaskRebuild } = await import("@/lib/chat-post")
         await runTaskRebuild(r.rebuild).catch((e) => console.error("[create_meeting_note] 업무 정리 실패", e))
       }
-      if (r.company) {
-        const { collectAfterPost, collectOn } = await import("@/lib/objects/collect")
-        if (await collectOn()) await collectAfterPost(r.messageId).catch(() => {})
-      }
       return {
         ok: true,
         id: r.noteId,

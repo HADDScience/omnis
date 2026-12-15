@@ -7,6 +7,9 @@
 //   npm run kakao -- <csv...> --dry                          쓰지 않고 무엇을 할지만 본다
 //   npm run kakao -- <csv...> --target prod                  프로덕션(Neon)에 적용
 //   npm run kakao -- <csv...> --no-refine                    카드 다듬기(무관한 글 떼기 · 제목에 대상)를 건너뛴다
+//   npm run kakao -- <csv...> --insert-only                  넣기만 — 메시지 · 첨부 · 임베딩만. 분류 · 구조화 · 사진 설명 · 카드 다듬기를 건너뛴다
+//                                                           (import-config.json 의 "insertOnly": true 와 같다. 기본은 지금 동작 그대로)
+//   넣기만일 때 옴니스 쪽 처리(글마다 처리 · 순서 맞추기)는 앱이 맡는다 — 이식 글도 원천은 채팅 글이다
 //
 // 단계: 수집 → 분류(Claude 병렬) → 메시지 → 구조화(Claude 순차) → 첨부 → 사진 설명(Codex·Claude 구독) → 카드 다듬기(Gemini) → 임베딩
 // 모든 단계가 멱등이다. 같은 CSV 를 두 번 주면 두 번째는 아무것도 하지 않는다.
@@ -19,12 +22,12 @@ import { pointAtProd } from "./prod-env"
 
 interface Args {
   csv: string[]; mobile: { path: string; room: string }[]; media: string | null; mediaRoom: string | null; mediaNamesOnly: boolean; dry: boolean; target: "local" | "prod"
-  autoRooms: boolean; noEmbed: boolean; noStructure: boolean; noRefine: boolean; workers: number; classifyModel: string; structureModel: string
+  autoRooms: boolean; noEmbed: boolean; noStructure: boolean; noRefine: boolean; insertOnly: boolean; workers: number; classifyModel: string; structureModel: string
 }
 
 function parseArgs(argv: string[]): Args {
   const a: Args = {
-    csv: [], mobile: [], media: null, mediaRoom: null, mediaNamesOnly: false, dry: false, autoRooms: false, target: "local", noEmbed: false, noStructure: false, noRefine: false,
+    csv: [], mobile: [], media: null, mediaRoom: null, mediaNamesOnly: false, dry: false, autoRooms: false, target: "local", noEmbed: false, noStructure: false, noRefine: false, insertOnly: false,
     workers: 4, classifyModel: "sonnet", structureModel: "opus",
   }
   for (let i = 0; i < argv.length; i++) {
@@ -40,6 +43,7 @@ function parseArgs(argv: string[]): Args {
     else if (v === "--no-embed") a.noEmbed = true
     else if (v === "--no-structure") a.noStructure = true
     else if (v === "--no-refine") a.noRefine = true
+    else if (v === "--insert-only") a.insertOnly = true
     else if (v === "--workers") a.workers = Number(argv[++i]) || 4
     else if (v === "--classify-model") a.classifyModel = argv[++i]
     else if (v === "--structure-model") a.structureModel = argv[++i]
@@ -65,7 +69,10 @@ async function main() {
   console.log(`대상 DB: ${args.target === "prod" ? "🔴 프로덕션" : "로컬"} ${where}${args.dry ? "  (--dry: 쓰지 않음)" : ""}\n`)
 
   // 환경변수를 정한 뒤에 불러야 Prisma 가 그 주소로 붙는다.
-  const { prisma } = await import("./kakao-common")
+  const { prisma, IMPORT_CONFIG } = await import("./kakao-common")
+  // 넣기만 — 옵션이나 import-config.json 의 insertOnly. 둘 다 없으면 지금 동작 그대로
+  const insertOnly = args.insertOnly || IMPORT_CONFIG.insertOnly === true
+  if (insertOnly) console.log("넣기만 — 메시지 · 첨부 · 임베딩만 한다(분류 · 구조화 · 사진 설명 · 카드 다듬기 건너뜀)\n")
   const { registerAutoRooms } = await import("./steps/auto-rooms")
   const { ingest } = await import("./steps/ingest")
   const { classify } = await import("./steps/classify")
@@ -99,15 +106,18 @@ async function main() {
   const { sessions, rooms } = ingest(args.csv, args.mobile)
 
   step(2, "분류 — 업무 / 정보공유 / 잡담 / 빈껍데기")
-  const c = await classify(sessions, { model: args.classifyModel, workers: args.workers, dry: args.dry })
+  const c = insertOnly
+    ? (console.log("  넣기만이라 건너뜀"), { classified: 0, failed: [] as string[] })
+    : await classify(sessions, { model: args.classifyModel, workers: args.workers, dry: args.dry })
 
   step(3, "메시지 — 옴니스 채팅으로")
   const imported = await importMessages(sessions, { dry: args.dry })
 
   step(4, "구조화 — 업무 카드")
-  if (args.noStructure) console.log("  --no-structure 로 건너뜀")
+  if (insertOnly) console.log("  넣기만이라 건너뜀")
+  else if (args.noStructure) console.log("  --no-structure 로 건너뜀")
   else if (c.failed.length > 0 && !args.dry) console.log(`  분류 실패 ${c.failed.length}세션은 이번 라운드에 안 들어간다`)
-  const s = args.noStructure ? { created: 0, failedRounds: 0, attached: [] } : await structure(sessions, { model: args.structureModel, dry: args.dry })
+  const s = args.noStructure || insertOnly ? { created: 0, failedRounds: 0, attached: [] } : await structure(sessions, { model: args.structureModel, dry: args.dry })
 
   step(5, "첨부 — 실물 파일 붙이기")
   const mediaRoom = args.mediaRoom ?? [...rooms.keys()][0]
@@ -116,10 +126,14 @@ async function main() {
   if (!args.media) console.log("  --media 가 없어 건너뜀 (카톡 채팅방 서랍에서 저장한 폴더를 주면 붙는다)")
 
   step(6, "사진 설명 — Codex·Claude 구독")
-  const photos = await describeImportedPhotos(args.csv, { dry: args.dry, workers: args.workers })
+  const photos = insertOnly
+    ? (console.log("  넣기만이라 건너뜀"), { ids: [] as string[], left: 0 })
+    : await describeImportedPhotos(args.csv, { dry: args.dry, workers: args.workers })
 
   step(7, "카드 다듬기 — 무관한 글 떼기 · 제목에 대상 넣기")
-  const refine = args.noRefine
+  const refine = insertOnly
+    ? (console.log("  넣기만이라 건너뜀"), null)
+    : args.noRefine
     ? (console.log("  --no-refine 로 건너뜀"), null)
     : await refineCards(s.attached, { dry: args.dry })
 
@@ -137,6 +151,7 @@ async function main() {
   // kakao-sync.py 의 실행 보고가 읽는다. leftover 가 하나라도 있으면 CSV 가 그대로여도 다음 실행에서 다시 돌린다
   console.log("@@kakao-report " + JSON.stringify({
     inserted: imported.inserted, pending: imported.pending,
+    insertOnly,
     newRoom: registered.some((r) => r.newRoom),
     newExternals: registered.flatMap((r) => r.newExternals),
     newMembers: registered.flatMap((r) => r.newMembers),

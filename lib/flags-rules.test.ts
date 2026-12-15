@@ -10,7 +10,7 @@ const def = (k: string) => flagDef(k)!
 
 test("저장값도 환경변수도 없으면 지금 동작 그대로 — 넷은 off, 읽는 곳은 company, 카드 자동 반영은 auto", () => {
   const got = Object.fromEntries(FLAG_DEFS.map((d) => [d.key, resolveFlag(d, undefined, {}).value]))
-  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", OMNIS_COLLECT_RELATE: "jev", OMNIS_COLLECT_WATCH: "off", CARD_AUTO_APPLY: "auto" })
+  assert.deepEqual(got, { OMNIS_PROACTIVE: "off", OMNIS_CLASSIFY: "off", OMNIS_CLASSIFY_SOURCES: "company", OMNIS_COLLECT: "off", OMNIS_COLLECT_RELATE: "jev", OMNIS_COLLECT_WATCH: "off", TASK_REBUILD_ON_COLLECT: "keep", CARD_AUTO_APPLY: "auto" })
   for (const d of FLAG_DEFS) assert.equal(resolveFlag(d, undefined, {}).source, "default")
 })
 

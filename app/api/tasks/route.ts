@@ -383,6 +383,9 @@ export async function POST(req: NextRequest) {
     const { persistMentions } = await import("@/lib/mentions")
     await persistMentions(raw.id, rawCommand).catch(() => {})
     await persistMentions(card.id, `#${task.slug}`).catch(() => {})
+    // 수집 입구 — 업무 지시 원문도 채팅 글이다
+    const { queueCollect } = await import("@/lib/objects/collect")
+    queueCollect(raw.id)
   }
 
   await syncEmbeddingsSafe("TASK", task.id, session.user.id)

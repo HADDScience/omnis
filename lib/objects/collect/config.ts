@@ -10,6 +10,14 @@ export function collectMode(v: string | undefined): CollectMode {
   return s === "dry" || s === "on" ? s : "off"
 }
 
+/**
+ * 「#업무 글 → 카드 재구성」(runTaskRebuild)을 쉬는가 — 글마다 처리가 on 이고 스위치가 off 일 때만.
+ * dry · off 동안에는 수집이 아무것도 반영하지 않으므로 재구성을 끄면 업무 카드가 멈춘다 — 그래서 늘 돈다
+ */
+export function rebuildPaused(collect: string | undefined, rebuildSwitch: string | undefined): boolean {
+  return collectMode(collect) === "on" && (rebuildSwitch ?? "").trim().toLowerCase() === "off"
+}
+
 /** 글 쓰기 라우트는 60초 안에 끝나야 한다 — 40초를 넘기면 그 글을 「안 본 글」로 남겨 새벽 분류가 받는다 */
 export const COLLECT_LIMIT_MS = 40_000
 

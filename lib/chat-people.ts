@@ -17,6 +17,7 @@ import type { PeopleRoomView } from "@/lib/chat-people-rules"
 import { defaultGroupName, dmKeyOf, renameNotice, isSelfDmKey, mentionedMembers, peopleRoomTitle, planPeopleRoom, SELF_ROOM_TITLE, selfDmKeyOf } from "@/lib/chat-people-rules"
 import { ACTIVE_MEMBER_WHERE, isActiveMember } from "@/lib/active-members"
 import { postNotice, syncSessionMembers } from "@/lib/omnis-mention-notice"
+import { queueCollect } from "@/lib/objects/collect"
 
 export type PeopleResult<T> = { ok: true; value: T } | { ok: false; status: number; error: string }
 const fail = (status: number, error: string) => ({ ok: false as const, status, error })
@@ -310,5 +311,7 @@ export async function postPeopleMessage(
       ),
     )
   }
+  // 수집 입구 — 모든 채팅 글이 들어간다. 원천 밖 방(1:1 · 단톡)은 거르기에서 빠진다(lib/objects/collect/backlog.ts)
+  queueCollect(message.id)
   return { ok: true, message }
 }
