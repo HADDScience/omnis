@@ -60,9 +60,6 @@ export const FLAG_DEFS: readonly FlagDef[] = [
       return s === "off" || s === "gemini" ? s : "jev"
     },
   },
-  // 글마다 처리의 카톡 원천(2026-12-15 정우창) — 이식으로 들어온 전사방 글을 시간 순서로 하나씩(/api/cron/collect-kakao). 기록만(dry).
-  // on 이 없다: 카톡 글은 이식 구조화(업무 카드 연결)와 겹쳐, 어느 쪽이 반영할지는 정우창이 나중에 정한다. OMNIS_COLLECT 가 off 면 이것도 돌지 않는다
-  { key: "OMNIS_COLLECT_KAKAO", label: "글마다 처리 — 카톡 이식 글", values: ["off", "dry"], fallback: "off", valueLabels: { off: "끔", dry: "기록만" } },
   // 글마다 처리 감시 — 하루 동안 원천(채팅 · 메일 · 카톡)별 실행 기록이 0건이면 collect.watch.users 에게 옴니스 알림 한 번(새벽 크론)
   { key: "OMNIS_COLLECT_WATCH", label: "글마다 처리 — 0건 감시", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
   // 없으면 auto(채택률로 정한다) — 지금 동작. off · on 만 강제

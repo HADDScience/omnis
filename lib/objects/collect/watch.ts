@@ -1,5 +1,5 @@
 // 글마다 처리 0건 감시(2026-12-15, 지휘 세션 제안 · 작게) — 새벽 크론에서 하루 한 번.
-// 켜져 있는 원천(채팅 · 메일 · 카톡)별로 지난 24시간 실행 기록을 세어, 0건이 된 원천이 있으면 collect.watch.users 에게 옴니스 알림 한 번.
+// 켜져 있는 원천(채팅 · 메일)별로 — 카톡 이식 글은 채팅에 든다 — 지난 24시간 실행 기록을 세어, 0건이 된 원천이 있으면 collect.watch.users 에게 옴니스 알림 한 번.
 // 0건이 이어지는 동안은 다시 알리지 않는다. 스위치 OMNIS_COLLECT_WATCH(기본 off). 알림에 글 · 메일 내용은 없다
 import { prisma } from "@/lib/db"
 import { kstDayKey } from "@/lib/ai-budget-rules"
@@ -8,7 +8,6 @@ import { createNotification } from "@/lib/notifications"
 import { classifyConfig } from "../classify/config"
 import { CLASSIFY_RUN_ACTION } from "../classify/source"
 import { collectMode } from "./config"
-import { kakaoMode } from "./kakao-rules"
 import { MAIL_PEOPLE_KEY } from "./mail"
 import { SOURCE_NAME, sourceOfRunId, watchAlert, type CollectSource } from "./watch-rules"
 
@@ -25,7 +24,6 @@ export async function collectWatch(now = new Date()): Promise<{ skipped: string 
   const mailPeople = await people(MAIL_PEOPLE_KEY)
   const active: CollectSource[] = ["chat"]
   if (classifyConfig(env).sources.includes("mail") && mailPeople.ids.length) active.push("mail")
-  if (kakaoMode(env.OMNIS_COLLECT_KAKAO) === "dry") active.push("kakao")
 
   const rows = await prisma.activityLog.findMany({
     where: { action: CLASSIFY_RUN_ACTION, id: { startsWith: "collect-" }, createdAt: { gte: new Date(now.getTime() - 86_400_000) } },

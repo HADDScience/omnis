@@ -11,7 +11,7 @@
       "schedule": "30 23 * * 0-4"
     },
     {
-      "path": "/api/cron/collect-kakao",
+      "path": "/api/cron/collect-backlog",
       "schedule": "15 0-12/2 * * *"
     }
   ]

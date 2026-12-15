@@ -11,7 +11,7 @@ import { classifySpend, loadBudget } from "../../lib/ai-budget"
 import { userDailyLimit } from "../../lib/ai-budget-rules"
 import { collectMessage } from "../../lib/objects/collect"
 import { collectMail, collectMailAfterSync } from "../../lib/objects/collect/mail"
-import { collectKakaoBacklog } from "../../lib/objects/collect/kakao"
+import { collectBacklog } from "../../lib/objects/collect/backlog"
 import type { Caller } from "../../lib/objects/classify/pipeline"
 import { loadClassifyInput } from "../../lib/objects/classify/source"
 
@@ -52,13 +52,14 @@ async function main() {
     const mailPeople = { ids: (arg("--owner") ?? "").split(",").filter(Boolean), all: false }
     const outs = await Promise.all(Array.from({ length: times }, () => collectMail(arg("--id")!, { caller: fake(arg("--tag")!), env: menv, mailPeople, skipBudget: true })))
     console.log(JSON.stringify({ outs: outs.map((o) => ({ runId: o.runId, skipped: o.skipped, outcomes: o.outcomes ?? null })) }))
-  } else if (process.argv[2] === "kakao") {
-    // 카톡 원천 — 크론과 같은 길(collectKakaoBacklog)에 가짜 모델만. --times 는 같은 때 여러 번(잠금 시험)
-    const kenv = { ...env, OMNIS_COLLECT: arg("--mode") ?? "dry", OMNIS_COLLECT_KAKAO: arg("--kakao") ?? "dry", OMNIS_COLLECT_RELATE: "off" }
+  } else if (process.argv[2] === "backlog") {
+    // 밀린 글 처리 — 크론과 같은 길(collectBacklog)에 가짜 모델만. --times 는 같은 때 여러 번(잠금 시험), --ids 는 이 글들만
+    const benv = { ...env, OMNIS_COLLECT: arg("--mode") ?? "dry", OMNIS_COLLECT_RELATE: "off" }
     const times = Number(arg("--times") ?? 1)
+    const onlyIds = arg("--ids")!.split(",")
     const outs = await Promise.all(
       Array.from({ length: times }, () =>
-        collectKakaoBacklog({ deadline: Date.now() + 120_000, env: kenv, run: (id, deadline) => collectMessage(id, { origin: "kakao", caller: fake(arg("--tag")!), env: kenv, skipBudget: true, deadline }) })
+        collectBacklog({ deadline: Date.now() + 120_000, env: benv, onlyIds, run: (id, deadline) => collectMessage(id, { caller: fake(arg("--tag")!), env: benv, skipBudget: true, deadline }) })
       )
     )
     console.log(JSON.stringify({ outs }))
