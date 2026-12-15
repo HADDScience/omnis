@@ -293,6 +293,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await compose.getByLabel("제목").fill("시료 발송 안내")
       await compose.getByLabel("본문").fill("안녕하세요. 시료를 오늘 발송했습니다.")
       await shot(page, `${kind}-4-compose`)
+      // 앞의 전달이 띄운 「보냈습니다」 알림이 PC 에선 보내기 단추 위에 겹친다 — 마우스가 알림 위에 있으면 알림이 사라지지 않아 먼저 사라지기를 기다린다
+      await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 })
       await compose.locator("[data-mail-compose-send]").click()
       await expect(page.getByText("받는 사람 주소를 확인해 주세요")).toBeVisible()
       await compose.getByLabel("받는 사람").fill("김민수 <minsu@ganabio.example>")
