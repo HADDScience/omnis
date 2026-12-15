@@ -10,8 +10,10 @@ import { quickLogin } from "./_setup"
 
 const PATCH_DELAY_MS = 2500
 
+let me: string | null = null
 async function makeTask(page: Page, name: string) {
-  const res = await page.request.post("/api/tasks", { data: { name } })
+  me ??= ((await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]).find((u) => u.name === "팀장")!.id
+  const res = await page.request.post("/api/tasks", { data: { name, ownerIds: [me] } })
   expect(res.ok(), await res.text()).toBe(true)
   return ((await res.json()) as { id: string }).id
 }
@@ -55,11 +57,14 @@ test.describe("업무 보드 칸 옮기기", () => {
   })
 
   test("완료로 옮기면 응답 전에도 완료 칸에 머물고, 원래 칸으로 돌아오지 않는다", async ({ page }) => {
+    // 카드 33장을 만들고 32장을 완료로 — 만드는 데만 수십 초
+    test.setTimeout(240_000)
     const tag = `보드이동${Date.now()}`
     const name = `${tag} 옮길 카드`
     await makeTask(page, name)
     // 옮길 카드보다 최근에 바뀐 완료 카드 32장 — 완료 열 앞 30장을 채운다
-    for (let i = 0; i < 32; i++) await setStatus(page, await makeTask(page, `${tag} 완료 ${i}`), "DONE")
+    for (let i = 0; i < 32; i += 8)
+      await Promise.all(Array.from({ length: 8 }, async (_, j) => setStatus(page, await makeTask(page, `${tag} 완료 ${i + j}`), "DONE")))
 
     await page.goto("/tasks?scope=company")
     await expect.poll(() => columnOf(page, name), { timeout: 30_000 }).toBe("할 일")
