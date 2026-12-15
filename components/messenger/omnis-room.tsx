@@ -904,16 +904,17 @@ export function OmnisRoom({
           // 남과 함께 보는 대화는 폰 캡슐 머리에서도 그 사실(「공유됨 · ○○님의 대화」 · 「N명과 공유 중」)을 남긴다
           phoneSubtitle={!!origin || (!shareInfo.isOwner && !!shareInfo.owner) || shareInfo.memberCount > 1}
           title={shownTitle}
+          // 부제는 이 대화만의 사실(공유)일 때만 — 「옴니스와 1:1」 같은 늘 같은 설명은 두지 않는다
           subtitle={
             isNew
-              ? "옴니스와 1:1"
+              ? undefined
               : origin
                 ? `공유됨 · ${origin.title}`
                 : !shareInfo.isOwner && shareInfo.owner
                   ? `공유됨 · ${shareInfo.owner.name}님의 대화`
                   : shareInfo.memberCount > 1
-                    ? `옴니스와 1:1 · ${shareInfo.memberCount - 1}명과 공유 중`
-                    : "옴니스와 1:1"
+                    ? `${shareInfo.memberCount - 1}명과 공유 중`
+                    : undefined
           }
           actions={
             roomId ? (
