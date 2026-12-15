@@ -68,13 +68,6 @@ export function itemDayKeys(item: Pick<CalendarItem, "start" | "end">): string[]
   return keys
 }
 
-/** 이 길이를 넘는 기간(지원사업 · 프로젝트)은 칸마다 그리지 않고 위 띠에 모은다 */
-export const LONG_SPAN_DAYS = 7
-
-export function isLongSpan(item: Pick<CalendarItem, "start" | "end">): boolean {
-  return itemDayKeys(item).length > LONG_SPAN_DAYS
-}
-
 /** "10월 1일 – 12월 31일", 해를 넘으면 "2025년 4월 1일 – 2026년 12월 31일" */
 export function spanLabel(item: Pick<CalendarItem, "start" | "end">): string {
   const { first, last } = itemSpan(item)
@@ -140,4 +133,17 @@ export function whenLabel(item: Pick<CalendarItem, "start" | "end" | "allDay">, 
   return startKey === endKey
     ? `${dayOf(startKey)} ${timeLabel(item.start)} – ${timeLabel(item.end)}`
     : `${dayOf(startKey)} ${timeLabel(item.start)} – ${dayOf(endKey)} ${timeLabel(item.end)}`
+}
+
+/** 달력 칸의 짧은 시각 "14:00" — 칸이 좁아 오전 · 오후를 붙이지 않는다 */
+export function shortTime(iso: string): string {
+  const w = toWall(new Date(iso), SEOUL)
+  return `${String(w.hour).padStart(2, "0")}:${String(w.minute).padStart(2, "0")}`
+}
+
+/** key 에서 n 날 뒤의 "YYYY-MM-DD" */
+export function addDayKey(key: string, n: number): string {
+  const [y, m, d] = key.split("-").map(Number)
+  const t = new Date(Date.UTC(y, m - 1, d + n))
+  return t.toISOString().slice(0, 10)
 }
