@@ -92,4 +92,21 @@ test.describe("글마다 처리 — 밀린 글(카톡 이식)", () => {
     expect(await prisma.activityLog.count({ where: { id: { in: runIds() } } })).toBe(3)
     expect(await prisma.activityLog.count({ where: { id: "collect.backlog.lock" } })).toBe(0)
   })
+
+  test("OMNIS_COLLECT 가 on 이어도 이식 글은 dry — 제안 · 근거를 만들지 않는다", async () => {
+    const room = await prisma.chatRoom.findFirstOrThrow({ where: { kind: "COMPANY" }, select: { id: true } })
+    const author = await prisma.user.findFirstOrThrow({ where: { name: "사원1" }, select: { id: true } })
+    ids.onMode = (
+      await prisma.chatMessage.create({
+        data: { roomId: room.id, authorId: author.id, content: `다음 주 시험 포럼에도 참석해 발표합니다 ${tag}`, createdAt: new Date(Date.now() - 10 * 60_000), sourceId: `kakao:e2e-${tag}-on` },
+        select: { id: true },
+      })
+    ).id
+    const r = helper("backlog", "--tag", tag, "--ids", ids.onMode, "--mode", "on").outs[0]
+    expect(r.done).toBe(1)
+    const log = await prisma.activityLog.findUniqueOrThrow({ where: { id: `collect-${ids.onMode}` } })
+    expect(log.entityId).toBe("dry")
+    expect((log.metadata as { applied: unknown }).applied).toBeNull()
+    expect(await prisma.evidence.count({ where: { sourceId: ids.onMode } })).toBe(0)
+  })
 })

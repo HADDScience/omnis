@@ -150,7 +150,9 @@ export async function collectMessage(
   // dry 동안 이식 글은 새벽 분류와 서로 건드리지 않는다 — 새벽 분류가 본 글도 보고, 이 실행이 본 글(seen)을 남기지 않는다.
   // 이식 글은 지금 새벽 분류(on) · 이식 구조화가 다루고 있어, dry 비교 때문에 그쪽이 멈추면 안 된다(전환은 정우창이 따로 정한다)
   const imported = isKakaoImport(msg.sourceId)
-  const besideNightly = imported && mode === "dry"
+  // OMNIS_COLLECT 가 on 이어도 이식 글은 반영하지 않는다(brief 「카톡 원천은 on 이어도 따로 막는 장치는 유지」) — 전환은 정우창이 정한다
+  const runMode = imported ? ("dry" as const) : mode
+  const besideNightly = imported
   // 비용은 시스템 몫(2026-12-14 정우창 — 사용자 결정 3 「글쓴이 몫」 을 바꿨다). 글분류 시스템 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다
   if (!deps.skipBudget && !(await collectBudgetOpenNow(now))) return { runId: null, skipped: SYSTEM_LIMIT }
 
@@ -176,7 +178,7 @@ export async function collectMessage(
   const tag = imported ? { imported: "kakao" } : {}
   try {
     await prisma.activityLog.create({
-      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: mode, title: `글마다 ${mode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id, ...tag } },
+      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: runMode, title: `글마다 ${runMode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id, ...tag } },
     })
   } catch (err) {
     if ((err as { code?: string }).code === "P2002") return { runId: null, skipped: "이미 처리함" }
@@ -187,8 +189,8 @@ export async function collectMessage(
   const relate = relateSwitch(env.OMNIS_COLLECT_RELATE)
   const relatePool = relate !== "off" ? await loadRelatePool(now) : undefined
   const relateJev = relate === "jev" ? recordedJev(deps.jev ?? gatewayJev()) : undefined
-  const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode, now, deadline, relatePool, relateJev })
-  const applied = mode === "on" ? await applyActions(res, runId) : null
+  const res = await classify({ ...input, context }, { ...cfg, mode: runMode }, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode: runMode, now, deadline, relatePool, relateJev })
+  const applied = runMode === "on" ? await applyActions(res, runId) : null
   const logged = besideNightly ? { ...res, seen: [] } : res
   // 이식 글은 이식이 붙인 업무 카드와 수집 판정을 나란히(비교 칸 — id · 건수만)
   await writeRunLog(runId, logged, applied, "collect", undefined, {
