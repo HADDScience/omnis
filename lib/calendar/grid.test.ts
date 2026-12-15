@@ -5,7 +5,6 @@ import assert from "node:assert/strict"
 import {
   coversDay,
   gridWindow,
-  isLongSpan,
   itemDayKeys,
   itemSpan,
   monthGrid,
@@ -14,6 +13,8 @@ import {
   spanLabel,
   timeLabel,
   whenLabel,
+  shortTime,
+  addDayKey,
 } from "@/lib/calendar/grid"
 import { fromWall } from "@/lib/calendar/time"
 
@@ -40,11 +41,6 @@ test("걸치는 날: 종일은 끝 전날까지, 자정에 끝나는 시각 일�
   assert.deepEqual(itemDayKeys({ start: seoul(2026, 10, 28, 9), end: seoul(2026, 10, 28, 9) }), ["2026-10-28"])
   // 월말을 넘는 범위
   assert.deepEqual(itemDayKeys({ start: seoul(2026, 10, 30), end: seoul(2026, 11, 2) }), ["2026-10-30", "2026-10-31", "2026-11-01"])
-})
-
-test("긴 기간은 칸이 아니라 띠로 — 7일 초과", () => {
-  assert.equal(isLongSpan({ start: seoul(2026, 10, 1), end: seoul(2026, 10, 8) }), false)
-  assert.equal(isLongSpan({ start: seoul(2026, 10, 1), end: seoul(2026, 10, 9) }), true)
 })
 
 test("월 이동 · 키 · 시간 표기", () => {
@@ -77,4 +73,12 @@ test("whenLabel — 시간 · 종일 · 여러 날 · 다른 해", () => {
   assert.equal(whenLabel(at(seoul(2026, 12, 15), seoul(2026, 12, 18), true), now), "12월 15일 (화) – 12월 17일 (목) · 종일")
   assert.equal(whenLabel(at(seoul(2026, 12, 15, 18), seoul(2026, 12, 16, 9)), now), "12월 15일 (화) 오후 6:00 – 12월 16일 (수) 오전 9:00")
   assert.equal(whenLabel(at(seoul(2027, 1, 4, 10), seoul(2027, 1, 4, 10)), now), "2027년 1월 4일 (월) 오전 10:00")
+})
+
+test("shortTime · addDayKey", () => {
+  assert.equal(shortTime(seoul(2026, 11, 12, 14, 5)), "14:05")
+  assert.equal(shortTime(seoul(2026, 11, 12, 0)), "00:00")
+  assert.equal(addDayKey("2026-11-30", 1), "2026-12-01")
+  assert.equal(addDayKey("2026-03-01", -1), "2026-02-28")
+  assert.equal(addDayKey("2026-12-31", 7), "2027-01-07")
 })

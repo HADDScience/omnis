@@ -1,7 +1,7 @@
 import { Skeleton } from "@/components/ui/skeleton"
 import { Header } from "@/components/layout/header"
 
-/** 캘린더는 달 머리 + 7칸 격자 + 오른쪽 하루 일정이다. 칸 높이를 실제(폰 52px · sm 96px)와 맞춘다 */
+/** 캘린더는 달 머리 + 7칸 격자 + 오른쪽 사흘 일정이다. 칸 높이를 실제(폰 52px · sm 96px)와 맞춘다 */
 export default function Loading() {
   return (
     <>
@@ -15,7 +15,6 @@ export default function Loading() {
           <Skeleton className="h-7 w-12 rounded-md" />
           <Skeleton className="ml-auto h-7 w-14 rounded-md" />
         </div>
-        <Skeleton className="h-24 w-full rounded-xl" />
         <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
           <div className="grid grid-cols-7 overflow-hidden rounded-md border">
             {Array.from({ length: 35 }).map((_, i) => (

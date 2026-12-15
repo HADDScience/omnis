@@ -69,9 +69,9 @@ export function CalendarFilters({
 
   return (
     <Popover>
-      <PopoverTrigger render={<Button variant="outline" size="sm" className="touch-target" />}>
+      <PopoverTrigger render={<Button variant="outline" size="sm" className="touch-target" aria-label="보기" />}>
         <HugeiconsIcon icon={FilterHorizontalIcon} size={14} />
-        보기
+        <span className="hidden sm:inline">보기</span>
       </PopoverTrigger>
       <PopoverContent align="end" className="w-[min(320px,calc(100vw-2rem))] p-3">
         <div className="mb-1 text-[12px] font-medium text-muted-foreground">옴니스</div>
