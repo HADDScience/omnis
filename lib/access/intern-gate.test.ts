@@ -13,7 +13,7 @@ const SAMPLE_ID = "00000000-0000-4000-8000-000000000000"
 // 세션을 아예 보지 않거나(헬스 · 상태 · 초대) NextAuth 자신인 라우트
 const NO_SESSION = new Set(["auth/[...nextauth]", "health", "status", "invite/[token]"])
 // 세션 확인을 라이브러리로 미룬 라우트 — 그 라이브러리가 authWithIntern 을 쓴다
-const VIA_LIB: Record<string, string> = { "uploads/r2/abort": "lib/r2/route.ts", "uploads/r2/sign": "lib/r2/route.ts", "uploads/r2/state": "lib/r2/route.ts" }
+const VIA_LIB: Record<string, string> = { "uploads/r2/abort": "lib/r2/route.ts", "uploads/r2/sign": "lib/r2/route.ts", "uploads/r2/state": "lib/r2/route.ts", "agent/steps/[stepId]/mail-send": "lib/mail/guard.ts" }
 
 function routes(): string[] {
   const out: string[] = []

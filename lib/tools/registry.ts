@@ -278,6 +278,12 @@ export const TOOL_POLICY = {
   web_search: CORE,
   web_fetch: CORE,
 
+  // ─── 메일 — 내 웍스 메일 찾기 · 읽기 · 초안(lib/tools/defs-mail.ts, 2026-12-15). 메일 탭과 같은 권한(직원 · mail.users · 자기 메일만) ───
+  // 보내는 도구는 없다 — 초안 카드의 「보내기」 를 사람이 누른다(app/api/agent/mail-draft). 앱 AI 는 나 혼자 있는 옴니스 방에서만(lib/agent/mail-tools.ts)
+  search_mail: R_NO_ASK("내 메일 — 질문 경로의 답은 여러 사람 앞에 붙을 수 있어 열지 않는다"),
+  read_mail_thread: R_NO_ASK("내 메일 — 질문 경로의 답은 여러 사람 앞에 붙을 수 있어 열지 않는다"),
+  draft_mail: R_NO_ASK("메일 초안 — 보내지 않는다. 질문 경로에는 열지 않는다(내 메일을 읽어 쓴다)"),
+
   // ─── MCP 에만 ───
   ask_omnis: { mcp: true, agent: false, ask: false, why: "앱 AI · 질문 경로가 곧 옴니스 — 같은 AI 를 다시 부르지 않는다" },
   create_upload_link: { mcp: true, agent: false, ask: false, why: "셸(curl)로 올리는 링크. 앱에서는 입력창에 파일을 붙인다. 링크가 곧 사용자 권한이라 대화 기록에 남기지 않는다" },

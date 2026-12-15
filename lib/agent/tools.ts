@@ -278,6 +278,10 @@ export interface WritePreview {
   draft?: { body: string; copy?: string }
   /** 확인 단추 글 — 기본 「확인」. 초안은 「저장」, 파일은 「만들기」 */
   confirmLabel?: string
+  /** 메일 초안 카드(lib/agent/mail-tools.ts) — 확인 절차 없이 보이고, 보내기는 사람이 카드에서 누른다 */
+  mailDraft?: import("@/lib/mail/draft").MailDraft
+  /** 메일 연결 카드 — 「연결하기」 */
+  mailConnect?: true
 }
 
 const s = (v: unknown) => (typeof v === "string" ? v.trim() : "")

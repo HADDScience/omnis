@@ -97,6 +97,12 @@ export async function readTool(runId: string, name: string, input: Record<string
   // 사용자가 멈췄다 — 도구를 돌리지 않고, Workflow 의 stopWhen 이 이 값을 보고 모델을 더 부르지 않는다
   if (run.status === "STOPPED") return RUN_STOPPED_RESULT
   const caller = await callerFor(run.userId)
+  // 메일 — 나 혼자 있는 옴니스 방에서만, 연결 카드 · 초안 카드를 남긴다(보내기는 사람이 카드에서)
+  const { isMailTool } = await import("@/lib/tools/defs-mail")
+  if (isMailTool(name) && !caller.intern) {
+    const { runAgentMailTool } = await import("./mail-tools")
+    return runAgentMailTool({ id: runId, roomId: run.roomId }, name, input, caller)
+  }
   const before = (run.sources as unknown as AskSource[]) ?? []
   const r = await runReadTool(name, input, caller, before, { roomId: run.roomId })
   if (r.sources.length !== before.length) {

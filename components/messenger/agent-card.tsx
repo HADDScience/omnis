@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import type { AgentCard as Card } from "@/lib/agent/service"
+import { MailConnectCard, MailDraftCard } from "./mail-cards"
 
 const STATUS: Record<Card["status"], { label: string; tone: string }> = {
   PENDING: { label: "확인 대기", tone: "bg-amber-500/12 text-amber-700 dark:text-amber-300" },
@@ -35,6 +36,9 @@ export function AgentCard({
   onDecide: (decision: "approve" | "reject") => void
 }) {
   const p = card.preview
+  // 메일 카드(lib/agent/mail-tools.ts) — 확인 절차가 없는 카드. 보내기는 카드 안 단추로 사람이
+  if (p.mailConnect) return <MailConnectCard card={card} />
+  if (p.mailDraft) return <MailDraftCard card={card} />
   const s = STATUS[card.status]
   const pending = card.status === "PENDING"
   return (
