@@ -98,7 +98,7 @@ async function loadContextCandidates(m: { createdAt: Date; roomId: string; taskI
  * 관계 가리기의 비교 대상 — 연혁(앞뒤 2년 · 날짜 없는 것), 연혁 제안(대기 · 거절 · 채택했지만 연혁이 없는 것, 최근 180일).
  * 채택돼 연혁이 생긴 제안은 연혁 쪽으로 본다(같은 것을 두 번 넣지 않게)
  */
-async function loadRelatePool(now: Date): Promise<RelateCandidate[]> {
+export async function loadRelatePool(now: Date): Promise<RelateCandidate[]> {
   const [records, props] = await Promise.all([
     prisma.companyRecord.findMany({
       where: { OR: [{ startsOn: { gte: new Date(now.getTime() - 730 * DAY_MS), lte: new Date(now.getTime() + 730 * DAY_MS) } }, { startsOn: null }] },
@@ -181,7 +181,7 @@ export async function collectMessage(
  * Jev 비용도 시스템 몫으로 남긴다 — AiUsage feature classify.collect · userId 없음(글분류 시스템 월 상한 · 회사 월 누적에 들어간다).
  * 기록이 실패해도 판정은 그대로 쓴다
  */
-function recordedJev(call: JevCall): JevCall {
+export function recordedJev(call: JevCall): JevCall {
   return async (q) => {
     const out = await call(q)
     await prisma.aiUsage

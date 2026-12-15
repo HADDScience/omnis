@@ -47,7 +47,7 @@ test("환경변수 값마다 고른 값이 지금 파서의 결과와 같다 —
     const rEff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, rEnv)), [], rEnv)
     assert.equal(relateSwitch(rEff.OMNIS_COLLECT_RELATE), relateSwitch(raw), `relate ${raw}`)
   }
-  for (const raw of [undefined, "company", "omnis", "company,omnis", "x,omnis", "zzz"]) {
+  for (const raw of [undefined, "company", "omnis", "company,omnis", "x,omnis", "zzz", "mail", "company,mail", "mail,omnis,company", "MAIL , x"]) {
     const env = { OMNIS_CLASSIFY_SOURCES: raw }
     const eff = effectiveEnv(FLAG_DEFS.map((d) => resolveFlag(d, undefined, env)), [], env)
     assert.deepEqual(classifyConfig(eff).sources, classifyConfig(env).sources, `sources ${raw}`)

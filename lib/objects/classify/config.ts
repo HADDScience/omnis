@@ -3,9 +3,12 @@
 
 export type ClassifyMode = "off" | "dry" | "on"
 
-/** 분류가 읽는 곳 — company: 전사방(업무 글 포함) · omnis: 옴니스 1:1 방의 본인 글(C1, 사용자 결정 2026-12-04) */
-export type ClassifySource = "company" | "omnis"
-export const CLASSIFY_SOURCES: readonly ClassifySource[] = ["company", "omnis"]
+/**
+ * 분류가 읽는 곳 — company: 전사방(업무 글 포함) · omnis: 옴니스 1:1 방의 본인 글(C1, 사용자 결정 2026-12-04) ·
+ * mail: 대상자(collect.mail.users)가 새로 받은 · 보낸 메일 — 글마다 처리(dry)만 읽는다. 새벽 분류는 채팅만(2026-12-15 정우창)
+ */
+export type ClassifySource = "company" | "omnis" | "mail"
+export const CLASSIFY_SOURCES: readonly ClassifySource[] = ["company", "omnis", "mail"]
 
 export interface ClassifyConfig {
   /** off: 돌지 않는다(기본) · dry: 제안을 만들지 않고 결과만 기록 · on: 제안을 만든다(옛 하루치 연혁 추출 대신) */
@@ -44,7 +47,7 @@ export function classifyMode(v: string | undefined): ClassifyMode {
   return s === "dry" || s === "on" ? s : "off"
 }
 
-/** "company,omnis" → ["company", "omnis"]. 모르는 이름은 버리고, company 는 늘 넣는다 */
+/** "company,omnis,mail" → ["company", "omnis", "mail"]. 모르는 이름은 버리고, company 는 늘 넣는다 */
 export function classifySources(v: string | undefined): ClassifySource[] {
   const want = new Set((v ?? "").split(",").map((s) => s.trim().toLowerCase()))
   return CLASSIFY_SOURCES.filter((s) => s === "company" || want.has(s))
