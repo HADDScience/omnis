@@ -147,7 +147,8 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(guide.locator("[data-mail-app-name]")).toHaveText("옴니스")
       await expect(guide.locator("[data-mail-paste-form]")).toBeVisible()
       await guide.locator("[data-mail-copy-name]").click()
-      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("옴니스")
+      // 복사는 비동기 — 누른 바로 뒤에 읽으면 CI 에서 이전 값이 올 때가 있다(2026-12-15 #381 두 번째 CI)
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("옴니스")
       await shot(view, `${kind}-1b-guide`)
 
       if (!pip) {
