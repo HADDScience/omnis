@@ -460,7 +460,7 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
     const style = vv ? { top: `calc(${vv.top}px + ${gap})`, height: `calc(${vv.height}px - (${gap}))` } : { top: `calc(${gap})`, bottom: 0 }
     return (
       <>
-        <motion.div aria-hidden initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[var(--z-banner)] bg-black/30" onClick={requestClose} />
+        <motion.div aria-hidden initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="fixed inset-0 z-[var(--z-banner)] bg-black/10" onClick={requestClose} />
         <motion.div
           role="dialog"
           aria-label={TITLE[d.kind]}
