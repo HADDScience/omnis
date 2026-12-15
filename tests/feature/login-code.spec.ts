@@ -57,7 +57,8 @@ test("코드 받기 → 코드로 로그인 → 새 비밀번호를 만들어야
   await expect.poll(() => latestCode(since), { timeout: 15_000 }).not.toBeNull()
   const code = latestCode(since)!
 
-  await page.getByLabel("로그인 코드", { exact: true }).fill(code)
+  // 폼(aria-label 「로그인 코드」)과 입력 칸(label 「로그인 코드」)이 같은 이름이다 — 입력 칸만
+  await page.getByRole("textbox", { name: "로그인 코드", exact: true }).fill(code)
   await page.getByRole("button", { name: "코드로 로그인" }).click()
   await page.waitForURL("**/account/password", { timeout: 30_000 })
   await expect(page.getByRole("link", { name: "나중에" })).toHaveCount(0)
