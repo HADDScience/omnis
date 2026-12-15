@@ -157,6 +157,10 @@ for (const width of [390, 402]) {
       await openRoom(page)
       await expect.poll(() => fromBottom(page)).toBeLessThanOrEqual(1)
       const box = page.locator(`${PILL} textarea`).first()
+      // 폰은 포커스하면 두 줄 카드로 펼쳐진다 — 펼친 높이를 기준으로 잰다
+      await box.focus()
+      await expect.poll(() => box.evaluate((el) => !!el.closest("[data-expanded]"))).toBe(true)
+      await page.waitForTimeout(300)
       const start = (await rect(page, PILL)).h
       await box.fill("한 줄\n두 줄\n세 줄\n네 줄")
       await expect.poll(async () => (await rect(page, PILL)).h).toBeGreaterThan(start + 30)
