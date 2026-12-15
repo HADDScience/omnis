@@ -116,6 +116,8 @@ export function setComposeView(view: ComposeView) {
 /** 임시보관함이 바뀌었다 — 메일 목록이 다시 읽는다 */
 export const MAIL_DRAFTS_EVENT = "omnis:mail-drafts"
 const draftsChanged = () => window.dispatchEvent(new CustomEvent(MAIL_DRAFTS_EVENT))
+/** 보냈거나 지운 임시보관 uid — 서버가 늦게 지워도 목록에 다시 뜨지 않게 거른다(IMAP uid 는 다시 쓰지 않는다) */
+export const goneDrafts = new Set<number>()
 
 /** 웍스 임시보관함에 저장한다. 닿지 못하면 이 기기에 남겨(saved) 메일 목록 위에서 다시 연다 */
 export async function saveToDrafts(d: ComposeDraft): Promise<boolean> {
@@ -170,6 +172,7 @@ export async function deleteDraftWithUndo(uid: number, onGone?: () => void): Pro
     draftsChanged()
     return false
   }
+  goneDrafts.add(uid)
   onGone?.()
   draftsChanged()
   const j = (await r.json().catch(() => null)) as { draft?: unknown } | null
@@ -195,11 +198,15 @@ export function reopenSaved() {
 /** 보낸 뒤 — 초안을 지우고 메일 화면이 목록 · 스레드를 다시 읽게 알린다 */
 export const MAIL_SENT_EVENT = "omnis:mail-sent"
 export function finishSent(threadId: string | null) {
-  const fromDrafts = !!state.draft?.draftUid
+  const fromDrafts = state.draft?.draftUid
   emit({ draft: null, base: null, pending: null, view: "open" })
   window.dispatchEvent(new CustomEvent(MAIL_SENT_EVENT, { detail: { threadId } }))
-  // 임시보관에서 연 것 — 서버가 보낸 뒤 지운다. 조금 뒤 목록을 다시 읽는다
-  if (fromDrafts) setTimeout(draftsChanged, 1500)
+  // 임시보관에서 연 것 — 서버가 보낸 뒤 지운다. 목록에서는 곧바로 빼고, 조금 뒤 다시 읽는다
+  if (fromDrafts) {
+    goneDrafts.add(fromDrafts)
+    draftsChanged()
+    setTimeout(draftsChanged, 1500)
+  }
 }
 
 type People = string | (Addr | { name?: string | null; address: string })[]

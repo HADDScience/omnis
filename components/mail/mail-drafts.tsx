@@ -8,14 +8,14 @@ import { Attachment01Icon, Delete02Icon } from "@hugeicons/core-free-icons"
 import { toast } from "sonner"
 import { apiUrl } from "@/lib/base-path"
 import type { DraftSummary } from "@/lib/mail/imap-draft"
-import { deleteDraftWithUndo, MAIL_DRAFTS_EVENT, openSavedDraft } from "./compose-store"
+import { deleteDraftWithUndo, goneDrafts, MAIL_DRAFTS_EVENT, openSavedDraft } from "./compose-store"
 
 export function useMailDrafts(enabled: boolean) {
   const [drafts, setDrafts] = useState<DraftSummary[] | null>(null)
   const load = useCallback(async () => {
     const r = await fetch(apiUrl("/api/mail/drafts"), { cache: "no-store" }).catch(() => null)
     const j = r?.ok ? ((await r.json().catch(() => null)) as { drafts?: DraftSummary[] } | null) : null
-    if (j?.drafts) setDrafts(j.drafts)
+    if (j?.drafts) setDrafts(j.drafts.filter((d) => !goneDrafts.has(d.uid)))
   }, [])
   useEffect(() => {
     if (!enabled) return
