@@ -418,7 +418,6 @@ export function MessageInput({
       disabled={disabled}
       // 답장 줄과 함께 감싼 쪽(chat-panel · thread-composer)이 선을 긋는다
       bordered={false}
-      hint="Enter 보내기 · Shift+Enter 줄바꿈"
       onFiles={noFiles ? undefined : addFiles}
       onKeyIntercept={handleListKeys}
       above={<AttachChips items={attached.map((a) => a.item)} onRemove={removeAttached} />}

@@ -24,7 +24,7 @@ import { cn } from "@/lib/utils"
 import { useChatUserId, useRoomSurfaceReady } from "./messenger-context"
 import { useChatDraft } from "@/hooks/use-chat-draft"
 import { RoomHeader } from "./room-header"
-import { RoomSkeleton } from "./room-skeleton"
+import { MessageSkeleton, RoomSkeleton } from "./room-skeleton"
 
 /**
  * 방을 여는 동안(loading.tsx) — 머리 · 입력창은 바로 쓸 수 있게 그리고, 글 칸만 불러오는 중이다(2026-10-30 작업지시자).
@@ -130,7 +130,7 @@ function RoomEntry({ roomKey, overlay }: { roomKey: string; overlay: boolean }) 
         {cached ? (
           kind === "omnis" ? <CachedOmnis messages={cached} roomKey={roomKey} /> : <CachedMessages messages={cached} chrome={chrome} />
         ) : (
-          <MessageSkeleton chrome={chrome} />
+          <MessageSkeleton />
         )}
         {queued && (
           <div className="mx-auto flex w-full max-w-[760px] shrink-0 justify-end px-4 pb-3 sm:px-6" data-queued-message>
@@ -234,23 +234,6 @@ function CachedMessages({ messages, chrome }: { messages: SnapshotLine[]; chrome
   )
 }
 
-/** 저장분이 없을 때 — RoomSkeleton 의 글 칸과 같은 모양 */
-function MessageSkeleton({ chrome }: { chrome: boolean }) {
-  return (
-    <div className={cn("mx-auto flex w-full max-w-[760px] flex-1 flex-col gap-6 px-4 py-4 sm:px-6", chrome && "max-md:in-data-[messenger]:pt-[calc(56px+8px)]")} aria-hidden>
-      <Skeleton className="ml-auto h-12 w-1/2 rounded-3xl" />
-      <div className="flex gap-3">
-        <Skeleton className="size-9 shrink-0 rounded-full" />
-        <div className="flex flex-1 flex-col gap-2.5">
-          <Skeleton className="h-4 w-28" />
-          <Skeleton className="h-32 w-full rounded-xl" />
-        </div>
-      </div>
-      <Skeleton className="ml-auto h-12 w-1/3 rounded-3xl" />
-    </div>
-  )
-}
-
 /**
  * 방이 오기 전의 입력창 — 방 화면과 같은 공통 입력창(room-composer.tsx)이라 갈아 끼워도 칸이 밀리지 않는다.
  * + 메뉴(첨부 · 명령)는 방 화면에서 연다 — 여기서는 자리만 그린다.
@@ -330,7 +313,6 @@ function EntryComposer({
       }
       // 옴니스 방은 보내기 앞에 모델 · 컨텍스트 원(32px) 자리 — 방 화면과 같은 입력칸 폭이라 갈아 끼울 때 글자가 밀리지 않는다
       beforeSend={omnis ? <span aria-hidden className="mr-1 size-8 shrink-0 self-center" /> : undefined}
-      hint={omnis ? "Enter 보내기 · Shift+Enter 줄바꿈 · 쓰기는 확인 카드를 거칩니다" : "Enter 보내기 · Shift+Enter 줄바꿈"}
       textareaProps={{
         onSelect: (e) => writeHandoff(roomKey, { caret: e.currentTarget.selectionStart }),
         onFocus: () => writeHandoff(roomKey, { focused: true }),

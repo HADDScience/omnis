@@ -9,6 +9,7 @@ import { MessageInput } from "@/components/chat/message-input"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
 import { apiUrl, BASE_PATH } from "@/lib/base-path"
 import { RoomLoadingBar } from "@/components/messenger/room-loading-bar"
+import { MessageSkeleton } from "@/components/messenger/room-skeleton"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { useRoomListNudge } from "@/hooks/use-room-list-nudge"
 import { createSerialQueue } from "@/lib/serial-queue"
@@ -972,8 +973,9 @@ export function ChatPanel({
       )}
       {syncing && <RoomLoadingBar data-room-syncing label="새 글을 받는 중" className="max-md:in-data-[messenger]:top-[calc(56px+var(--room-search-h,0px))]" />}
       {waitingFirst && visibleMessages.length === 0 ? (
-        <div data-room-loading className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-          대화를 불러오는 중…
+        // 틀(머리 · 입력창)은 그대로 두고 글 칸에만 말풍선 모양 — 글자로 「불러오는 중」 을 쓰지 않는다
+        <div data-room-loading className="flex min-h-0 flex-1 flex-col" aria-busy aria-label="대화를 불러오는 중">
+          <MessageSkeleton />
         </div>
       ) : (
       <ChatPhotoViewer

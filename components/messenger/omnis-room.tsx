@@ -904,16 +904,17 @@ export function OmnisRoom({
           // 남과 함께 보는 대화는 폰 캡슐 머리에서도 그 사실(「공유됨 · ○○님의 대화」 · 「N명과 공유 중」)을 남긴다
           phoneSubtitle={!!origin || (!shareInfo.isOwner && !!shareInfo.owner) || shareInfo.memberCount > 1}
           title={shownTitle}
+          // 부제는 이 대화만의 사실(공유)일 때만 — 「옴니스와 1:1」 같은 늘 같은 설명은 두지 않는다
           subtitle={
             isNew
-              ? "옴니스와 1:1 · 첫 글을 보내면 대화방이 생깁니다"
+              ? undefined
               : origin
-                ? `공유됨 · ${origin.title} · 참여자 누구나 보고 이어서 물을 수 있어요`
+                ? `공유됨 · ${origin.title}`
                 : !shareInfo.isOwner && shareInfo.owner
-                  ? `공유됨 · ${shareInfo.owner.name}님의 대화 · 보고 이어서 물을 수 있어요`
+                  ? `공유됨 · ${shareInfo.owner.name}님의 대화`
                   : shareInfo.memberCount > 1
-                    ? `옴니스와 1:1 · ${shareInfo.memberCount - 1}명과 공유 중`
-                    : "옴니스와 1:1 · 앞의 대화를 이어서 답합니다"
+                    ? `${shareInfo.memberCount - 1}명과 공유 중`
+                    : undefined
           }
           actions={
             roomId ? (
@@ -1446,7 +1447,8 @@ export function Composer({
       accent
       ariaLabel="옴니스에게 보낼 글"
       placeholder="옴니스에게 물어보세요"
-      hint={waitingCard ? "위 확인 카드를 눌러 주세요 · 새 글을 보내면 그 제안은 버려집니다" : "Enter 보내기 · Shift+Enter 줄바꿈 · 쓰기는 확인 카드를 거칩니다"}
+      // 사용법 안내는 두지 않는다(화면에 설명 문구 금지). 확인 카드가 기다릴 때 새 글이 그 제안을 버린다는 사실만 남긴다
+      hint={waitingCard ? "새 글을 보내면 위 제안은 버려집니다" : undefined}
       maxLength={OMNIS_MESSAGE_MAX}
       onFiles={attach?.onFiles}
       above={attach && <AttachChips items={items} onRemove={attach.onRemove} />}
