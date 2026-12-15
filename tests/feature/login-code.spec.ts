@@ -48,7 +48,8 @@ test("코드 받기 → 코드로 로그인 → 새 비밀번호를 만들어야
   // 없는 계정도 같은 문구
   await page.getByLabel("이름 또는 웍스 메일").fill("없는사람-e2e")
   await page.getByRole("button", { name: "로그인 코드 받기" }).click()
-  await expect(page.getByRole("status")).toContainText("등록된 계정이면 웍스 메일로 코드를 보냈습니다")
+  // 화면에는 status 가 여럿이다(데모 배너 · 받는 동안의 Spinner) — 코드 안내 문구가 든 status 하나만 본다
+  await expect(page.getByRole("status").filter({ hasText: "등록된 계정이면 웍스 메일로 코드를 보냈습니다" })).toBeVisible()
 
   const since = Date.now() - 1000
   await page.getByLabel("이름 또는 웍스 메일").fill("E2E-CODE@haddscience.com")
