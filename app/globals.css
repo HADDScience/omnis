@@ -348,21 +348,23 @@ html[data-brand="v2"] {
 .dark {
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
+    /* 면은 바탕(0.145)보다 한 단계씩 밝게 — 바탕 < 카드 0.215 < 띄운 판 0.235 < 말풍선 0.31 (D안, 보고서 6-1) */
+    --card: oklch(0.215 0 0);
     --card-foreground: oklch(0.985 0 0);
-    --popover: oklch(0.205 0 0);
+    --popover: oklch(0.235 0 0);
     --popover-foreground: oklch(0.985 0 0);
     --primary: oklch(0.72 0.18 265);
     --primary-foreground: oklch(0.145 0 0);
     --secondary: oklch(0.274 0.006 286.033);
     --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
+    --muted: oklch(0.31 0 0);
     --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
+    --accent: oklch(0.30 0 0);
     --accent-foreground: oklch(0.985 0 0);
     --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
+    /* 경계는 검정 대신 밝은 1px */
+    --border: oklch(1 0 0 / 14%);
+    --input: oklch(1 0 0 / 22%);
     --ring: oklch(0.556 0 0);
     --chart-1: oklch(0.785 0.115 274.713);
     --chart-2: oklch(0.585 0.233 277.117);
@@ -373,11 +375,13 @@ html[data-brand="v2"] {
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.623 0.214 259.815);
     --sidebar-primary-foreground: oklch(0.97 0.014 254.604);
-    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent: oklch(0.30 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: oklch(0.556 0 0);
-    --border-strong: oklch(1 0 0 / 20%);
+    --border-strong: oklch(1 0 0 / 28%);
+    /* 내 말풍선 — 바탕 대신 밝은 회색에 파랑을 섞는다(라이트는 아래 폰 미디어 쿼리의 값 그대로) */
+    --bubble-mine: color-mix(in srgb, var(--primary) 26%, oklch(0.24 0 0));
 }
 
 @layer base {
@@ -692,16 +696,30 @@ html[data-keyboard-docked] [data-survey-dock-wrap] {
     --nav-w: 19.25rem;
   }
 }
+/* 다크 유리 — 바탕을 섞어 더 어둡게 하던 것을, 바탕보다 밝은 회색을 섞어 띄운다(D안). 가장자리는 검정 대신 밝은 선 */
 .dark {
-  --glass-top: color-mix(in oklab, var(--background) 72%, transparent);
-  --glass-bottom: color-mix(in oklab, var(--background) 56%, transparent);
-  --glass-spec-top: rgb(255 255 255 / 0.32);
-  --glass-spec-mid: rgb(255 255 255 / 0.06);
-  --glass-spec-bottom: rgb(255 255 255 / 0.14);
-  --glass-edge: rgb(0 0 0 / 0.5);
-  --glass-shadow: 0 12px 34px -10px rgb(0 0 0 / 0.6), 0 2px 6px -2px rgb(0 0 0 / 0.45);
-  --glass-pill: rgb(255 255 255 / 0.12);
-  --glass-pill-edge: rgb(255 255 255 / 0.22);
+  --glass-top: color-mix(in oklab, oklch(0.27 0 0) 82%, transparent);
+  --glass-bottom: color-mix(in oklab, oklch(0.235 0 0) 76%, transparent);
+  --glass-spec-top: rgb(255 255 255 / 0.30);
+  --glass-spec-mid: rgb(255 255 255 / 0.08);
+  --glass-spec-bottom: rgb(255 255 255 / 0.10);
+  --glass-edge: rgb(255 255 255 / 0.18);
+  --glass-shadow: 0 12px 34px -10px rgb(0 0 0 / 0.7), 0 2px 6px -2px rgb(0 0 0 / 0.5);
+  --glass-pill: rgb(255 255 255 / 0.16);
+  --glass-pill-edge: rgb(255 255 255 / 0.30);
+}
+/* 폰 방은 [data-messenger] 가 라이트 값(아래 폰 미디어 쿼리)을 다시 정한다 — 다크에서는 이 값이 이긴다 */
+.dark [data-messenger] {
+  --bubble-mine: color-mix(in srgb, var(--primary) 26%, oklch(0.24 0 0));
+}
+/* 다크 입력창 경계는 바탕과 3:1(WCAG 1.4.11) — 글을 쓰는 칸이라 경계가 보여야 한다. 폰 방은 그림자 링으로 같은 선을 긋는다 */
+.dark [data-composer-pill] {
+  border-color: oklch(1 0 0 / 34%);
+}
+@media (max-width: 767.98px) {
+  .dark [data-messenger] [data-chat-room-chrome] [data-room-composer-chrome] [data-composer-pill] {
+    box-shadow: 0 0 0 1px oklch(1 0 0 / 34%), var(--glass-shadow);
+  }
 }
 
 @utility glass {

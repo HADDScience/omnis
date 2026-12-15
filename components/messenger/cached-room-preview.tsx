@@ -134,7 +134,7 @@ function RoomEntry({ roomKey, overlay }: { roomKey: string; overlay: boolean }) 
         )}
         {queued && (
           <div className="mx-auto flex w-full max-w-[760px] shrink-0 justify-end px-4 pb-3 sm:px-6" data-queued-message>
-            <div className="max-w-[85%] whitespace-pre-wrap break-keep rounded-[24px] rounded-br-lg bg-primary/10 px-[18px] py-3 text-[17px] leading-[1.6] opacity-60 [overflow-wrap:anywhere]">
+            <div className="max-w-[85%] whitespace-pre-wrap break-keep rounded-[24px] rounded-br-lg bg-primary/10 dark:bg-(--bubble-mine) px-[18px] py-3 text-[17px] leading-[1.6] opacity-60 [overflow-wrap:anywhere]">
               {queued}
             </div>
           </div>
@@ -213,7 +213,7 @@ function CachedMessages({ messages, chrome }: { messages: SnapshotLine[]; chrome
             <div
               className={cn(
                 "max-w-[85%] whitespace-pre-wrap break-keep rounded-[24px] px-[18px] py-3 text-[17px] leading-[1.6] [overflow-wrap:anywhere]",
-                m.mine ? "rounded-br-lg bg-primary/10" : m.fromOmnis ? "px-0" : "rounded-bl-lg border bg-card",
+                m.mine ? "rounded-br-lg bg-primary/10 dark:bg-(--bubble-mine)" : m.fromOmnis ? "px-0" : "rounded-bl-lg border bg-card",
               )}
             >
               {missing ? (
