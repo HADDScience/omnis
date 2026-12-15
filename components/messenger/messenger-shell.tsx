@@ -2,7 +2,6 @@
 
 import { useCallback, useState, type ReactNode } from "react"
 import { usePathname } from "next/navigation"
-import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import { cn } from "@/lib/utils"
 import { BASE_PATH } from "@/lib/base-path"
 import { roomKeyFromPath } from "@/lib/chat-list"
@@ -70,7 +69,6 @@ export function MessengerShell({ children, userId, mail = false }: { children: R
   )
   const surfaceReady = useCallback((key: string) => setEntering((e) => (e === key ? null : e)), [])
   const atList = pathname === "/chat" && !entering && !clientRoom
-  const reduceMotion = useReducedMotion()
 
   return (
     <ChatUser.Provider value={userId}>
@@ -100,20 +98,11 @@ export function MessengerShell({ children, userId, mail = false }: { children: R
           <section className={cn("relative min-h-0 min-w-0 flex-1 flex-col md:flex", atList ? "hidden" : "flex")}>
             {clientRoom ? <ClientRoom key={clientRoom.key} room={clientRoom} userId={userId} /> : children}
             {/* 방 화면은 그 아래에서 그대로 받아 그린다 — 다 그려지면 입력창이 글을 이어받고 이 덮개를 걷는다 */}
-            {/* 걷을 때는 120ms 에 걸쳐 흐려진다 — 스켈레톤 · 저장본이 실제 글로 툭 바뀌지 않게. 흐려지는 동안 누름은 아래 방이 받는다 */}
-            <AnimatePresence initial={false}>
-              {entering && (
-                <motion.div
-                  key={entering}
-                  data-room-entry-cover
-                  className="absolute inset-0 z-[1] flex flex-col bg-background"
-                  initial={false}
-                  exit={{ opacity: 0, pointerEvents: "none", transition: { duration: reduceMotion ? 0 : 0.12, ease: "easeOut" } }}
-                >
-                  <CachedRoomPreview roomKey={entering} overlay />
-                </motion.div>
-              )}
-            </AnimatePresence>
+            {entering && (
+              <div className="absolute inset-0 z-[1] flex flex-col bg-background">
+                <CachedRoomPreview roomKey={entering} overlay />
+              </div>
+            )}
           </section>
         </div>
       </div>
