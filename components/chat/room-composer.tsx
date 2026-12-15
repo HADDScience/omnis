@@ -1,6 +1,7 @@
 "use client"
 
-import { cloneElement, useEffect, useRef, useState, type ReactNode } from "react"
+import { cloneElement, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { AnimatePresence, motion } from "motion/react"
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react"
 import { Alert02Icon, ArrowUp01Icon, Attachment01Icon, Cancel01Icon, Folder01Icon, Image01Icon, PlusSignIcon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
@@ -11,6 +12,7 @@ import { useMediaQuery } from "@/hooks/use-media-query"
 import { enterSends, isTouchTyping } from "@/lib/enter-to-send"
 import { trackUi } from "@/lib/ui-metrics/client"
 import { PHONE_TOUCH_QUERY } from "@/lib/keyboard-viewport"
+import { SWAP } from "@/lib/motion-springs"
 import { cn } from "@/lib/utils"
 import { ComposerPlusSheet } from "./composer-plus-sheet"
 import { NasFilePicker } from "./nas-file-picker"
@@ -95,15 +97,29 @@ export function RoomComposer({
   textareaProps?: Pick<React.ComponentProps<"textarea">, "onSelect" | "onFocus" | "onBlur"> & { "data-entry-composer"?: boolean }
 }) {
   const [dragging, setDragging] = useState(false)
+  // 폰에서 입력칸에 포커스가 있으면 알약이 두 줄 카드가 된다 — 위 줄은 글, 아래 줄은 ＋ · 모델 칩 · 보내기(Claude iOS)
+  const [focused, setFocused] = useState(false)
+  const phone = useMediaQuery(PHONE_TOUCH_QUERY)
+  const expanded = phone && focused
 
-  // 내용만큼 늘린다 — 상한은 CSS 의 max-height(크기별로 다르다), 넘으면 안에서 민다
-  useEffect(() => {
+  // 내용만큼 늘린다 — 상한은 CSS 의 max-height(크기별로 다르다), 넘으면 안에서 민다.
+  // 높이는 140ms 에 걸쳐 바뀐다(transition). auto 로 재는 동안은 전환을 끄고 이전 높이로 되돌린 뒤 새 높이를 준다 —
+  // 그래야 줄바꿈한 프레임에 입력창과 위 글 칸이 22px 씩 한 번에 뛰지 않는다
+  useLayoutEffect(() => {
     const el = textareaRef.current
     if (!el) return
+    const prev = el.style.height
+    el.style.transition = "none"
     el.style.height = "auto"
     const limit = parseFloat(getComputedStyle(el).maxHeight)
-    el.style.height = `${Number.isNaN(limit) ? el.scrollHeight : Math.min(el.scrollHeight, limit)}px`
-  }, [value, textareaRef])
+    const next = `${Number.isNaN(limit) ? el.scrollHeight : Math.min(el.scrollHeight, limit)}px`
+    if (prev && prev !== next) {
+      el.style.height = prev
+      void el.offsetHeight
+    }
+    el.style.transition = ""
+    el.style.height = next
+  }, [value, textareaRef, expanded])
 
   const tooLong = maxLength !== undefined && value.length > maxLength
   const showCount = maxLength !== undefined && value.length > maxLength * 0.8
@@ -157,14 +173,15 @@ export function RoomComposer({
             남는 높이는 위아래 여백으로. 여러 줄로 늘면 단추는 아래에 붙는다(items-end). 2026-10-29 폰에서 글자가 아래로 처졌다 */}
         <div
           data-composer-pill
+          data-expanded={expanded || undefined}
           className={cn(
-            "flex items-end gap-2 rounded-[22px] border bg-card py-1 pr-1 shadow-[0_2px_8px_rgba(0,0,0,0.04)] focus-within:border-border-strong in-data-[messenger]:gap-2.5 in-data-[messenger]:rounded-[32px] in-data-[messenger]:py-1.5 in-data-[messenger]:pr-1.5 max-md:in-data-[messenger]:gap-[4px] max-md:in-data-[messenger]:rounded-[24px] max-md:in-data-[messenger]:py-[0.5px] max-md:in-data-[messenger]:pr-[1px]",
+            "flex items-end gap-2 max-md:in-data-[messenger]:data-[expanded]:flex-wrap max-md:in-data-[messenger]:data-[expanded]:rounded-[22px] max-md:in-data-[messenger]:data-[expanded]:gap-y-0 rounded-[22px] border bg-card py-1 pr-1 shadow-[0_2px_8px_rgba(0,0,0,0.04)] focus-within:border-border-strong in-data-[messenger]:gap-2.5 in-data-[messenger]:rounded-[32px] in-data-[messenger]:py-1.5 in-data-[messenger]:pr-1.5 max-md:in-data-[messenger]:gap-[4px] max-md:in-data-[messenger]:rounded-[24px] max-md:in-data-[messenger]:py-[0.5px] max-md:in-data-[messenger]:pr-[1px]",
             plus ? "pl-1 in-data-[messenger]:pl-1.5 max-md:in-data-[messenger]:pl-[1px]" : "pl-3.5 in-data-[messenger]:pl-[22px] max-md:in-data-[messenger]:pl-[16px]",
           )}
         >
           {plus}
           {/* 입력칸과 자리표시 겹치기 — 자리표시는 같은 글꼴 · 여백으로 글 바로 뒤에 놓인다 */}
-          <div className="relative flex min-w-0 flex-1">
+          <div className="relative flex min-w-0 flex-1 max-md:in-data-[messenger]:in-data-[expanded]:order-first max-md:in-data-[messenger]:in-data-[expanded]:basis-full max-md:in-data-[messenger]:in-data-[expanded]:px-[14px]">
           {ghost && (
             <div
               aria-hidden
@@ -177,6 +194,14 @@ export function RoomComposer({
           )}
           <textarea
             {...textareaProps}
+            onFocus={(e) => {
+              setFocused(true)
+              textareaProps?.onFocus?.(e)
+            }}
+            onBlur={(e) => {
+              setFocused(false)
+              textareaProps?.onBlur?.(e)
+            }}
             ref={textareaRef}
             value={value}
             onChange={(e) => onChange(e.target.value, e.target.selectionStart)}
@@ -207,15 +232,20 @@ export function RoomComposer({
             aria-label={ariaLabel}
             placeholder={placeholder}
             className={cn(
-              "max-h-40 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] in-data-[messenger]:max-h-48 in-data-[messenger]:min-h-[48px]! max-md:in-data-[messenger]:min-h-[44px]!",
+              "max-h-40 min-h-[32px] min-w-0 flex-1 resize-none bg-transparent transition-[height] duration-[140ms] ease-chat motion-reduce:transition-none outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] in-data-[messenger]:max-h-48 in-data-[messenger]:min-h-[48px]! max-md:in-data-[messenger]:min-h-[44px]!",
               COMPOSER_TEXT,
               longPlaceholder && "in-data-[messenger]:placeholder:text-[15px]",
             )}
           />
           </div>
           {beforeSend}
+          {/* 두 줄 카드에서는 보내기 · 중지가 아래 줄 오른쪽 끝으로 간다 */}
+          <span aria-hidden className="hidden max-md:in-data-[messenger]:in-data-[expanded]:block flex-1" />
+          {/* 보내기 ↔ 중지는 같은 자리에서 흐림 + 투명도로 바뀐다(SWAP 0.18s) */}
+          <AnimatePresence mode="popLayout" initial={false}>
           {/* 답하는 동안은 같은 자리 · 같은 크기의 중지 단추(■) — ChatGPT · Gemini 처럼. 입력칸은 그대로 써 둘 수 있다 */}
           {busy && onStop && (
+            <motion.span key="stop" className="inline-flex shrink-0" {...SWAP}>
             <Button
               size="icon"
               onClick={onStop}
@@ -227,9 +257,11 @@ export function RoomComposer({
             >
               {stopping ? <Spinner /> : <span aria-hidden className="size-[10px] rounded-[2px] bg-current in-data-[messenger]:size-[15px]" />}
             </Button>
+            </motion.span>
           )}
           {/* 답하는 중에도 쓴 글이 있으면 보내기가 중지 옆에 선다 — 그 글은 큐로 간다 */}
           {(!(busy && onStop) || canSend) && (
+            <motion.span key="send" className="inline-flex shrink-0" {...SWAP}>
             <Button
               size="icon"
               onClick={sendAndStay}
@@ -242,7 +274,9 @@ export function RoomComposer({
             >
               {busy && !onStop ? <Spinner /> : <HugeiconsIcon icon={ArrowUp01Icon} size={16} aria-hidden className="in-data-[messenger]:h-[24px]! in-data-[messenger]:w-[24px]!" />}
             </Button>
+            </motion.span>
           )}
+          </AnimatePresence>
         </div>
         <div
           data-composer-foot

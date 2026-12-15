@@ -90,13 +90,23 @@ export function AgentContextButton({ status, onOpen }: { status: AgentStatus | n
       aria-haspopup="dialog"
       aria-label={`모델 ${model}${effort ? ` · 노력 ${effort}` : ""} · 컨텍스트 ${pct === null ? "기록 없음" : percentLabel(pct)} · ${AGENT_PERMISSION_MODE_LABELS[mode]} — 모델 정보`}
       title={`${model}${effort ? ` ${effort}` : ""} · 컨텍스트 ${pct === null ? "–" : percentLabel(pct)}`}
-      className="touch-target relative mr-1 flex size-8 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-colors hover:bg-muted/60"
+      className={cn(
+        "touch-target relative mr-1 flex size-8 shrink-0 items-center justify-center self-center rounded-full text-muted-foreground transition-colors hover:bg-muted/60",
+        // 폰 입력창이 두 줄 카드일 때(room-composer · data-expanded)는 ＋ 옆의 「모델 · 컨텍스트」 칩
+        "max-md:in-data-[messenger]:in-data-[expanded]:w-auto max-md:in-data-[messenger]:in-data-[expanded]:bg-muted max-md:in-data-[messenger]:in-data-[expanded]:px-2.5",
+      )}
     >
-      <svg aria-hidden viewBox="0 0 28 28" className="size-7 -rotate-90">
+      <span
+        aria-hidden
+        className="hidden animate-in fade-in-0 delay-[70ms] duration-(--dur-fast) fill-mode-both whitespace-nowrap text-[12.5px] font-medium tabular-nums max-md:in-data-[messenger]:in-data-[expanded]:inline motion-reduce:animate-none"
+      >
+        {model} · {pct === null ? "–" : `${Math.round(pct)}%`}
+      </span>
+      <svg aria-hidden viewBox="0 0 28 28" className="size-7 -rotate-90 max-md:in-data-[messenger]:in-data-[expanded]:hidden">
         <circle cx="14" cy="14" r={R} fill="none" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2.5" />
         <circle cx="14" cy="14" r={R} fill="none" stroke="var(--primary)" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${(shown / 100) * C} ${C}`} />
       </svg>
-      <span aria-hidden className="absolute text-[10px] font-semibold tabular-nums text-foreground">{pct === null ? "–" : Math.round(pct)}</span>
+      <span aria-hidden className="absolute text-[10px] font-semibold tabular-nums text-foreground max-md:in-data-[messenger]:in-data-[expanded]:hidden">{pct === null ? "–" : Math.round(pct)}</span>
       {mode !== DEFAULT_AGENT_PERMISSION_MODE && (
         <span data-agent-chip-mode={AGENT_PERMISSION_MODE_LABELS[mode]} aria-hidden className="absolute top-0 right-0 size-2 rounded-full bg-primary ring-2 ring-card" />
       )}

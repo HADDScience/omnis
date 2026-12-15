@@ -17,6 +17,34 @@ function keepingBottom(change: () => void) {
   })
 }
 
+/** 키보드 곡선(Claude iOS 실측) — 올라올 때 330ms · 내려갈 때 270ms, 처음이 가장 빠른 감속 */
+const KEYBOARD_UP_MS = 330
+const KEYBOARD_DOWN_MS = 270
+const KEYBOARD_EASE = "cubic-bezier(0.22, 1, 0.36, 1)"
+
+function composerTops() {
+  return Array.from(document.querySelectorAll<HTMLElement>("[data-composer]"))
+    .filter((el) => el.getClientRects().length > 0)
+    .map((el) => [el, el.getBoundingClientRect().top] as const)
+}
+
+/**
+ * 붙이기 · 떼기는 한 프레임에 자리가 바뀐다 — 입력창만 예전 자리에서 새 자리로 미끄러지게 한다(FLIP).
+ * 본문은 같이 밀지 않는다. 움직임 줄이기면 바로 붙는다.
+ * iOS 의 visualViewport 이벤트가 키보드 움직임과 얼마나 맞물리는지는 실기에서 확인해야 한다(헤드리스에는 화면 키보드가 없다)
+ */
+function glide(before: ReturnType<typeof composerTops>, up: boolean) {
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
+  for (const [el, top] of before) {
+    const dy = top - el.getBoundingClientRect().top
+    if (Math.abs(dy) < 4) continue
+    el.animate([{ transform: `translateY(${dy}px)` }, { transform: "translateY(0)" }], {
+      duration: up ? KEYBOARD_UP_MS : KEYBOARD_DOWN_MS,
+      easing: KEYBOARD_EASE,
+    })
+  }
+}
+
 /**
  * 화면 키보드가 열렸는가(폰 · 태블릿). 앱 셸에서 한 번만 쓴다.
  *
@@ -38,6 +66,7 @@ export function useKeyboardOpen() {
     const dock = (height: number | null) => {
       if (height === dockedHeight) return
       dockedHeight = height
+      const before = composerTops()
       keepingBottom(() => {
         if (height === null) {
           root.removeAttribute("data-keyboard-docked")
@@ -51,6 +80,7 @@ export function useKeyboardOpen() {
           root.style.setProperty("--safe-bottom", "0px")
         }
       })
+      glide(before, height !== null)
     }
 
     const sync = () => {

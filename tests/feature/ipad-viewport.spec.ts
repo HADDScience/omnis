@@ -92,7 +92,7 @@ for (const [name, viewport, keyboardTop] of [
   ["iPad 세로", { width: 820, height: 1180 }, 860],
 ] as const) {
   test.describe(name, () => {
-    test.use({ viewport, hasTouch: true, isMobile: true })
+    test.use({ viewport, hasTouch: true, isMobile: true, reducedMotion: "reduce" })
 
     test("뱃지가 잘리지 않고 셸이 화면을 채운다", async ({ page }) => {
       await unreadNotifications(page)

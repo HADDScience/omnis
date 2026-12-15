@@ -14,7 +14,8 @@ import {
   PencilEdit01Icon,
 } from "@hugeicons/core-free-icons"
 import { ThreadComposer, type ThreadRefs } from "@/components/chat/thread-composer"
-import { MESSAGE_ENTER, MessageContent, MessageFiles, type FileInfo } from "@/components/chat/message-list"
+import { MESSAGE_ENTER, MessageContent, MessageFiles, SENDING_DIM, type FileInfo } from "@/components/chat/message-list"
+import { riseFromComposer } from "@/components/chat/rise-from-composer"
 import { MissingAttachmentTile } from "@/components/chat/missing-attachment"
 import { kakaoMissingAttachment, missingAttachmentRest } from "@/lib/kakao-placeholder"
 import { Spinner } from "@/components/ui/spinner"
@@ -508,10 +509,10 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                 )
               })}
               {showPending.map((p) => (
-                <div key={p.key} className={`-mx-3 mt-2.5 flex gap-2.5 px-3 pb-1 pt-1 ${MESSAGE_ENTER}`} aria-live="polite">
+                <div key={p.key} ref={riseFromComposer} className="-mx-3 mt-2.5 flex gap-2.5 px-3 pb-1 pt-1" aria-live="polite">
                   <span className="w-[28px] shrink-0 in-data-[messenger]:w-[38px]" />
                   <div className="min-w-0 flex-1">
-                    <div className="whitespace-pre-wrap break-keep text-[13px] leading-[1.6] text-foreground/60 in-data-[messenger]:text-[17px] [overflow-wrap:anywhere]">
+                    <div className={`whitespace-pre-wrap break-keep text-[13px] leading-[1.6] in-data-[messenger]:text-[17px] [overflow-wrap:anywhere] ${SENDING_DIM}`}>
                       {tidyBody(p.content)}
                     </div>
                     <div className="mt-1 flex items-center gap-1.5 text-[11px] text-muted-foreground in-data-[messenger]:text-[13px]">

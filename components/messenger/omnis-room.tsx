@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { DayDivider, MessageTime } from "@/components/chat/message-parts"
-import { MESSAGE_ENTER, MessageFiles, type FileInfo } from "@/components/chat/message-list"
+import { MESSAGE_ENTER, MessageFiles, SENDING_DIM, type FileInfo } from "@/components/chat/message-list"
+import { riseFromComposer } from "@/components/chat/rise-from-composer"
 import { OmnisAnswerBody } from "@/components/omnis/omnis-ask"
 import { AnswerActions } from "@/components/omnis/answer-actions"
 import { anchoredMessageId, answerAnchorId } from "@/lib/answer-actions"
@@ -1114,7 +1115,7 @@ export function OmnisRoom({
                 }}
               />
             )}
-            {pending && showPendingBubble(messages, pending) && <MyMessage content={pending.content} sending={!pending.questionId} fresh files={pending.files} />}
+            {pending && showPendingBubble(messages, pending) && <MyMessage content={pending.content} sending={!pending.questionId} rise files={pending.files} />}
             {(live || pending || running) && <LiveOmnis text={text} tools={live?.tools ?? []} resuming={!live && !pending} stopping={stopping} />}
             {busyName && !live && !pending && !running && (
               <p data-session-busy role="status" className="mt-3 text-center text-[12px] text-muted-foreground in-data-[messenger]:text-[14.5px]">
@@ -1334,6 +1335,7 @@ export function MyMessage({
   iso,
   sending = false,
   fresh = false,
+  rise = false,
   files,
   failed,
 }: {
@@ -1341,23 +1343,29 @@ export function MyMessage({
   iso?: string
   sending?: boolean
   fresh?: boolean
+  /** 막 보낸 질문 — 입력창에서 떠오른다(rise-from-composer.ts). 「보내는 중」 이 걷혀도 다시 움직이지 않는다 */
+  rise?: boolean
   files?: FileInfo[]
   /** 서버에 닿지 못한 질문 — 이유와 다시 보내기 · 지우기 */
   failed?: { reason: string; onRetry?: () => void; onDiscard: () => void }
 }) {
   return (
-    <div className={cn("mt-3 flex flex-col items-end gap-0.5 in-data-[messenger]:mt-5 in-data-[messenger]:gap-1", fresh && MESSAGE_ENTER)}>
+    <div
+      // 막 보낸 질문은 입력창에서 떠오른다(rise-from-composer.ts). 다른 새 글은 MESSAGE_ENTER
+      ref={rise ? riseFromComposer : undefined}
+      className={cn("mt-3 flex flex-col items-end gap-0.5 in-data-[messenger]:mt-5 in-data-[messenger]:gap-1", fresh && !rise && MESSAGE_ENTER)}
+    >
       {(files?.length ? visibleBody(content) : content) && <div
         className={cn(
           "max-w-[85%] whitespace-pre-wrap break-keep rounded-2xl rounded-br-md bg-primary/10 px-3.5 py-2 text-[13.5px] leading-[1.6] [overflow-wrap:anywhere] in-data-[messenger]:rounded-[24px] in-data-[messenger]:rounded-br-lg in-data-[messenger]:px-[18px] in-data-[messenger]:py-[12px] in-data-[messenger]:text-[17px] in-data-[messenger]:leading-[1.6]",
-          sending && "opacity-60",
+          sending && SENDING_DIM,
         )}
       >
         {tidyBody(content)}
       </div>}
       {/* 질문에 붙인 파일 — 사람 방과 같은 파일 카드(이미지는 미리보기), 말풍선 아래 오른쪽 */}
       {files && files.length > 0 && (
-        <div className={cn("flex max-w-[85%] justify-end [&>div]:items-end", sending && "opacity-60")}>
+        <div className={cn("flex max-w-[85%] justify-end [&>div]:items-end", sending && SENDING_DIM)}>
           <MessageFiles files={files} onPrimary />
         </div>
       )}
