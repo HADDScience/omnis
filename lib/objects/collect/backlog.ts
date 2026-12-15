@@ -14,6 +14,8 @@ import { collectMode } from "./config"
 import { collectRunId } from "./ids"
 import { collectMessage, type CollectOut } from "./index"
 import { backlogPick, backlogSince, pruneSkipped, retryLater, type BacklogSkipped } from "./backlog-rules"
+import { routeMessage } from "../classify/route"
+import { describeMedia } from "./media"
 
 const ENTITY = "collect"
 /** 방 잠금 · 건너뛴 기억 줄 — 실행 기록(collect-…)과 섞이지 않게 「collect.」 로 시작한다 */
@@ -34,7 +36,10 @@ type Run = (id: string, deadline: number) => Promise<CollectOut>
  * 분류 파이프라인 진입 함수(C, lib/objects/classify/route.ts routeMessage)는 머지되면 여기에 한 줄로 더한다(brief 「약속 기록」).
  * 단계 오류는 기록만 하고 다음 단계 · 다음 글로 간다. 스위치(OMNIS_ROUTE 등)는 단계가 스스로 읽는다
  */
-const ORDER_STEPS: { label: string; run: (messageId: string) => Promise<unknown> }[] = []
+const ORDER_STEPS: { label: string; run: (messageId: string) => Promise<unknown> }[] = [
+  // 글 분류 새 흐름(C) — OMNIS_ROUTE 가 off(기본)면 바로 돌아온다. 첨부 설명은 미디어 처리(B)
+  { label: "route", run: (id) => routeMessage(id, { describeMedia }) },
+]
 
 async function runInOrder(id: string, env: Env, deadline: number): Promise<CollectOut> {
   const out = await collectMessage(id, { env, deadline })
