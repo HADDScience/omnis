@@ -50,7 +50,8 @@ export function classifySources(v: string | undefined): ClassifySource[] {
   return CLASSIFY_SOURCES.filter((s) => s === "company" || want.has(s))
 }
 
-export function classifyConfig(env: Record<string, string | undefined> = process.env): ClassifyConfig {
+/** env 는 flagEnv() — 스위치 자리(OMNIS_CLASSIFY · OMNIS_CLASSIFY_SOURCES)가 Global Config 값으로 바뀐 것 */
+export function classifyConfig(env: Record<string, string | undefined>): ClassifyConfig {
   const thinking = (env.OMNIS_CLASSIFY_THINKING ?? "MINIMAL").trim().toUpperCase()
   return {
     mode: classifyMode(env.OMNIS_CLASSIFY),

@@ -7,6 +7,14 @@
 //       없으면 화면 · 도구는 읽기만 된다. 바꿀 때마다 ActivityLog(flag.changed)에 남긴다.
 // 시험: 읽기 함수 주입(setFlagsReader), e2e 는 GLOBAL_CONFIG · FLAGS_VERCEL_API 를 가짜 서버로.
 // 계획: mydocs/plans/2026-12-04-remote-flags.md
+//
+// 값을 두는 곳(2026-12-15 정우창 결정 — AGENTS.md 「값을 두는 곳」):
+//   스위치(여기) — 운영 중 재배포 없이 사람이 바꾸는 동작 값: 단계 올리기 off/dry/on · 비상 끄기 · 대상자 목록 · 모델 고르기.
+//                  비밀이 아니고, 바꾼 기록이 남고, 읽기 실패로 기본값에 가도 안전해야 한다.
+//   환경변수     — 키 · 토큰 · 암호화 키, 연결 주소 · 외부 주소 · 팀 ID, 운영 · 미리보기 · 로컬이 달라야 하는 값, 바뀌면 코드 · 마이그레이션이 따라가야 하는 값.
+//   DB           — 사람마다 다른 설정 · 업무 데이터(AI 예산 한도, 개인 알림 등). 스위치로 만들지 않는다.
+// 값 하나는 한 곳에만. 스위치 키는 flag() · flagEnv() · people() 로만 읽는다 — 이 파일들 밖에서 process.env 로 읽으면
+// lib/flags-env-guard.test.ts 가 실패한다.
 import { prisma } from "@/lib/db"
 import { writeActivity } from "@/lib/api"
 import {

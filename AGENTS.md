@@ -265,3 +265,17 @@ Strong success criteria let you loop independently. Weak criteria ("make it work
 - NAS(`~/NAS/HADD Science/`) 파일은 덮어쓰지 않는다.
   `{원본명}_{YYMMDD}_{이름}_{NN}.{확장자}` 로 새로 저장하고, 저장 뒤 다시 열어 무결성을 확인한다
 - `.env` 의 DB 비밀번호 · API 키 · 인증 정보는 공개 채널에 올리지 않는다
+
+## 값을 두는 곳 — 스위치 · 환경변수 · DB
+
+2026-12-15 정우창 결정. 자세한 것은 `lib/flags.ts` 머리 주석.
+
+| 곳 | 두는 값 | 조건 |
+|---|---|---|
+| 스위치(Global Config, `lib/flags-rules.ts`) | 운영 중 재배포 없이 사람이 바꾸는 동작 값 — 단계 올리기 off/dry/on · 비상 끄기 · 대상자 목록 · 모델 고르기 | 비밀이 아니다 · 바꾼 기록이 남는다 · 읽기 실패로 기본값에 가도 안전하다 |
+| 환경변수 | 키 · 토큰 · 암호화 키, DB · 저장소 연결 주소 · 외부 주소 · 팀 ID, 운영 · 미리보기 · 로컬이 달라야 하는 값, 바뀌면 마이그레이션 · 코드가 따라가야 하는 값 | |
+| DB | 사람마다 다른 설정 · 업무 데이터(AI 예산 한도, 개인 알림 등) | 스위치로 만들지 않는다 |
+
+- 값 하나는 한 곳에만 둔다
+- 스위치 키는 `flag()` · `flagEnv()` · `people()` 로만 읽는다. `lib/flags*.ts` 밖에서 `process.env` 로 직접 읽거나 파서가 `process.env` 를 기본 인자로 받으면 `lib/flags-env-guard.test.ts` 가 실패한다
+- 새 기능이 값을 새로 만들면 PR 본문에 어디(스위치 · 환경변수 · DB)에 두는지 적는다

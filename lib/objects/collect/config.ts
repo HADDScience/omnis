@@ -4,7 +4,8 @@
 export type CollectMode = "off" | "dry" | "on"
 
 /** off(기본): 아무것도 하지 않는다 · dry: 제안을 만들지 않고 실행 기록만 · on: 새벽 분류처럼 새 제안을 만든다 */
-export function collectMode(v: string | undefined = process.env.OMNIS_COLLECT): CollectMode {
+/** 값은 flag("OMNIS_COLLECT") · flagEnv() 로 읽어 넘긴다 — process.env 를 직접 보지 않는다(lib/flags.ts 머리 「값을 두는 곳」) */
+export function collectMode(v: string | undefined): CollectMode {
   const s = (v ?? "").trim().toLowerCase()
   return s === "dry" || s === "on" ? s : "off"
 }
