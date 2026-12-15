@@ -17,6 +17,7 @@ interface Box {
 interface Store {
   boxes: Map<string, Record<Folder, Box>>
   outbox: { address: string; envelope: { from: string; to: string[] }; raw: string }[]
+  drafts?: Map<string, Box>
 }
 
 const g = globalThis as unknown as { __omnisMailMock?: Store }
@@ -147,4 +148,35 @@ export const mockTransport: MailTransport = {
     const b = (await boxesOf(c.address)).SENT
     b.items.push({ uid: b.next++, source: raw, seen: true })
   },
+  // 임시보관함 — 주소가 "drafts-down" 으로 시작하면 저장이 연결 실패
+  async drafts(c, limit) {
+    check(c)
+    return [...draftsOf(c.address).items].sort((a, b) => b.uid - a.uid).slice(0, limit)
+  },
+  async draftSource(c, uid) {
+    check(c)
+    return draftsOf(c.address).items.find((m) => m.uid === uid)?.source ?? null
+  },
+  async appendDraft(c, raw, replaceUid) {
+    check(c)
+    if (c.address.toLowerCase().startsWith("drafts-down")) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })
+    const b = draftsOf(c.address)
+    const uid = b.next++
+    b.items.push({ uid, source: raw, seen: true })
+    if (replaceUid) b.items = b.items.filter((m) => m.uid !== replaceUid)
+    return uid
+  },
+  async deleteDraft(c, uid) {
+    check(c)
+    const b = draftsOf(c.address)
+    b.items = b.items.filter((m) => m.uid !== uid)
+  },
+}
+
+function draftsOf(address: string): Box {
+  const s = mockStore()
+  s.drafts ??= new Map()
+  const key = address.toLowerCase()
+  if (!s.drafts.has(key)) s.drafts.set(key, { uidValidity: "1", next: 1, items: [] })
+  return s.drafts.get(key)!
 }

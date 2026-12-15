@@ -16,6 +16,7 @@ import { MailThread } from "./mail-thread"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { MAIL_SENT_EVENT, openDraft, reopenSaved, useComposeState } from "./compose-store"
 import { emptyDraft } from "@/lib/mail/compose-draft"
+import { MailDraftRows, useMailDrafts } from "./mail-drafts"
 import { reloadsAfterSend } from "@/lib/mail/send-client"
 
 export interface MailStatus {
@@ -66,6 +67,9 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   const syncingRef = useRef(false)
   const [query, setQuery] = useState("")
   const atList = !threadId
+  // 받은 메일 · 임시보관함 — 임시보관이 있을 때만 고르는 줄이 보인다
+  const [folder, setFolder] = useState<"mail" | "drafts">("mail")
+  const { drafts, setDrafts } = useMailDrafts(status.connected)
 
   // 새 메일을 보낸 뒤 목록 다시 읽기 예약 — 보낸 사본은 응답 뒤에 들어온다
   const cancelReloads = useRef<(() => void) | null>(null)
@@ -234,10 +238,37 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                   )}
                 </div>
               )}
-              <nav aria-label="메일 스레드" className="min-h-0 flex-1 overflow-y-auto pb-24">
+              {(folder === "drafts" || !!drafts?.length) && (
+                <div role="tablist" aria-label="메일함" className="flex shrink-0 gap-1.5 border-b px-4 py-2">
+                  {(
+                    [
+                      ["mail", "메일", 0],
+                      ["drafts", "임시보관", drafts?.length ?? 0],
+                    ] as const
+                  ).map(([key, name, n]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      data-mail-folder={key}
+                      aria-selected={folder === key}
+                      onClick={() => setFolder(key)}
+                      className={cn("flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[13.5px] transition-colors", folder === key ? "glass font-semibold text-foreground" : "text-muted-foreground hover:bg-muted")}
+                    >
+                      {name}
+                      {n > 0 && <span className="text-[12px] text-muted-foreground tabular-nums">{n}</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <nav aria-label={folder === "drafts" ? "임시보관함" : "메일 스레드"} className="min-h-0 flex-1 overflow-y-auto pb-24">
+                {folder === "drafts" ? (
+                  drafts && <MailDraftRows drafts={drafts} when={when} onRemove={(uid) => setDrafts((l) => l && l.filter((x) => x.uid !== uid))} />
+                ) : (
+                  <>
                 {saved && (
                   <button type="button" data-mail-saved-draft onClick={reopenSaved} className="flex w-full flex-col gap-0.5 border-b border-border/50 px-4 py-3 text-left transition-colors hover:bg-muted/50">
-                    <span className="text-[12.5px] font-semibold text-destructive">임시 저장</span>
+                    <span className="text-[12.5px] font-semibold text-destructive">임시보관</span>
                     <span className="truncate text-[13.5px]">{saved.subject.trim() || saved.to.trim() || "(제목 없음)"}</span>
                   </button>
                 )}
@@ -284,6 +315,8 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                       </p>
                     </a>
                   ))
+                )}
+                  </>
                 )}
               </nav>
               <button

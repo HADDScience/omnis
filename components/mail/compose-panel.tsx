@@ -24,7 +24,8 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Spinner } from "@/components/ui/spinner"
 import { useMediaQuery } from "@/hooks/use-media-query"
 import { apiUrl } from "@/lib/base-path"
-import { appendAddr, canSend, sendFields, type ComposeDraft } from "@/lib/mail/compose-draft"
+import { addTokens, canSend, chipOf, commitTyping, isEmail, pastedTokens, pickInto, recipientSummary, removeChip, sendFields, splitField, type ComposeDraft } from "@/lib/mail/compose-draft"
+import { avatarText, avatarTone } from "@/lib/chat-layout"
 import { withoutChosen, type Contact } from "@/lib/mail/contacts"
 import { newSendId, postMail } from "@/lib/mail/send-client"
 import { cn } from "@/lib/utils"
@@ -67,23 +68,31 @@ function useVisualViewport(enabled: boolean) {
 
 const avatarHue = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
 
-function Avatar({ c }: { c: Contact }) {
-  const label = (c.name || c.address).trim()
+/** 사람 얼굴 — 옴니스 구성원은 옴니스 어디서나 보는 그 얼굴(이름 색 · 글자), 바깥 사람은 주소로 정한 색에 첫 글자 */
+function PersonAvatar({ name, address, member, size }: { name: string | null; address: string; member?: boolean; size: number }) {
+  const label = (name || address).trim()
+  const style = { width: size, height: size, fontSize: Math.round(size * (member ? 0.36 : 0.4)) }
+  if (member && name)
+    return (
+      <span aria-hidden data-mail-avatar="member" className={cn("flex shrink-0 items-center justify-center rounded-full font-semibold tracking-tight", avatarTone(name))} style={style}>
+        {avatarText(name)}
+      </span>
+    )
   return (
-    <span aria-hidden className="flex size-[44px] items-center justify-center rounded-full text-[15px] font-semibold text-white" style={{ background: `oklch(0.62 0.12 ${avatarHue(c.address)})` }}>
+    <span aria-hidden data-mail-avatar="outside" className="flex shrink-0 items-center justify-center rounded-full font-semibold text-white" style={{ ...style, background: `oklch(0.62 0.12 ${avatarHue(address.toLowerCase())})` }}>
       {label.slice(0, 1).toUpperCase()}
     </span>
   )
 }
 
-/** 받는 사람 칸에 초점이 있는 동안 아래에 뜨는 추천 — 최근 주고받은 사람, 옴니스 구성원. 누르면 받는 사람에 붙는다 */
+/** 받는 사람 칸에 초점이 있는 동안 아래에 뜨는 추천 — 최근 주고받은 사람, 옴니스 구성원. 누르면 칩으로 붙는다 */
 function Suggestions({ list, field, onPick }: { list: Contact[]; field: string; onPick: (next: string) => void }) {
-  const parts = field.split(/[,;]/)
-  const token = parts[parts.length - 1].trim().toLowerCase()
+  const token = splitField(field).typing.trim().toLowerCase()
   const shown = withoutChosen(list, field).filter((c) => !token || c.address.toLowerCase().includes(token) || (c.name ?? "").toLowerCase().includes(token))
   if (!shown.length) return null
   return (
-    <div data-mail-suggest className="-mx-1 flex gap-1 overflow-x-auto px-1 pt-1 pb-2 [scrollbar-width:none]">
+    // shrink-0 — 스크롤 칸(flex 세로) 안에서 줄어들어 얼굴 위쪽만 보이던 것을 막는다
+    <div data-mail-suggest className="-mx-1 flex shrink-0 gap-1 overflow-x-auto px-1 pt-2 pb-2 [scrollbar-width:none]">
       {shown.map((c) => (
         <button
           key={c.address}
@@ -92,13 +101,126 @@ function Suggestions({ list, field, onPick }: { list: Contact[]; field: string; 
           title={c.address}
           // 받는 사람 칸의 초점을 잃지 않게 — 누른 뒤에도 추천 줄이 남아 여러 명을 이어 고른다
           onPointerDown={(e) => e.preventDefault()}
-          onClick={() => onPick(appendAddr(parts.slice(0, -1).join(","), c))}
-          className="flex w-[64px] shrink-0 flex-col items-center gap-1 rounded-2xl py-1 hover:bg-muted/60"
+          onClick={() => onPick(pickInto(field, c))}
+          className="flex w-[68px] shrink-0 flex-col items-center gap-1 rounded-2xl py-1.5 hover:bg-muted/60"
         >
-          <Avatar c={c} />
-          <span className="w-full truncate text-center text-[11.5px]">{c.name || c.address.split("@")[0]}</span>
+          <PersonAvatar name={c.name} address={c.address} member={c.member} size={44} />
+          <span className="line-clamp-2 w-full text-center text-[11.5px] leading-tight break-keep">{c.name || c.address.split("@")[0]}</span>
         </button>
       ))}
+    </div>
+  )
+}
+
+/** 떠 있는 폰 시트 수 — 뒤로 가기 기록을 걷을지 정한다 */
+let sheetMounts = 0
+
+const chipsPart = (chips: string[]) => (chips.length ? chips.join(", ") + ", " : "")
+
+/**
+ * 받는 사람 · 참조 · 숨은참조 — 확정한 주소는 칩(얼굴 + 이름), 끝에 치는 칸. 쉼표 · 세미콜론 · Enter 는 칩으로 확정,
+ * 스페이스는 주소 꼴일 때 확정. 빈 칸에서 Backspace 는 마지막 칩을 통째로 뺀다. 여러 주소를 붙여넣으면 칩 여러 개
+ */
+function RecipientField({
+  id,
+  label,
+  value,
+  onChange,
+  contacts,
+  inputRef,
+  onFocus,
+  onBlur,
+  labelClass,
+  trailing,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (next: string) => void
+  contacts: Contact[]
+  inputRef?: React.Ref<HTMLInputElement>
+  onFocus: () => void
+  onBlur: () => void
+  labelClass: string
+  trailing?: React.ReactNode
+}) {
+  const { chips, typing } = splitField(value)
+  const byAddr = useMemo(() => new Map(contacts.map((c) => [c.address.toLowerCase(), c])), [contacts])
+  const commit = () => typing.trim() && onChange(commitTyping(value))
+  return (
+    <div data-mail-field={id} className="flex min-h-[44px] shrink-0 items-start gap-2 border-b border-foreground/10">
+      <label htmlFor={`mail-compose-${id}`} className={cn(labelClass, "flex h-[44px] items-center")}>
+        {label}
+      </label>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 py-[7px]">
+        {chips.map((raw, i) => {
+          const c = chipOf(raw)
+          const known = byAddr.get(c.address.toLowerCase())
+          const name = c.name || known?.name || null
+          return (
+            <span
+              key={`${i}-${raw}`}
+              data-mail-chip={c.address}
+              data-invalid={c.valid ? undefined : ""}
+              title={c.address}
+              className={cn(
+                "glass flex h-[30px] max-w-full min-w-0 items-center gap-1.5 rounded-full pr-0.5 pl-[3px] text-[14px]",
+                !c.valid && "text-destructive ring-1 ring-destructive/40",
+              )}
+            >
+              <PersonAvatar name={name} address={c.address} member={known?.member} size={24} />
+              <span className="min-w-0 truncate">{name || c.address}</span>
+              <button
+                type="button"
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={() => onChange(removeChip(value, i))}
+                aria-label={`${name || c.address} 빼기`}
+                className="touch-target flex size-[26px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted"
+              >
+                <HugeiconsIcon icon={Cancel01Icon} size={13} aria-hidden />
+              </button>
+            </span>
+          )
+        })}
+        <input
+          id={`mail-compose-${id}`}
+          ref={inputRef}
+          value={typing}
+          onChange={(e) => {
+            const raw = e.target.value
+            // 쉼표 · 세미콜론 · 줄바꿈 — 칩으로 확정. 스페이스 — 주소 꼴이면 확정
+            if (/[,;\n]/.test(raw) || (/\s$/.test(raw) && isEmail(raw))) return onChange(addTokens(value, pastedTokens(raw)))
+            onChange(chipsPart(chips) + raw.replace(/^\s+/, ""))
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return
+            if (e.key === "Enter" && typing.trim()) {
+              e.preventDefault()
+              commit()
+            } else if (e.key === "Backspace" && !typing && chips.length) {
+              e.preventDefault()
+              onChange(removeChip(value, chips.length - 1))
+            }
+          }}
+          onPaste={(e) => {
+            const text = e.clipboardData.getData("text")
+            const tokens = pastedTokens(typing + text)
+            if (tokens.length < 2 && !/[,;\n]/.test(text)) return
+            e.preventDefault()
+            onChange(addTokens(value, tokens))
+          }}
+          onFocus={onFocus}
+          onBlur={() => {
+            commit()
+            onBlur()
+          }}
+          className="h-[30px] min-w-[5rem] flex-1 bg-transparent text-[15px] outline-none"
+          inputMode="email"
+          autoComplete="off"
+          aria-label={label}
+        />
+      </div>
+      {trailing}
     </div>
   )
 }
@@ -113,8 +235,9 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
   const [sendError, setSendError] = useState<string | null>(null)
   const [showCc, setShowCc] = useState(() => !!(d.cc || d.bcc))
   const [showQuote, setShowQuote] = useState(false)
-  const [toFocused, setToFocused] = useState(false)
-  const [asking, setAsking] = useState(false)
+  const [focusField, setFocusField] = useState<"to" | "cc" | "bcc" | null>(null)
+  // 받는 사람 줄 접기 — 본문을 쓰기 시작하면 「노혜린 외 3명」 한 줄로. 누르면 다시 편다
+  const [collapsed, setCollapsed] = useState(() => !!d.text.trim() && !!recipientSummary(d))
   const [people, setPeople] = useState<{ from: string | null; contacts: Contact[] }>({ from: null, contacts: [] })
   const fileInput = useRef<HTMLInputElement>(null)
   const firstField = useRef<HTMLInputElement>(null)
@@ -145,11 +268,6 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [doneKey])
 
-  const content = useMemo(() => {
-    if (d.text.trim() || d.files.length || att.items.length || d.bcc.trim()) return true
-    const b = s.base
-    return !b || d.to.trim() !== b.to.trim() || d.cc.trim() !== b.cc.trim() || d.subject.trim() !== b.subject.trim()
-  }, [d, s.base, att.items.length])
   const ready = canSend(d) && !sending && !att.uploading && !att.failed
 
   async function send() {
@@ -172,14 +290,34 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
     }
   }
 
-  /** 닫기 — 쓴 것이 있으면 폰은 묻고, PC 는 임시 저장한다 */
+  /** 닫기(×, 바깥, 뒤로) — 쓴 것이 있으면 웍스 임시보관함에 저장한다. 빈 것은 저장하지 않는다 */
   function requestClose() {
     if (sending) return
-    if (!content) return closeCompose(false)
-    if (phone) return setAsking(true)
     closeCompose(true)
-    toast("임시 저장했습니다")
   }
+
+  // 폰의 뒤로 — 시트를 열 때 기록을 하나 쌓고, 뒤로 가면 닫는다(임시보관). 다른 길로 닫으면 쌓은 기록을 걷는다
+  // 걷기는 한 박자 늦춘다 — 개발 모드의 다시 붙이기 · 다음 초안으로 바로 바뀔 때는 시트가 그대로 떠 있어 걷지 않는다
+  useEffect(() => {
+    if (!phone) return
+    sheetMounts++
+    if (!window.history.state?.omnisMailCompose) window.history.pushState({ ...(window.history.state ?? {}), omnisMailCompose: true }, "")
+    let closedByBack = false
+    const onPop = () => {
+      if (window.history.state?.omnisMailCompose) return
+      closedByBack = true
+      closeCompose(true)
+    }
+    window.addEventListener("popstate", onPop)
+    return () => {
+      sheetMounts--
+      window.removeEventListener("popstate", onPop)
+      if (closedByBack) return
+      setTimeout(() => {
+        if (sheetMounts === 0 && window.history.state?.omnisMailCompose) window.history.back()
+      }, 0)
+    }
+  }, [phone])
 
   const pick = () => fileInput.current?.click()
   const fileInputEl = (
@@ -205,50 +343,60 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
           <SendError error={sendError} onRetry={() => void send()} disabled={sending} />
         </div>
       )}
-      <div className={row}>
-        <label htmlFor="mail-compose-to" className={label}>
-          받는 사람
-        </label>
-        <input
-          id="mail-compose-to"
-          ref={firstField}
-          value={d.to}
-          onChange={(e) => updateDraft({ to: e.target.value })}
-          onFocus={() => setToFocused(true)}
-          onBlur={() => setToFocused(false)}
-          className={field}
-          inputMode="email"
-          autoComplete="off"
-          aria-label="받는 사람"
-        />
-        {!showCc && (
-          <button type="button" data-mail-compose-cc-toggle onClick={() => setShowCc(true)} aria-label="참조 · 숨은참조" className="touch-target flex size-[36px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted">
-            <HugeiconsIcon icon={ArrowDown01Icon} size={18} aria-hidden />
-          </button>
-        )}
-      </div>
-      {toFocused && <Suggestions list={people.contacts} field={d.to} onPick={(to) => updateDraft({ to })} />}
-      {showCc && (
+      {collapsed ? (
+        <button
+          type="button"
+          data-mail-compose-summary
+          onClick={() => {
+            setCollapsed(false)
+            setTimeout(() => firstField.current?.focus({ preventScroll: true }), 0)
+          }}
+          className={cn(row, "w-full shrink-0 text-left")}
+        >
+          <span className={label}>받는 사람</span>
+          <span className="min-w-0 flex-1 truncate text-[15px]">{recipientSummary(d)}</span>
+          <HugeiconsIcon icon={ArrowDown01Icon} size={16} aria-hidden className="mr-2.5 shrink-0 text-muted-foreground" />
+        </button>
+      ) : (
         <>
-          <label className={row}>
-            <span className={label}>참조</span>
-            <input value={d.cc} onChange={(e) => updateDraft({ cc: e.target.value })} className={field} inputMode="email" autoComplete="off" aria-label="참조" />
-          </label>
-          <label className={row}>
-            <span className={label}>숨은참조</span>
-            <input value={d.bcc} onChange={(e) => updateDraft({ bcc: e.target.value })} className={field} inputMode="email" autoComplete="off" aria-label="숨은참조" />
-          </label>
+          <RecipientField
+            id="to"
+            label="받는 사람"
+            value={d.to}
+            onChange={(to) => updateDraft({ to })}
+            contacts={people.contacts}
+            inputRef={firstField}
+            onFocus={() => setFocusField("to")}
+            onBlur={() => setFocusField(null)}
+            labelClass={label}
+            trailing={
+              !showCc && (
+                <button type="button" data-mail-compose-cc-toggle onClick={() => setShowCc(true)} aria-label="참조 · 숨은참조" className="touch-target mt-1 flex size-[36px] shrink-0 items-center justify-center rounded-full text-muted-foreground hover:bg-muted">
+                  <HugeiconsIcon icon={ArrowDown01Icon} size={18} aria-hidden />
+                </button>
+              )
+            }
+          />
+          {focusField === "to" && <Suggestions list={people.contacts} field={d.to} onPick={(to) => updateDraft({ to })} />}
+          {showCc && (
+            <>
+              <RecipientField id="cc" label="참조" value={d.cc} onChange={(cc) => updateDraft({ cc })} contacts={people.contacts} onFocus={() => setFocusField("cc")} onBlur={() => setFocusField(null)} labelClass={label} />
+              {focusField === "cc" && <Suggestions list={people.contacts} field={d.cc} onPick={(cc) => updateDraft({ cc })} />}
+              <RecipientField id="bcc" label="숨은참조" value={d.bcc} onChange={(bcc) => updateDraft({ bcc })} contacts={people.contacts} onFocus={() => setFocusField("bcc")} onBlur={() => setFocusField(null)} labelClass={label} />
+              {focusField === "bcc" && <Suggestions list={people.contacts} field={d.bcc} onPick={(bcc) => updateDraft({ bcc })} />}
+            </>
+          )}
+          {phone && people.from && (
+            <div className={cn(row, "shrink-0")}>
+              <span className={label}>보낸 사람</span>
+              <span data-mail-compose-from className="min-w-0 flex-1 truncate text-[15px]">
+                {people.from}
+              </span>
+            </div>
+          )}
         </>
       )}
-      {phone && people.from && (
-        <div className={row}>
-          <span className={label}>보낸 사람</span>
-          <span data-mail-compose-from className="min-w-0 flex-1 truncate text-[15px]">
-            {people.from}
-          </span>
-        </div>
-      )}
-      <label className={row}>
+      <label className={cn(row, "shrink-0")}>
         <span className={cn(label, !phone && "sr-only")}>제목</span>
         <input value={d.subject} onChange={(e) => updateDraft({ subject: e.target.value })} className={field} placeholder={phone ? undefined : "제목"} aria-label="제목" />
       </label>
@@ -256,7 +404,11 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
         ref={body}
         data-mail-compose-body
         value={d.text}
-        onChange={(e) => updateDraft({ text: e.target.value })}
+        onChange={(e) => {
+          updateDraft({ text: e.target.value })
+          if (!collapsed && e.target.value.trim() && recipientSummary(d)) setCollapsed(true)
+        }}
+        onFocus={() => d.text.trim() && recipientSummary(d) && setCollapsed(true)}
         aria-label="본문"
         className="min-h-[9rem] w-full flex-1 resize-none bg-transparent py-3 text-[15px] leading-relaxed outline-none"
       />
@@ -286,32 +438,16 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
 
   const ask = (
     <AnimatePresence>
-      {(asking || s.pending) && (
+      {s.pending && (
         <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="absolute inset-0 z-10 flex items-end justify-center bg-black/25 p-3 md:items-center">
-          <div role="alertdialog" aria-label={s.pending ? "쓰던 메일" : "메일 닫기"} data-mail-compose-ask className="glass flex w-full max-w-[360px] flex-col gap-1 rounded-3xl p-2">
-            <p className="px-3 pt-2 pb-1 text-[14.5px] font-semibold">{s.pending ? "쓰던 메일이 있습니다" : "이 메일을 어떻게 할까요?"}</p>
-            {s.pending ? (
-              <>
-                <Button type="button" className="h-[44px] rounded-full" onClick={() => resolvePending(true)}>
-                  임시 저장하고 새로 쓰기
-                </Button>
-                <Button type="button" variant="ghost" className="h-[44px] rounded-full" onClick={() => resolvePending(false)}>
-                  계속 쓰기
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button type="button" className="h-[44px] rounded-full" onClick={() => closeCompose(true)}>
-                  임시 저장
-                </Button>
-                <Button type="button" variant="ghost" className="h-[44px] rounded-full text-destructive" onClick={() => closeCompose(false)}>
-                  버리기
-                </Button>
-                <Button type="button" variant="ghost" className="h-[44px] rounded-full" onClick={() => setAsking(false)}>
-                  계속 쓰기
-                </Button>
-              </>
-            )}
+          <div role="alertdialog" aria-label="쓰던 메일" data-mail-compose-ask className="glass flex w-full max-w-[360px] flex-col gap-1 rounded-3xl p-2">
+            <p className="px-3 pt-2 pb-1 text-[14.5px] font-semibold">쓰던 메일이 있습니다</p>
+            <Button type="button" className="h-[44px] rounded-full" onClick={() => resolvePending(true)}>
+              임시보관하고 새로 쓰기
+            </Button>
+            <Button type="button" variant="ghost" className="h-[44px] rounded-full" onClick={() => resolvePending(false)}>
+              계속 쓰기
+            </Button>
           </div>
         </motion.div>
       )}
@@ -373,7 +509,7 @@ export function ComposePanel({ draft: d }: { draft: ComposeDraft }) {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="min-w-40">
                   {!showCc && <DropdownMenuItem onClick={() => setShowCc(true)}>참조 · 숨은참조</DropdownMenuItem>}
-                  <DropdownMenuItem onClick={() => closeCompose(true)}>임시 저장</DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => closeCompose(true)}>임시보관</DropdownMenuItem>
                   <DropdownMenuItem variant="destructive" onClick={() => closeCompose(false)}>
                     버리기
                   </DropdownMenuItem>

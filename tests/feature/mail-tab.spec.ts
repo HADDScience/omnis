@@ -246,13 +246,14 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       // 전체답장 — 작성 패널이 받는 사람 · 참조를 채워 연다(보내지 않고 닫는다 — 쓴 것이 없으면 묻지 않는다)
       const panel = page.locator("[data-mail-compose]")
       await thread.locator('[data-mail-action="all"]').click()
-      await expect(panel.getByLabel("참조", { exact: true })).toHaveValue(/jiyoung@ganabio\.example/)
+      await expect(panel.locator('[data-mail-field="cc"] [data-mail-chip="jiyoung@ganabio.example"]')).toBeVisible()
       await panel.getByRole("button", { name: "닫기", exact: true }).click()
       await expect(panel).toHaveCount(0)
 
       // 답장 — In-Reply-To · References · RE: 제목, 보낸편지함 사본이 줄기에 붙는다
       await thread.locator('[data-mail-action="reply"]').click()
-      await expect(panel.getByLabel("받는 사람", { exact: true })).toHaveValue("김민수 (가나바이오) <minsu@ganabio.example>")
+      await expect(panel.locator('[data-mail-field="to"] [data-mail-chip]')).toHaveCount(1)
+      await expect(panel.locator('[data-mail-field="to"] [data-mail-chip="minsu@ganabio.example"]')).toContainText("김민수 (가나바이오)")
       await expect(panel.getByLabel("제목", { exact: true })).toHaveValue("RE: ADDGEL 샘플 견적 문의")
       await panel.getByLabel("본문", { exact: true }).fill("발주 확인했습니다. 이번 주 금요일 발송 예정입니다.")
       await shot(page, `${kind}-3b-reply`)
@@ -309,6 +310,9 @@ for (const [kind, viewport] of [["pc", { width: 1440, height: 900 }], ["phone", 
       await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 15_000 })
       await compose.locator("[data-mail-compose-send]").click()
       await expect(page.getByText("받는 사람 주소를 확인해 주세요")).toBeVisible()
+      // 본문을 써서 받는 사람 줄이 한 줄로 접혀 있다 — 펴고, 잘못 쓴 칩을 빼고 다시 쓴다
+      await compose.locator("[data-mail-compose-summary]").click()
+      await compose.getByRole("button", { name: "이름없음 빼기" }).click()
       await compose.getByLabel("받는 사람", { exact: true }).fill("김민수 <minsu@ganabio.example>")
       await compose.locator("[data-mail-compose-send]").click()
       // 보내면 바로 목록으로 — 보낸 사본은 응답 뒤에 들어와 목록에 나타난다

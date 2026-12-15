@@ -29,6 +29,8 @@ export interface ComposeDraft {
   forwardFiles?: number
   /** 인용을 서버가 붙인다 — 원 메일을 화면이 갖고 있지 않은 회신(옴니스 메일 초안 카드의 「고쳐 쓰기」) */
   serverQuote?: boolean
+  /** 웍스 임시보관함의 UID — 거기서 다시 연 초안. 다시 저장하면 이 통을 바꾸고, 보내면 지운다 */
+  draftUid?: number
 }
 
 /** 회신 · 전달할 원 메일 — 스레드 화면의 ThreadMessage 에서 쓰는 칸만 */
@@ -50,6 +52,20 @@ export function formatAddr(a: { name?: string | null; address: string }): string
   const name = a.name?.trim()
   if (!name || name.toLowerCase() === a.address.toLowerCase()) return a.address
   return /[,;<>"]/.test(name) ? `"${name.replace(/"/g, "")}" <${a.address}>` : `${name} <${a.address}>`
+}
+
+/** 받는 사람 칸 → 주소 목록(주소 꼴인 것만). 「이름 <주소>」 · 「"이름" <주소>」 · 「주소」 */
+export function parseAddrList(field: string): { name: string | null; address: string }[] {
+  return field
+    .split(/[,;\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .flatMap((part) => {
+      const m = /^(.*)<([^>]+)>$/.exec(part)
+      const address = (m ? m[2] : part).trim()
+      if (!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(address)) return []
+      return [{ name: m ? m[1].trim().replace(/^"|"$/g, "") || null : null, address }]
+    })
 }
 
 export const formatAddrs = (list: { name?: string | null; address: string }[]) => list.map(formatAddr).join(", ")
@@ -105,6 +121,7 @@ export function sendFields(d: ComposeDraft, fileIds: string[]): [string, string]
   out.push(["to", d.to], ["cc", d.cc], ["bcc", d.bcc], ["subject", d.subject])
   out.push(["text", d.quote.trim() ? `${d.text.trimEnd()}\n\n${d.quote}` : d.text])
   for (const id of fileIds) out.push(["fileIds", id])
+  if (d.draftUid) out.push(["draftUid", String(d.draftUid)])
   return out
 }
 
@@ -142,9 +159,79 @@ export function parseSavedDraft(raw: string | null): { draft: ComposeDraft; open
         files,
         forwardFiles: typeof d.forwardFiles === "number" ? d.forwardFiles : undefined,
         ...(d.serverQuote ? { serverQuote: true } : {}),
+        ...(typeof d.draftUid === "number" ? { draftUid: d.draftUid } : {}),
       },
     }
   } catch {
     return null
   }
+}
+
+const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/
+export const isEmail = (s: string) => EMAIL_RE.test(s.trim())
+
+/** 칩 하나의 꼴 — 「이름 <주소>」 · 「주소」 · 그 밖(주소가 아님) */
+export function chipOf(token: string): { name: string | null; address: string; valid: boolean } {
+  const m = /^(.*)<([^>]+)>$/.exec(token.trim())
+  const address = (m ? m[2] : token).trim()
+  return { name: m ? m[1].trim().replace(/^"|"$/g, "") || null : null, address, valid: isEmail(address) }
+}
+
+/**
+ * 받는 사람 칸 → 확정된 칩 · 치는 중인 글자. 칸 문자열은 「칩, 칩, 치는 중」 — 구분자(쉼표 · 세미콜론 · 줄바꿈)로 끝나면 치는 중은 없다.
+ * 초안은 이 문자열 하나를 그대로 들고 보낸다(치는 중인 것도 보낼 때는 받는 사람이다)
+ */
+export function splitField(field: string): { chips: string[]; typing: string } {
+  const parts = field.split(/[,;\n]/)
+  const typing = parts.pop() ?? ""
+  return { chips: parts.map((s) => s.trim()).filter(Boolean), typing: typing.replace(/^\s+/, "") }
+}
+
+const joinChips = (chips: string[], typing = "") => (chips.length ? chips.join(", ") + ", " : "") + typing
+
+/** 치는 중인 글자를 칩으로 */
+export function commitTyping(field: string): string {
+  const { chips, typing } = splitField(field)
+  return joinChips(typing.trim() ? [...chips, typing.trim()] : chips)
+}
+
+/** 칩 하나를 뺀다(치는 중인 글자는 그대로) */
+export function removeChip(field: string, index: number): string {
+  const { chips, typing } = splitField(field)
+  return joinChips(chips.filter((_, i) => i !== index), typing)
+}
+
+/** 치는 중인 글자를 이 사람으로 바꿔 칩으로 — 추천을 눌렀을 때 */
+export function pickInto(field: string, a: { name?: string | null; address: string }): string {
+  const { chips } = splitField(field)
+  const key = a.address.toLowerCase()
+  if (chips.some((c) => chipOf(c).address.toLowerCase() === key)) return joinChips(chips)
+  return joinChips([...chips, formatAddr(a)])
+}
+
+/** 붙여넣은 글 → 칩들. 쉼표 · 세미콜론 · 줄바꿈으로 나누고, 꺾쇠 없이 공백으로 이어진 주소들도 나눈다 */
+export function pastedTokens(text: string): string[] {
+  return text
+    .split(/[,;\n]/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .flatMap((part) => (!part.includes("<") && part.split(/\s+/).every(isEmail) ? part.split(/\s+/) : [part]))
+}
+
+/** 칩을 더한다 — 붙여넣기 */
+export function addTokens(field: string, tokens: string[]): string {
+  const { chips } = splitField(field)
+  return joinChips([...chips, ...tokens])
+}
+
+/** 접힌 받는 사람 한 줄 — 「노혜린 외 3명」. 받는 사람 · 참조 · 숨은참조를 모두 센다 */
+export function recipientSummary(d: Pick<ComposeDraft, "to" | "cc" | "bcc">): string {
+  const all = [d.to, d.cc, d.bcc].flatMap((f) => {
+    const { chips, typing } = splitField(f)
+    return typing.trim() ? [...chips, typing.trim()] : chips
+  })
+  if (!all.length) return ""
+  const first = chipOf(all[0])
+  const name = first.name || first.address
+  return all.length === 1 ? name : `${name} 외 ${all.length - 1}명`
 }

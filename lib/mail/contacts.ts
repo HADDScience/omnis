@@ -6,6 +6,8 @@ export interface Contact {
   address: string
   /** 최근 주고받은 상대인가 · 구성원인가 */
   from: "recent" | "member"
+  /** 옴니스 구성원 주소인가 — 칩 · 추천에 구성원 얼굴을 쓴다 */
+  member?: boolean
 }
 
 /** 최근 메일 한 통의 사람들 — 보낸 사람 · 받는 사람 · 참조 */
@@ -39,6 +41,8 @@ export function suggestContacts(mails: RecentMail[], members: { name: string; em
     for (const a of [...m.to, ...m.cc]) add(a.name, a.address, "recent")
   }
   for (const u of members) if (u.email) add(u.name, u.email, "member")
+  const memberSet = new Set(members.flatMap((u) => (u.email ? [low(u.email)] : [])))
+  for (const c of out.values()) if (memberSet.has(low(c.address))) c.member = true
   return [...out.values()].slice(0, limit)
 }
 

@@ -40,7 +40,7 @@ export async function mailStatus(userId: string, accountEmail: string | null) {
   return { connected: false as const, address: d.address, addressSource: d.source }
 }
 
-async function credsOf(userId: string): Promise<Creds | null> {
+export async function credsOf(userId: string): Promise<Creds | null> {
   const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true } })
   return acc?.secretEnc ? { address: acc.address, password: openSecret(acc.secretEnc) } : null
 }
