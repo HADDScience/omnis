@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useSearchParams } from "next/navigation"
+import { MAIL_BACK_KEY, MAIL_BACK_PARAM, backRecord, readBack, safeBack } from "@/lib/mail/connect-return"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Attachment01Icon, Logout01Icon, PencilEdit02Icon, RefreshIcon, Search01Icon } from "@hugeicons/core-free-icons"
 import { Skeleton } from "@/components/ui/skeleton"
@@ -68,6 +69,27 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   // 새 메일을 보낸 뒤 목록 다시 읽기 예약 — 보낸 사본은 응답 뒤에 들어온다
   const cancelReloads = useRef<(() => void) | null>(null)
   useEffect(() => () => cancelReloads.current?.(), [])
+
+  // 옴니스 대화의 「연결하기」 로 왔으면 — 연결이 끝나면 그 대화로 돌아간다(lib/mail/connect-return.ts).
+  // 홈 화면 앱은 Safari 에 다녀오며 화면을 다시 그릴 수 있어 돌아갈 곳을 저장해 둔다. 그냥 연 메일 탭이면 지운다
+  const backParam = safeBack(sp.get(MAIL_BACK_PARAM))
+  useEffect(() => {
+    try {
+      if (backParam) localStorage.setItem(MAIL_BACK_KEY, backRecord(backParam, Date.now()))
+      else localStorage.removeItem(MAIL_BACK_KEY)
+    } catch {}
+    // 이미 연결돼 있으면 바로 돌아간다
+    if (backParam && initial.connected) window.location.replace(backParam)
+  }, [backParam, initial.connected])
+  const connected = useCallback((address: string) => {
+    setStatus({ connected: true, address, addressSource: "saved" })
+    let back: string | null = null
+    try {
+      back = readBack(localStorage.getItem(MAIL_BACK_KEY), Date.now())
+      localStorage.removeItem(MAIL_BACK_KEY)
+    } catch {}
+    if (back) window.location.assign(back)
+  }, [])
   const loadThreads = useCallback(async () => {
     const res = await fetch(apiUrl("/api/mail/threads"), { cache: "no-store" })
     if (!res.ok) return
@@ -253,7 +275,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
             <MailConnect
               defaultAddress={status.address}
               addressSaved={status.addressSource === "saved"}
-              onConnected={(address) => setStatus({ connected: true, address, addressSource: "saved" })}
+              onConnected={connected}
             />
           )}
         </aside>

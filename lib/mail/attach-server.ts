@@ -28,9 +28,16 @@ export async function loadMailFiles(userId: string, ids: string[]): Promise<Load
   })
   const check = checkMailFiles(ids, rows, userId)
   if (!check.ok) return check
+  return readMailFileRows(check.rows.map((row) => rows.find((r) => r.id === row.id)!))
+}
+
+type StoredRow = { id: string; name: string; path: string; size: number; mimeType: string; privateToUserId: string | null; messageId: string | null; taskId: string | null }
+
+/** 확인을 마친 파일 행 → 보낼 첨부. 크기가 기록과 다르면 보내지 않는다(옴니스 초안 카드도 쓴다 — lib/mail/draft.ts) */
+export async function readMailFileRows(rows: StoredRow[]): Promise<LoadMailFiles> {
   const files: OutgoingFile[] = []
-  for (const row of check.rows) {
-    const full = rows.find((r) => r.id === row.id)!
+  for (const full of rows) {
+    const row = full
     try {
       const obj = await openFileObject(full)
       if (obj.status < 200 || obj.status >= 300) throw new Error(`저장소 응답 ${obj.status}`)

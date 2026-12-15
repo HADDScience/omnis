@@ -312,6 +312,8 @@ const CORE_READ_NO_ASK = ["describe_type", "list_objects", "get_object"]
 const PROPOSAL_READ_NO_ASK = ["list_proposals"]
 /** 옴니스가 먼저 묻는 것 — 내게 온 물음만, 질문 경로 밖 */
 const PROMPT_READ_NO_ASK = ["list_prompts"]
+/** 내 메일 — 찾기 · 읽기 · 초안(보내기 도구는 없다). 질문 경로 밖 */
+const MAIL_READ_NO_ASK = ["search_mail", "read_mail_thread", "draft_mail"]
 const PROMPT_WRITE = ["answer_prompt", "set_prompt_prefs"]
 /** 웹 검색 · 페이지 읽기 — 다른 읽기 도구와 같다(MCP · 앱 AI · 질문 경로) */
 const WEB_READ = ["web_search", "web_fetch"]
@@ -366,6 +368,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...PROPOSAL_READ_NO_ASK,
       ...PROMPT_READ_NO_ASK,
       ...WEB_READ,
+      ...MAIL_READ_NO_ASK,
     ])
   )
   assert.deepEqual(

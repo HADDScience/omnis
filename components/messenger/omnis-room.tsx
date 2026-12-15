@@ -37,6 +37,7 @@ import { FeedbackDialog } from "@/components/settings/feedback-dialog"
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog"
 import { chatPrefs } from "./chat-prefs-client"
 import { useRouter } from "next/navigation"
+import { MAIL_RESUME_PARAM, MAIL_RESUME_TEXT } from "@/lib/mail/connect-return"
 import type { FeedbackKind } from "@/lib/feedback"
 import { HomeSuggestionCards } from "./home-suggestions"
 import { ToolTrail } from "./tool-trail"
@@ -483,6 +484,20 @@ export function OmnisRoom({
     else window.history.replaceState(null, "", apiUrl(`/chat/${created}`))
     reloadList()
   }
+
+  // 메일 「연결하기」 카드로 연결을 마치고 돌아왔다(?mailResume=<카드 id>) — 하던 요청을 이어 가게 한 번 말을 건다(lib/mail/connect-return.ts)
+  const resumed = useRef(false)
+  useEffect(() => {
+    if (resumed.current || busy) return
+    const url = new URL(window.location.href)
+    const id = url.searchParams.get(MAIL_RESUME_PARAM)
+    if (!id) return
+    resumed.current = true
+    url.searchParams.delete(MAIL_RESUME_PARAM)
+    window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`)
+    if (cards.some((c) => c.id === id && c.preview.mailConnect)) void ask({ content: MAIL_RESUME_TEXT }, MAIL_RESUME_TEXT)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 돌아온 첫 화면에서 한 번만
+  }, [busy, cards])
 
   async function ask(body: { content: string; fileIds?: string[]; clientId?: string } | { retryOf: string }, shown: string, files?: FileInfo[]) {
     // 보내는 중에는 다시 보내지 않는다 — 버튼 · Enter · 예시 칸이 모두 여기로 온다
