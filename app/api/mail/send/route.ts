@@ -4,6 +4,7 @@ import { mailUser } from "@/lib/mail/guard"
 import { ATTACH_LIMIT, sendMail, type OutgoingFile } from "@/lib/mail/service"
 import { MAIL_ATTACH_LIMIT_ERROR, parseFileIds } from "@/lib/mail/attach"
 import { loadMailFiles } from "@/lib/mail/attach-server"
+import { deleteDraft } from "@/lib/mail/imap-draft-server"
 import type { Addr } from "@/lib/mail/compose"
 
 export const runtime = "nodejs"
@@ -83,5 +84,8 @@ export async function POST(req: NextRequest) {
     r = await sendMail(me.id, me.name, { kind: "new", to, cc, bcc, subject, text, files }, sendId, defer)
   }
   if (!r.ok) return apiError(400, r.error)
+  // 임시보관에서 다시 연 메일 — 보냈으니 임시보관함에서 지운다(응답 뒤에)
+  const draftUid = Number(form.get("draftUid"))
+  if (Number.isInteger(draftUid) && draftUid > 0) defer(async () => void (await deleteDraft(me.id, draftUid)))
   return NextResponse.json(r)
 }

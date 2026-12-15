@@ -98,3 +98,28 @@ test("인용을 서버가 붙이는 회신(메일 초안 카드) — quoted 를 
   assert.equal(f.text, "네")
   assert.equal(parseSavedDraft(JSON.stringify({ draft: d }))?.draft.serverQuote, true)
 })
+
+import { addTokens, commitTyping, pastedTokens, pickInto, recipientSummary, removeChip, splitField } from "./compose-draft"
+
+test("칩 — 확정된 칩과 치는 중인 글자를 나눈다", () => {
+  assert.deepEqual(splitField(""), { chips: [], typing: "" })
+  assert.deepEqual(splitField("김민수 <k@x.example>, b@x.example, 노혜"), { chips: ["김민수 <k@x.example>", "b@x.example"], typing: "노혜" })
+  assert.deepEqual(splitField("a@x.example, "), { chips: ["a@x.example"], typing: "" })
+})
+
+test("칩 — 확정 · 빼기 · 추천 넣기 · 붙여넣기", () => {
+  assert.equal(commitTyping("a@x.example, b@x.example"), "a@x.example, b@x.example, ")
+  assert.equal(commitTyping("a@x.example, "), "a@x.example, ")
+  assert.equal(removeChip("a@x.example, b@x.example, 치는", 0), "b@x.example, 치는")
+  assert.equal(removeChip("a@x.example, ", 0), "")
+  assert.equal(pickInto("a@x.example, 노혜", { name: "노혜린", address: "nh@hadd.example" }), "a@x.example, 노혜린 <nh@hadd.example>, ")
+  assert.equal(pickInto("nh@hadd.example, 노", { name: "노혜린", address: "NH@hadd.example" }), "nh@hadd.example, ")
+  assert.deepEqual(pastedTokens("a@x.example b@y.example; 김민수 <k@x.example>\nc@z.example"), ["a@x.example", "b@y.example", "김민수 <k@x.example>", "c@z.example"])
+  assert.equal(addTokens("a@x.example, 치", ["b@y.example"]), "a@x.example, b@y.example, ")
+})
+
+test("접힌 받는 사람 한 줄 — 「노혜린 외 3명」", () => {
+  assert.equal(recipientSummary({ to: "", cc: "", bcc: "" }), "")
+  assert.equal(recipientSummary({ to: "노혜린 <nh@hadd.example>, ", cc: "", bcc: "" }), "노혜린")
+  assert.equal(recipientSummary({ to: "노혜린 <nh@hadd.example>, a@x.example, ", cc: "b@x.example, ", bcc: "치는중@x.example" }), "노혜린 외 3명")
+})

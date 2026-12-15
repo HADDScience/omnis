@@ -57,6 +57,14 @@ export interface MailTransport {
   send(c: Creds, raw: Buffer, envelope: { from: string; to: string[] }): Promise<void>
   /** 보낸편지함에 사본을 넣는다 */
   appendSent(c: Creds, raw: Buffer): Promise<void>
+  /** 임시보관함의 최근 limit 통(UID 큰 것부터) — 웍스와 같은 임시보관함을 쓴다(lib/mail/imap-draft.ts) */
+  drafts(c: Creds, limit: number): Promise<FetchedMessage[]>
+  /** 임시보관함 한 통 */
+  draftSource(c: Creds, uid: number): Promise<Buffer | null>
+  /** 임시보관함에 넣는다(\Draft) — replaceUid 가 있으면 넣은 뒤 그 통을 지운다. 넣은 통의 UID(서버가 알려 주지 않으면 null) */
+  appendDraft(c: Creds, raw: Buffer, replaceUid?: number): Promise<number | null>
+  /** 임시보관함에서 지운다(\Deleted + EXPUNGE) */
+  deleteDraft(c: Creds, uid: number): Promise<void>
 }
 
 export interface MailSession {
@@ -230,7 +238,63 @@ export const worksTransport: MailTransport = {
       await client.logout().catch(() => {})
     }
   },
+  drafts: (c, limit) =>
+    withImap(c, async (client) => {
+      await client.mailboxOpen(await draftsPath(client, c.address), { readOnly: true })
+      const uids = ((await client.search({ all: true }, { uid: true })) || []).sort((a, b) => b - a).slice(0, limit)
+      const out: FetchedMessage[] = []
+      if (!uids.length) return out
+      for await (const m of client.fetch(uids.join(","), { uid: true, source: true }, { uid: true })) if (m.source) out.push({ uid: m.uid, source: m.source })
+      return out.sort((a, b) => b.uid - a.uid)
+    }),
+  draftSource: (c, uid) =>
+    withImap(c, async (client) => {
+      await client.mailboxOpen(await draftsPath(client, c.address), { readOnly: true })
+      const m = await client.fetchOne(String(uid), { source: true }, { uid: true })
+      return m && m.source ? m.source : null
+    }),
+  appendDraft: (c, raw, replaceUid) =>
+    withImap(c, async (client) => {
+      const path = await draftsPath(client, c.address)
+      const r = await client.append(path, raw, ["\\Draft", "\\Seen"])
+      if (replaceUid) {
+        await client.mailboxOpen(path)
+        await client.messageDelete(String(replaceUid), { uid: true })
+      }
+      return r && typeof r === "object" && r.uid ? Number(r.uid) : null
+    }),
+  deleteDraft: (c, uid) =>
+    withImap(c, async (client) => {
+      await client.mailboxOpen(await draftsPath(client, c.address))
+      await client.messageDelete(String(uid), { uid: true })
+    }),
 }
+
+/** 임시보관함 경로 — SPECIAL-USE \Drafts 를 먼저, 없으면 흔한 이름. 주소마다 한 번 찾아 둔다 */
+const draftsPaths = new Map<string, string>()
+async function draftsPath(client: ImapFlow, address: string): Promise<string> {
+  const known = draftsPaths.get(address)
+  if (known) return known
+  const boxes = await client.list()
+  const hit =
+    boxes.find((b) => b.specialUse === "\\Drafts") ??
+    boxes.find((b) => /^(drafts|draft|임시보관함|임시 보관함)$/i.test(b.name)) ??
+    boxes.find((b) => /^drafts$/i.test(b.path.split(b.delimiter || "/").pop() ?? ""))
+  if (!hit) throw new Error("임시보관함을 찾지 못했습니다")
+  draftsPaths.set(address, hit.path)
+  return hit.path
+}
+
+async function withImap<T>(c: Creds, fn: (client: ImapFlow) => Promise<T>): Promise<T> {
+  const client = imap(c)
+  await client.connect()
+  try {
+    return await fn(client)
+  } finally {
+    await client.logout().catch(() => {})
+  }
+}
+
 
 export async function mailTransport(): Promise<MailTransport> {
   if (process.env.MAIL_TRANSPORT === "mock") return (await import("./mock")).mockTransport

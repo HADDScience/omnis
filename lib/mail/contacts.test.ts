@@ -19,6 +19,7 @@ test("최근 주고받은 상대가 먼저, 구성원은 뒤에 — 나 · 겹�
     ],
     ME,
   )
+  assert.equal(list.find((c) => c.address === "kim@ganabio.example")?.member, true)
   assert.deepEqual(
     list.map((c) => [c.address, c.name, c.from]),
     [
