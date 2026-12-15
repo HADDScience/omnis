@@ -57,3 +57,10 @@ test("실패하면 그 카드만 서버 자리 · 상태로 돌아간다", () =>
   const same = {}
   assert.equal(dropMove(same, "x"), same)
 })
+
+test("상태와 함께 바뀌는 값은 move 가 채운다 — 완료 시각", () => {
+  type T = { id: string; status: "TODO" | "DONE"; completedAt: string | null }
+  const tasks: T[] = [{ id: "a", status: "TODO", completedAt: null }]
+  const out = applyMoves(tasks, addMove<"TODO" | "DONE">({}, "a", "DONE"), (t, status) => ({ ...t, status, completedAt: status === "DONE" ? "now" : null }))
+  assert.deepEqual(out, [{ id: "a", status: "DONE", completedAt: "now" }])
+})
