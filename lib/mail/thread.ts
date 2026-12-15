@@ -3,6 +3,10 @@
 // 1. Message-ID · In-Reply-To · References 로 잇는다(받은함 · 보낸함을 가로질러).
 // 2. 헤더로 이어지지 않은 메일은 제목을 정규화(Re:/RE:/FW:/Fwd:/답장:/전달: … 제거)하고, 같은 상대가 낀 스레드에 붙인다.
 //    웍스 화면의 「주고받은 메일」 과 같은 묶음 — 제목만 같고 상대가 다르면 따로 둔다.
+//    앞 스레드의 마지막 메일에서 30일이 넘게 지난 메일은 제목 · 상대가 같아도 새 스레드로 둔다(헤더로 이어진 것은 기간과 상관없이 잇는다).
+//
+// 웹메일 중에는 답장 제목의 머리 뒤 공백을 URL 인코딩한 「+」 로 남기는 곳이 있다(예: 'Re:RE:+제목').
+// 그래서 머리를 뗄 때 바로 뒤의 + · 공백 · 전각 공백도 함께 뗀다. 제목 안의 +(예: C++)는 머리 바로 뒤가 아니면 그대로 둔다.
 
 export interface ThreadInput {
   id: string
@@ -16,7 +20,11 @@ export interface ThreadInput {
   date: Date
 }
 
-const PREFIX = /^\s*((re|fw|fwd|aw|wg|sv|vs|답장|회신|전달|re\[\d+\])\s*[:：]\s*|\[(re|fw|fwd)\]\s*)/i
+const PREFIX = /^[\s\u3000+]*((re|fw|fwd|aw|wg|sv|vs|답장|회신|전달|re\[\d+\])\s*[:：]|\[(re|fw|fwd)\])[\s\u3000+]*/i
+
+/** 헤더 없이 제목 · 상대로 이을 수 있는 간격 — 앞 스레드의 마지막 메일부터 */
+export const SUBJECT_JOIN_DAYS = 30
+const JOIN_MS = SUBJECT_JOIN_DAYS * 24 * 60 * 60 * 1000
 
 /** 제목에서 회신 · 전달 머리말을 모두 걷고 공백을 줄인다. 대소문자는 소문자로 */
 export function normalizeSubject(subject: string): string {
@@ -80,13 +88,16 @@ export function buildThreads(messages: ThreadInput[], me: string): Map<string, s
     }
   }
 
-  // 2) 제목 + 상대로 보조 — 헤더로 이어진 묶음 단위로 본다
+  // 2) 제목 + 상대로 보조 — 헤더로 이어진 묶음 단위로 본다. 묶음은 가장 이른 메일 순서로 돈다
   const me_ = addr(me)
-  const groups = new Map<string, { subject: string; parties: Set<string> }>()
+  type Group = { subject: string; parties: Set<string>; first: number; last: number }
+  const groups = new Map<string, Group>()
   for (const m of sorted) {
     const root = find(m.id)
-    const g = groups.get(root) ?? { subject: normalizeSubject(m.subject), parties: new Set<string>() }
+    const t = m.date.getTime()
+    const g = groups.get(root) ?? { subject: normalizeSubject(m.subject), parties: new Set<string>(), first: t, last: t }
     for (const p of partiesOf(m, me_)) g.parties.add(p)
+    g.last = Math.max(g.last, t)
     groups.set(root, g)
   }
   const bySubject = new Map<string, string[]>()
@@ -95,12 +106,13 @@ export function buildThreads(messages: ThreadInput[], me: string): Map<string, s
     const list = bySubject.get(g.subject) ?? []
     const mate = list.find((other) => {
       const og = groups.get(find(other))
-      return og && [...g.parties].some((p) => og.parties.has(p))
+      return og && g.first - og.last <= JOIN_MS && [...g.parties].some((p) => og.parties.has(p))
     })
     if (mate) {
       union(mate, root)
       const merged = groups.get(find(mate))!
       for (const p of g.parties) merged.parties.add(p)
+      merged.last = Math.max(merged.last, g.last)
     } else {
       list.push(root)
       bySubject.set(g.subject, list)

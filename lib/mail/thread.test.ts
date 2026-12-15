@@ -32,6 +32,52 @@ test("제목 정규화 — Re · RE · FW · Fwd · 답장 · 전달 머리말�
   assert.equal(normalizeSubject("Recap of meeting"), "recap of meeting")
 })
 
+test("제목 정규화 — 웹메일이 머리 뒤 공백을 + 로 남겨도 걷고, 제목 안의 + 는 둔다", () => {
+  // 대학 웹메일 답장 모양: 'Re:RE:+…' · 'Re:Re:+…' · 'Re: Re:+…'
+  assert.equal(normalizeSubject("Re:RE:+홍길동, 협약서 송부"), "홍길동, 협약서 송부")
+  assert.equal(normalizeSubject("Re:Re:+홍길동, 협약서 송부"), "홍길동, 협약서 송부")
+  assert.equal(normalizeSubject("Re: Re:+홍길동, 협약서 송부"), "홍길동, 협약서 송부")
+  assert.equal(normalizeSubject("RE:+ +FW:+홍길동, 협약서 송부"), "홍길동, 협약서 송부")
+  assert.equal(normalizeSubject("답장:　전달:+견적 문의"), "견적 문의")
+  // 머리 바로 뒤가 아닌 + 는 제목의 일부
+  assert.equal(normalizeSubject("C++ 교육 일정"), "c++ 교육 일정")
+  assert.equal(normalizeSubject("Re: C++ 교육 일정"), "c++ 교육 일정")
+  assert.equal(normalizeSubject("+1 확인"), "+1 확인")
+  assert.equal(normalizeSubject("Re: 1+1 행사"), "1+1 행사")
+})
+
+test("헤더 없는 웹메일 답장('Re:RE:+…')이 헤더로 이어진 첫 메일 · 내 답장과 한 스레드", () => {
+  const prof = "prof@univ.ac.kr"
+  const first = msg({ messageId: "<f@univ>", subject: "홍길동, 협약서 송부", fromAddress: prof, date: new Date("2026-12-14T01:29:30Z") })
+  const mine = msg({
+    messageId: "<s@hadd>",
+    inReplyTo: "<f@univ>",
+    references: ["<f@univ>"],
+    subject: "RE: 홍길동, 협약서 송부",
+    fromAddress: ME,
+    to: [{ address: prof }],
+    cc: [{ address: "lee@hadd.com" }],
+    date: new Date("2026-12-14T06:00:21Z"),
+  })
+  // 연결 헤더 없음 · 머리 뒤 +
+  const back = msg({ messageId: "<b@univ>", subject: "Re:RE:+홍길동, 협약서 송부", fromAddress: prof, date: new Date("2026-12-14T06:11:10Z") })
+  const g = groups([first, mine, back])
+  assert.deepEqual(g, [first.id, first.id, first.id])
+})
+
+test("헤더가 없으면 제목 · 상대가 같아도 30일이 넘게 지난 메일은 새 스레드, 헤더로 이어지면 기간과 상관없이 잇는다", () => {
+  const a = msg({ subject: "월간 정산", date: new Date("2026-09-01T00:00:00Z") })
+  const b = msg({ subject: "RE: 월간 정산", date: new Date("2026-09-20T00:00:00Z") })
+  // b 에서 30일 안 — 이어진다
+  const c = msg({ subject: "Re:+월간 정산", date: new Date("2026-10-19T00:00:00Z") })
+  // c 에서 31일 — 새 스레드
+  const d = msg({ messageId: "<d@x>", subject: "월간 정산", date: new Date("2026-11-19T00:01:00Z") })
+  // 헤더로 d 에 잇는 답장은 석 달 뒤여도 d 스레드
+  const e = msg({ inReplyTo: "<d@x>", subject: "RE: 월간 정산", date: new Date("2027-02-20T00:00:00Z") })
+  const g = groups([a, b, c, d, e])
+  assert.deepEqual(g, [a.id, a.id, a.id, d.id, d.id])
+})
+
 test("헤더가 있으면 Message-ID · In-Reply-To · References 로 받은함 · 보낸함을 가로질러 잇는다", () => {
   const a = msg({ messageId: "<a@x>", subject: "견적 문의" })
   const b = msg({ messageId: "<b@x>", inReplyTo: "<a@x>", subject: "RE: 견적 문의", fromAddress: ME, to: [{ address: "kim@client.com" }] })
