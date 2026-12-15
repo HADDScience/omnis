@@ -75,18 +75,30 @@ export async function describePhoto(fileId: string, userId?: string): Promise<"d
   // 파일 전체를 메모리에 올린다 — 큰 첨부 사진은 설명을 만들지 않는다
   if (found.file.size > ATTACH_READ_MAX_BYTES) return "skipped"
 
-  const obj = await openFileObject(found.file)
+  const r = await photoModelText(await readPhotoJpeg(found.file), found.ctx, { feature: "photo", userId })
+  return (await savePhotoDescription(fileId, r.text, r.describedBy, userId)) ? "done" : "unparsed"
+}
+
+/** 파일을 읽어 모델에 보낼 jpeg 로 — 방향을 바로잡고 긴 변 1280 */
+export async function readPhotoJpeg(file: { id: string; name: string; path: string; size: number }): Promise<Buffer> {
+  const obj = await openFileObject(file)
   const chunks: Buffer[] = []
   for await (const c of obj.body) chunks.push(Buffer.from(c))
-  const image = await sharp(Buffer.concat(chunks)).rotate().resize(MAX_SIDE, MAX_SIDE, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()
+  return sharp(Buffer.concat(chunks)).rotate().resize(MAX_SIDE, MAX_SIDE, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 85 }).toBuffer()
+}
 
+/**
+ * 사진 하나 → 모델 출력 글(아직 해석 전). 사용량은 feature 로 남긴다 — 앱 업로드는 "photo"(올린 사람 몫),
+ * 분류 파이프라인의 미디어 처리는 글분류 시스템 몫(lib/objects/collect/media.ts)
+ */
+export async function photoModelText(image: Buffer, ctx: PhotoContext, opts: { feature: string; userId?: string }): Promise<{ text: string; describedBy: string; costKrw: number }> {
   const choice = modelFor("photo")
   const key = modelKey(choice)
   const r = await generateText({
     model: await realModel(choice),
     reasoning: choice.reasoning,
     ...(choice.vendor === "openai" ? { providerOptions: { openai: { store: false } } } : {}),
-    messages: [{ role: "user", content: [{ type: "text", text: photoPrompt(found.ctx) }, { type: "file", mediaType: "image/jpeg", data: image }] }],
+    messages: [{ role: "user", content: [{ type: "text", text: photoPrompt(ctx) }, { type: "file", mediaType: "image/jpeg", data: image }] }],
   })
 
   const usage = {
@@ -97,13 +109,13 @@ export async function describePhoto(fileId: string, userId?: string): Promise<"d
   const cost = costOf(key, usage)
   await prisma.aiUsage.create({
     data: {
-      vendor: choice.vendor, model: choice.model, feature: "photo",
+      vendor: choice.vendor, model: choice.model, feature: opts.feature,
       ...usage, reasoningTokens: r.usage.outputTokenDetails.reasoningTokens ?? 0,
-      costUsd: cost.usd, costKrw: cost.krw, userId: userId ?? null,
+      costUsd: cost.usd, costKrw: cost.krw, userId: opts.userId ?? null,
     },
   })
   await checkBudgetAlertsSoon()
-  return (await savePhotoDescription(fileId, r.text, key, userId)) ? "done" : "unparsed"
+  return { text: r.text, describedBy: key, costKrw: cost.krw }
 }
 
 /** 메시지 전송 뒤 백그라운드로 — 실패해도 업로드 · 전송은 그대로다. describedAt 이 빈 채로 남아 일괄이 다시 줍는다 */
