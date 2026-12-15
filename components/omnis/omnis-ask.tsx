@@ -43,6 +43,7 @@ import { albumPhotos } from "@/lib/photo-album"
 import { PhotoAlbum } from "@/components/omnis/photo-album"
 import { SourceFactsProvider, SourceFiles, useSourceFact, useSourceFacts } from "@/components/omnis/source-files"
 import { detailHref } from "@/lib/company-info"
+import { splitWords } from "@/lib/agent/stream-words"
 /**
  * 서버가 쓰는 것과 **같은** 타입을 가져온다. 여기서 따로 선언해 두면 서버 쪽에
  * 값이 늘어났을 때 조용히 어긋나고, sourceHref 가 undefined 를 돌려주고,
@@ -251,7 +252,15 @@ function citeNumbers(token: string): number[] {
 }
 
 /** qa.sources를 클로저로 잡아 각주를 출처와 연결한 마크다운 컴포넌트 생성 */
-function buildMarkdownComponents(sources: Source[]): Components {
+/** 흐르는 답 — 글 조각을 단어마다 span 으로. 새로 그려진 span 만 .stream-word 로 150ms 흐리게 나타난다(lib/agent/stream-words.ts) */
+function fadeWords(node: ReactNode, keyBase: string | number): ReactNode {
+  if (typeof node === "string")
+    return splitWords(node).map((p, i) => (p.word ? <span key={`w${keyBase}-${i}`} className="stream-word">{p.text}</span> : p.text))
+  if (Array.isArray(node)) return node.map((n, i) => (typeof n === "string" ? fadeWords(n, `${keyBase}-${i}`) : n))
+  return node
+}
+
+function buildMarkdownComponents(sources: Source[], streaming = false): Components {
   // 출처 번호 범위를 벗어난 괄호([2024-2025] 같은 것)는 각주로 보지 않는다
   const maxCite = sources.length || 30
 
@@ -285,6 +294,9 @@ function buildMarkdownComponents(sources: Source[]): Components {
   }
 
   const decorate = (children: ReactNode): ReactNode =>
+    Children.map(children, (child, idx) => (typeof child === "string" ? (streaming ? fadeWords(decorateText(child, idx), idx) : decorateText(child, idx)) : child))
+  // 표 칸은 단어마다 흐리게 하지 않는다 — 칸이 깜빡여 읽기 어렵다(코드 블록은 decorate 를 거치지 않는다)
+  const decorateCell = (children: ReactNode): ReactNode =>
     Children.map(children, (child, idx) => (typeof child === "string" ? decorateText(child, idx) : child))
 
   return {
@@ -296,8 +308,8 @@ function buildMarkdownComponents(sources: Source[]): Components {
     h2: ({ children }) => <h3>{decorate(children)}</h3>,
     h3: ({ children }) => <h3>{decorate(children)}</h3>,
     h4: ({ children }) => <h4>{decorate(children)}</h4>,
-    td: ({ children }) => <td>{decorate(children)}</td>,
-    th: ({ children }) => <th>{decorate(children)}</th>,
+    td: ({ children }) => <td>{decorateCell(children)}</td>,
+    th: ({ children }) => <th>{decorateCell(children)}</th>,
     table: tableComponent((value) => decorateText(value, 0)),
   }
 }
@@ -540,8 +552,8 @@ function AnswerBlock({ qa }: { qa: QA }) {
  * 답 본문(마크다운 · 각주) + 접힌 참고 자료. 이 화면과 메신저 옴니스 방(components/messenger/omnis-room.tsx)이 같이 쓴다 —
  * 따로 그리면 각주 · 표 · 출처 링크가 두 화면에서 어긋난다.
  */
-export function OmnisAnswerBody({ answer, sources }: { answer: string; sources: Source[] }) {
-  const components = useMemo(() => buildMarkdownComponents(sources), [sources])
+export function OmnisAnswerBody({ answer, sources, streaming = false }: { answer: string; sources: Source[]; streaming?: boolean }) {
+  const components = useMemo(() => buildMarkdownComponents(sources, streaming), [sources, streaming])
   // 답이 가리킨 사진은 본문 아래에 한 묶음으로 — 각주 배지만으로는 무슨 사진인지 하나씩 눌러 봐야 안다
   const album = useMemo(
     () => albumPhotos(answer, sources).map(({ photo, num }) => ({ sourceId: photo.sourceId, title: photo.title, num })),

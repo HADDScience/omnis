@@ -28,6 +28,7 @@ import { resolveHandoff } from "@/lib/chat-entry"
 import { claimTaskStart } from "@/lib/task-start"
 import { useComposerHandoff } from "@/hooks/use-composer-handoff"
 import { useChatDraft } from "@/hooks/use-chat-draft"
+import { createFrameBatcher } from "@/lib/agent/stream-words"
 import { EMPTY_LIVE, foldChunk, liveText, readAgentStream, TOOL_LABEL, type LiveAnswer, type LiveTool } from "@/lib/agent/client-stream"
 import { AgentCard } from "./agent-card"
 import { AgentContextButton, AgentStatusLine, AgentStatusSheet, useAgentStatus, type StatusSection } from "./agent-status-line"
@@ -181,6 +182,8 @@ export function OmnisRoom({
   /** 새 대화는 첫 글을 보낸 뒤에야 방 id 가 생긴다 — 중지 뒤 다시 읽을 방 */
   const roomRef = useRef(initialRoomId)
   const [error, setError] = useState<string | null>(null)
+  /** 서버에 닿지 못한 질문 — 말풍선을 남기고 그 밑에 「다시 보내기」(전사방 _failed 와 같은 모양). 예전에는 말풍선이 사라지고 입력칸으로 돌아갔다 */
+  const [failed, setFailed] = useState<{ body: { content: string; fileIds?: string[]; clientId?: string }; shown: string; files?: FileInfo[]; reason: string } | null>(null)
   /** 상한(429) 안내 — 사람별 하루 · 회사 월 비용 상한, 데모 하루 상한. 입력창 위에 남겨 둔다(토스트만으로는 왜 안 되는지 금방 사라진다) */
   const [quotaNotice, setQuotaNotice] = useState<string | null>(null)
   /** 비용 상한이면 그 정보 — 관리자는 그 자리에서 올린다(lib/ai-budget-rules BudgetBlock) */
@@ -204,6 +207,17 @@ export function OmnisRoom({
   /** 보내기 잠금 — 상태(pending)는 다음 그리기에야 보여 같은 순간 두 번 누르면 둘 다 지나갔다 */
   const sendingRef = useRef(false)
   const busy = pending !== null || live !== null || deciding !== null || running !== null
+  /**
+   * 이 화면에서 흘러 들어와 이미 보인 글 — 보낸 질문(보내는 중 말풍선)과 흐르던 답. 방을 다시 읽어 확정 글로 갈아 끼울 때
+   * 다시 아래에서 떠오르지 않게(MESSAGE_ENTER) 뺀다. 흐르는 것이 없을 때 들어온 글(공유 세션의 남의 글 등)은 그대로 떠오른다
+   */
+  const [quiet, setQuiet] = useState<ReadonlySet<string>>(() => new Set())
+  const flowingRef = useRef(false)
+  const messagesRef = useRef(messages)
+  useLayoutEffect(() => {
+    flowingRef.current = pending !== null || live !== null || deciding !== null
+    messagesRef.current = messages
+  })
   const { status: agentStatus, setStatus: setAgentStatus } = useAgentStatus(roomId, busy)
   // 폰 메신저는 입력창 칸이 글 위에 뜬다(전사 · 사람 방과 같은 유리, chat-panel.tsx) — 칸 높이를 재서 글 칸 끝 여백에 넘긴다.
   // 맨 아래에 붙어 보던 중이면 높이가 바뀌어도 맨 아래를 지킨다
@@ -337,6 +351,11 @@ export function OmnisRoom({
     const res = await fetch(apiUrl(`/api/agent/rooms/${id}`), { cache: "no-store" }).catch(() => null)
     if (!res?.ok) return null
     const state = (await res.json()) as AgentRoomState
+    if (flowingRef.current) {
+      const known = new Set(messagesRef.current.map((m) => m.id))
+      const arrived = state.messages.filter((m) => !known.has(m.id)).map((m) => m.id)
+      if (arrived.length) setQuiet((q) => new Set([...q, ...arrived]))
+    }
     // 위로 올려 받아 둔 앞 글은 남긴다(최근 페이지만 다시 받는다)
     setMessages((prev) => mergeLatest(prev, state.messages))
     setCards(state.cards)
@@ -391,10 +410,16 @@ export function OmnisRoom({
     try {
       setLive(EMPTY_LIVE)
       let last = EMPTY_LIVE
-      await readAgentStream(res, (c) => {
-        last = foldChunk(last, c)
-        setLive(last)
-      })
+      // 덩어리마다 그리면 글자가 들쭉날쭉 튄다 — 한 프레임(늦어도 50ms)에 온 것을 한 번에 그린다(lib/agent/stream-words.ts)
+      const batch = createFrameBatcher(() => setLive(last))
+      try {
+        await readAgentStream(res, (c) => {
+          last = foldChunk(last, c)
+          batch.schedule()
+        })
+      } finally {
+        batch.now()
+      }
       if (last.error) throw new Error(last.error)
     } finally {
       streams.current--
@@ -516,6 +541,7 @@ export function OmnisRoom({
     let questionId: string | null = "retryOf" in body ? body.retryOf : null
     setPending({ content: shown, questionId, files })
     setError(null)
+    setFailed(null)
     let id = roomId
     try {
       const ctrl = new AbortController()
@@ -572,10 +598,14 @@ export function OmnisRoom({
         setQuotaNotice(message)
         setQuotaBudget((err as { budget?: BudgetBlock }).budget ?? null)
       }
-      else toast.error(message)
-      // 질문 글이 남지 못했으면 입력창에 되돌린다
+      // 질문 글이 남지 못했으면 — 한도(429)는 다시 보내도 같으니 입력창에 되돌리고, 그 밖(연결 · 서버 오류)은 말풍선을 남겨 다시 보내게 한다
       const saved = questionId ? state?.messages.some((m) => m.id === questionId) : false
-      if ("content" in body && !saved) setDraft(body.content)
+      // 연결이 끊긴 것(fetch 의 TypeError 「Failed to fetch」)은 브라우저 문구 대신 전사방과 같은 말로
+      if ("content" in body && !saved && status !== 429) setFailed({ body, shown, files, reason: status ? message : "연결이 끊겨 보내지 못했습니다" })
+      else {
+        if (status !== 429) toast.error(message)
+        if ("content" in body && !saved) setDraft(body.content)
+      }
       return
     }
     if (id) await settle(id)
@@ -1027,7 +1057,7 @@ export function OmnisRoom({
               const row = item.row
               if (row.type === "day") return <DayDivider key={row.key} label={row.label} />
               const m = row.message
-              const fresh = new Date(m.createdAt).getTime() > mountedAt
+              const fresh = new Date(m.createdAt).getTime() > mountedAt && !quiet.has(m.id)
               let trail: ToolUse[] = []
               if (m.fromOmnis && trailFor) {
                 trail = tools[trailFor] ?? []
@@ -1069,7 +1099,22 @@ export function OmnisRoom({
               )
             })}
             {bareStop()}
-            {pending && showPendingBubble(messages, pending) && <MyMessage content={pending.content} sending files={pending.files} />}
+            {/* 서버가 질문을 받으면(첫 응답 머리 · x-question-id) 「보내는 중」 을 걷는다 — 답을 다 받을 때까지 기다리지 않는다 */}
+            {failed && !pending && (
+              <MyMessage
+                content={failed.shown}
+                files={failed.files}
+                failed={{
+                  reason: failed.reason,
+                  onRetry: busy ? undefined : () => void ask(failed.body, failed.shown, failed.files),
+                  onDiscard: () => {
+                    setFailed(null)
+                    setError(null)
+                  },
+                }}
+              />
+            )}
+            {pending && showPendingBubble(messages, pending) && <MyMessage content={pending.content} sending={!pending.questionId} fresh files={pending.files} />}
             {(live || pending || running) && <LiveOmnis text={text} tools={live?.tools ?? []} resuming={!live && !pending} stopping={stopping} />}
             {busyName && !live && !pending && !running && (
               <p data-session-busy role="status" className="mt-3 text-center text-[12px] text-muted-foreground in-data-[messenger]:text-[14.5px]">
@@ -1243,7 +1288,10 @@ export function LiveOmnis({ text, tools, resuming = false, stopping = false }: {
         <ToolTrail items={tools} live />
         <div className="min-w-0 py-1">
           {text ? (
-            <OmnisAnswerBody answer={text} sources={[]} />
+            // 생각 중 스켈레톤 자리를 첫 글자가 그대로 이어받는다 — 120ms 흐리게 바뀌고, 그 뒤로는 새 단어만 흐리게 붙는다
+            <div className="animate-in fade-in-0 duration-[120ms] ease-chat motion-reduce:animate-none">
+              <OmnisAnswerBody answer={text} sources={[]} streaming />
+            </div>
           ) : (
             <div className="flex flex-col gap-2">
               <Skeleton className="h-3 w-[85%] in-data-[messenger]:h-4" />
@@ -1281,7 +1329,22 @@ export function PeerMessage({ name, content, iso, fresh = false, files }: { name
   )
 }
 
-export function MyMessage({ content, iso, sending = false, fresh = false, files }: { content: string; iso?: string; sending?: boolean; fresh?: boolean; files?: FileInfo[] }) {
+export function MyMessage({
+  content,
+  iso,
+  sending = false,
+  fresh = false,
+  files,
+  failed,
+}: {
+  content: string
+  iso?: string
+  sending?: boolean
+  fresh?: boolean
+  files?: FileInfo[]
+  /** 서버에 닿지 못한 질문 — 이유와 다시 보내기 · 지우기 */
+  failed?: { reason: string; onRetry?: () => void; onDiscard: () => void }
+}) {
   return (
     <div className={cn("mt-3 flex flex-col items-end gap-0.5 in-data-[messenger]:mt-5 in-data-[messenger]:gap-1", fresh && MESSAGE_ENTER)}>
       {(files?.length ? visibleBody(content) : content) && <div
@@ -1298,7 +1361,19 @@ export function MyMessage({ content, iso, sending = false, fresh = false, files 
           <MessageFiles files={files} onPrimary />
         </div>
       )}
-      {sending ? (
+      {failed ? (
+        <span data-omnis-failed className="flex flex-wrap items-center justify-end gap-x-1 text-[10.5px] text-destructive in-data-[messenger]:text-[12.5px]" role="alert">
+          <span>{failed.reason}</span>
+          {failed.onRetry && (
+            <button type="button" onClick={failed.onRetry} className="inline-flex min-h-11 items-center rounded px-2 font-medium underline underline-offset-2 hover:bg-destructive/10">
+              다시 보내기
+            </button>
+          )}
+          <button type="button" onClick={failed.onDiscard} className="inline-flex min-h-11 items-center rounded px-2 text-muted-foreground hover:bg-muted">
+            지우기
+          </button>
+        </span>
+      ) : sending ? (
         <span className="text-[10.5px] text-muted-foreground in-data-[messenger]:text-[12.5px]">보내는 중…</span>
       ) : iso ? (
         <MessageTime iso={iso} className="text-[10.5px] in-data-[messenger]:text-[12.5px]" />
