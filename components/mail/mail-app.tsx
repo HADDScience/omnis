@@ -60,6 +60,10 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   // 서버가 첫 응답에 실어 보낸 목록(가져와 둔 것)을 바로 그린다 — 목록을 따로 묻는 왕복 없이
   const [threads, setThreads] = useState<ThreadSummary[] | null>(initialThreads)
   const firstList = useRef(initialThreads)
+  const threadCount = useRef(initialThreads?.length ?? 0)
+  useEffect(() => {
+    threadCount.current = threads?.length ?? 0
+  }, [threads])
   const [syncing, setSyncing] = useState(false)
   // 가져오기 진행 — 받은 통 수 · 남은 통 수. 실패하면 이유(다시 시도 단추와 함께)
   const [progress, setProgress] = useState<{ got: number; remaining: number | null } | null>(null)
@@ -141,6 +145,9 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
         // 오래 받을 것(첫 가져오기 · 빈 UID 메우기)은 여기서 멈추고 다음에 열 때 잇는다 — 받은 데까지는 남고, 남은 것은 서버가 기억한다
         if (Date.now() > until) break
       }
+      // 목록이 비어 있는데 이번에 받은 것도 없으면 한 번 다시 묻는다 — 앞 화면이 시작한 가져오기가 서버에서 먼저 받아 두면
+      // 이 화면의 첫 목록(비어 있음)은 그 전에 그려지고, 이 화면의 가져오기는 「새로 받은 것 0」 이라 목록을 다시 묻지 않는다
+      if (!got && !threadCount.current) await loadThreads()
       setProgress(null)
     } catch (e) {
       setSyncError(e instanceof Error ? e.message : "메일을 가져오지 못했습니다")
