@@ -254,11 +254,11 @@ test("폰 — 아래에서 올라오는 시트 · 닫기 원 · 캡슐 · 받는
     // 위 여백 — (시연 사이트 띠) + 상태 막대 + 8px
     const banner = await page.evaluate(() => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--demo-banner-height")) || 0)
     await expect.poll(async () => Math.round((await panel.boundingBox())!.y)).toBeLessThan(banner + 40)
-    // 올라오는 움직임이 끝날 때까지 — 끝나기 직전엔 바닥이 1px 덜 내려와 있다
-    await expect.poll(async () => Math.abs((await panel.boundingBox())!.y + (await panel.boundingBox())!.height - 844)).toBeLessThan(1)
+    // 올라오는 움직임이 끝날 때까지 — CI 리눅스는 1px 안쪽으로 반올림이 갈린다(843 대 844)
+    await expect.poll(async () => Math.abs((await panel.boundingBox())!.y + (await panel.boundingBox())!.height - 844)).toBeLessThanOrEqual(1)
     const box = (await panel.boundingBox())!
     expect(Math.round(box.x)).toBe(0)
-    expect(Math.round(box.width)).toBe(390)
+    expect(Math.abs(box.width - 390)).toBeLessThanOrEqual(1)
 
     const close = panel.getByRole("button", { name: "닫기", exact: true })
     const cb = (await close.boundingBox())!
