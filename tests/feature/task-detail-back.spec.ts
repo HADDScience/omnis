@@ -16,11 +16,18 @@ test.describe("폰", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
   test("업무 화면에서 들어오면 ← 원이 그 화면으로 돌려보낸다", async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem("omnis:tasks-view", "board"))
     await quickLogin(page, "팀장")
+    const me = ((await (await page.request.get("/api/users")).json()) as { id: string; name: string }[]).find((u) => u.name === "팀장")!.id
+    const name = `← 시험 ${Date.now()}`
+    const made = await page.request.post("/api/tasks", { data: { name, ownerIds: [me] } })
+    expect(made.ok()).toBe(true)
+    const taskId = ((await made.json()) as { id: string }).id
+    const href = `/tasks/${taskId}`
     await page.goto("/tasks")
-    const link = page.locator('main a[href^="/tasks/"]:not([href^="/tasks/projects"]):not([href^="/tasks/overview"]):visible')
+    // 새 업무는 할 일 맨 앞 — 폰 보드가 처음 보이는 칸
+    const link = page.getByRole("link", { name, exact: true })
     await expect(link.first()).toBeVisible({ timeout: 30_000 })
-    const href = (await link.first().getAttribute("href"))!
     const from = new URL(page.url())
     await link.first().tap()
     await page.waitForURL(`**${href}`)
@@ -33,6 +40,8 @@ test.describe("폰", () => {
     await back.tap()
     await page.waitForURL((u) => u.pathname === from.pathname)
     await expect(page.locator(`${NAV} [data-task-back]`)).toHaveCount(0)
+    // 같은 DB 를 쓰는 다른 시험의 보드가 바뀌지 않게
+    await page.request.delete(`/api/tasks/${taskId}`).catch(() => {})
   })
 
   test("주소로 바로 열면 ← 원이 그 업무의 방으로 간다 — 새로고침해도 같다", async ({ page }) => {
@@ -69,6 +78,7 @@ test.describe("PC", () => {
     await back.click()
     await page.waitForURL(`**/chat/default-room#m-${msg}`)
     await expect(page.locator(`[data-message-id="${msg}"]`).first()).toBeVisible()
+    await page.request.delete(`/api/chat/messages/${msg}`).catch(() => {})
   })
 
   test("바로 열면 제목 앞 ← 가 그 업무의 방으로 — 아래 막대는 PC 에 없다", async ({ page }) => {
