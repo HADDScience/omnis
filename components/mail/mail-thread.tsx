@@ -359,7 +359,7 @@ export function MailThread({
             <HugeiconsIcon icon={ArrowLeft01Icon} size={26} aria-hidden className="size-[26px]" />
           </button>
         </div>
-        <div className="mx-auto max-w-[860px] px-3 pt-2 pb-36 md:px-6 md:pt-6">
+        <div className="mx-auto max-w-[860px] px-3 pt-2 pb-36 max-md:pb-[calc(var(--nav-offset-bottom)+84px+var(--notice-reserve,0px))] md:px-6 md:pt-6">
           {data ? (
             <h2 data-mail-thread-subject className="px-1 text-[21px] leading-snug font-bold break-words md:text-[23px]">
               {data.subject}
@@ -391,7 +391,7 @@ export function MailThread({
       </div>
 
       {data && last && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-[calc(var(--safe-bottom,0px)+12px)] md:px-6 md:pb-4">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 px-3 pb-[calc(var(--nav-offset-bottom)+12px+var(--notice-reserve,0px))] md:px-6 md:pb-4">
           <div className="pointer-events-auto mx-auto max-w-[860px]">
             {
               <div data-mail-actions className="flex justify-center gap-2">

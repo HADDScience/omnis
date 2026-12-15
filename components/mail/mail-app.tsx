@@ -60,6 +60,10 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   // 서버가 첫 응답에 실어 보낸 목록(가져와 둔 것)을 바로 그린다 — 목록을 따로 묻는 왕복 없이
   const [threads, setThreads] = useState<ThreadSummary[] | null>(initialThreads)
   const firstList = useRef(initialThreads)
+  const threadCount = useRef(initialThreads?.length ?? 0)
+  useEffect(() => {
+    threadCount.current = threads?.length ?? 0
+  }, [threads])
   const [syncing, setSyncing] = useState(false)
   // 가져오기 진행 — 받은 통 수 · 남은 통 수. 실패하면 이유(다시 시도 단추와 함께)
   const [progress, setProgress] = useState<{ got: number; remaining: number | null } | null>(null)
@@ -141,6 +145,9 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
         // 오래 받을 것(첫 가져오기 · 빈 UID 메우기)은 여기서 멈추고 다음에 열 때 잇는다 — 받은 데까지는 남고, 남은 것은 서버가 기억한다
         if (Date.now() > until) break
       }
+      // 목록이 비어 있는데 이번에 받은 것도 없으면 한 번 다시 묻는다 — 앞 화면이 시작한 가져오기가 서버에서 먼저 받아 두면
+      // 이 화면의 첫 목록(비어 있음)은 그 전에 그려지고, 이 화면의 가져오기는 「새로 받은 것 0」 이라 목록을 다시 묻지 않는다
+      if (!got && !threadCount.current) await loadThreads()
       setProgress(null)
     } catch (e) {
       setSyncError(e instanceof Error ? e.message : "메일을 가져오지 못했습니다")
@@ -195,7 +202,8 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   const shown = threads && needle ? threads.filter((t) => [t.subject, t.preview, ...t.people].some((x) => x.toLowerCase().includes(needle))) : threads
 
   return (
-    <div data-messenger data-mail-app className="flex h-full min-h-0 flex-col md:pt-12">
+    // 폰: 연결된 메일은 채팅 목록처럼 nav 뒤로 흐른다(main-with-chat 이 data-mail-flow 를 보고 끝 여백을 걷는다). 끝 여백은 목록 · 새 메일 단추 · 읽기가 스스로 둔다
+    <div data-messenger data-mail-app data-mail-flow={status.connected ? "" : undefined} className="flex h-full min-h-0 flex-col md:pt-12">
       <div className="flex min-h-0 flex-1">
         <aside aria-label="메일 목록" className={cn("relative min-h-0 w-full flex-col border-r md:flex md:w-[340px] md:shrink-0 lg:w-[360px]", atList ? "flex" : "hidden")}>
           <div className="flex shrink-0 items-center gap-1 pt-[var(--safe-top)] pr-1.5 pl-4 md:px-4 md:pt-3 md:pb-2">
@@ -261,7 +269,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                   ))}
                 </div>
               )}
-              <nav aria-label={folder === "drafts" ? "임시보관함" : "메일 스레드"} className="min-h-0 flex-1 overflow-y-auto pb-24">
+              <nav aria-label={folder === "drafts" ? "임시보관함" : "메일 스레드"} className="min-h-0 flex-1 overflow-y-auto pb-24 max-md:pb-[calc(var(--nav-offset-bottom)+84px+var(--notice-reserve,0px))]">
                 {folder === "drafts" ? (
                   drafts && <MailDraftRows drafts={drafts} when={when} onRemove={(uid) => setDrafts((l) => l && l.filter((x) => x.uid !== uid))} />
                 ) : (
@@ -324,7 +332,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                 data-mail-new
                 onClick={() => openDraft(emptyDraft())}
                 aria-label="새 메일"
-                className="glass absolute! right-4 bottom-4 z-[var(--z-dock)] flex size-[60px] items-center justify-center rounded-full text-foreground transition-transform duration-150 active:scale-[0.94] max-md:size-14"
+                className="glass absolute! right-4 bottom-4 z-[var(--z-dock)] max-md:bottom-[calc(var(--nav-offset-bottom)+12px+var(--notice-reserve,0px))] flex size-[60px] items-center justify-center rounded-full text-foreground transition-transform duration-150 active:scale-[0.94] max-md:size-14"
               >
                 <HugeiconsIcon icon={PencilEdit02Icon} size={24} aria-hidden />
               </button>
