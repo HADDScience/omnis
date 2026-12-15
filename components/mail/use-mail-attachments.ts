@@ -19,8 +19,8 @@ export interface MailAttachItem {
   percent: number
   error?: string
   fileId?: string
-  /** 다시 시도 · 큰 파일 진행 찾기에 쓴다 */
-  file: File
+  /** 다시 시도 · 큰 파일 진행 찾기에 쓴다. 이미 올린 채 넘겨받은 첨부(초안 되살리기 · 메일 초안 카드)는 없다 */
+  file?: File
   large: boolean
 }
 
@@ -50,8 +50,10 @@ function uploadSmall(file: File, onProgress: (percent: number) => void, signal: 
   })
 }
 
-export function useMailAttachments() {
-  const [items, setItems] = useState<MailAttachItem[]>([])
+export function useMailAttachments(initial: { fileId: string; name: string; size: number }[] = []) {
+  const [items, setItems] = useState<MailAttachItem[]>(() =>
+    initial.map((f) => ({ key: `mail-att-${++seq}`, name: f.name, size: f.size, status: "done", percent: 100, fileId: f.fileId, large: false })),
+  )
   const itemsRef = useRef(items)
   useEffect(() => {
     itemsRef.current = items
@@ -67,10 +69,12 @@ export function useMailAttachments() {
 
   const run = useCallback(
     (item: MailAttachItem) => {
+      const file = item.file
+      if (!file) return
       patch(item.key, { status: "uploading", percent: 0, error: undefined })
       if (item.large) {
         // 실패 알림은 startLargeUpload 가 이미 남긴다
-        startLargeUpload(item.file, { scope: "private" })
+        startLargeUpload(file, { scope: "private" })
           .then((f) => patch(item.key, { status: "done", percent: 100, fileId: f.id }))
           .catch((e: Error) => {
             if (!itemsRef.current.some((i) => i.key === item.key)) return
@@ -80,7 +84,7 @@ export function useMailAttachments() {
       }
       const ctl = new AbortController()
       aborts.current.set(item.key, ctl)
-      uploadSmall(item.file, (percent) => patch(item.key, { percent }), ctl.signal)
+      uploadSmall(file, (percent) => patch(item.key, { percent }), ctl.signal)
         .then((id) => patch(item.key, { status: "done", percent: 100, fileId: id }))
         .catch((e: Error) => {
           if (e.name === "AbortError") return
@@ -123,7 +127,7 @@ export function useMailAttachments() {
     const item = itemsRef.current.find((i) => i.key === key)
     if (!item) return
     aborts.current.get(key)?.abort()
-    if (item.large && item.status === "uploading") cancelLargeUpload(largeUploadId(item.file, { scope: "private" }))
+    if (item.large && item.status === "uploading" && item.file) cancelLargeUpload(largeUploadId(item.file, { scope: "private" }))
     setItems((prev) => prev.filter((i) => i.key !== key))
   }, [])
 
@@ -143,7 +147,7 @@ export type MailAttachments = ReturnType<typeof useMailAttachments>
 /** 큰 파일의 지금 진행률 — 큰 첨부 관리자(화면이 바뀌어도 살아 있는 모듈)를 읽는다 */
 export function useLargePercent(item: MailAttachItem): number | null {
   const views = useSyncExternalStore(subscribeLargeUploads, largeUploadSnapshot, largeUploadServerSnapshot)
-  if (!item.large || item.status !== "uploading") return null
+  if (!item.large || item.status !== "uploading" || !item.file) return null
   const id = largeUploadId(item.file, { scope: "private" })
   return views.find((v) => v.id === id)?.percent ?? 0
 }

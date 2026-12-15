@@ -48,16 +48,31 @@ export async function POST(req: NextRequest) {
   const kind = form.get("kind")
   // 화면이 만든 보내기 번호 — 다시 시도해도 한 번만 나간다
   const sendId = /^[A-Za-z0-9-]{8,64}$/.test(String(form.get("sendId") ?? "")) ? String(form.get("sendId")) : undefined
+  // 숨은참조 — 모든 종류. 작성 패널(components/mail/compose-panel.tsx)이 보낸다
+  const bcc = addrs(String(form.get("bcc") ?? ""))
+  if (!bcc) return apiError(400, "숨은참조 주소를 확인해 주세요")
+  // 화면이 인용을 본문에 넣어 보냈다 — 서버가 다시 붙이지 않는다
+  const quoted = form.get("quoted") === "1"
+  const subjectEdit = form.has("subject") ? String(form.get("subject") ?? "").trim() || undefined : undefined
   let r
   if (kind === "reply") {
     if (!text.trim()) return apiError(400, "내용을 써 주세요")
-    r = await sendMail(me.id, me.name, { kind: "reply", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, all: form.get("all") === "1", text, files }, sendId, defer)
+    // 받는 사람을 고쳐 보냈으면 그대로, 안 보냈으면 원 메일에서 만든다
+    let edits: { to?: typeof bcc; cc?: typeof bcc } = {}
+    if (form.has("to")) {
+      const to = addrs(String(form.get("to") ?? ""))
+      const cc = addrs(String(form.get("cc") ?? ""))
+      if (!to || !to.length) return apiError(400, "받는 사람 주소를 확인해 주세요")
+      if (!cc) return apiError(400, "참조 주소를 확인해 주세요")
+      edits = { to, cc }
+    }
+    r = await sendMail(me.id, me.name, { kind: "reply", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, all: form.get("all") === "1", text, files, ...edits, bcc, subject: subjectEdit, quoted }, sendId, defer)
   } else if (kind === "forward") {
     const to = addrs(String(form.get("to") ?? ""))
     const cc = addrs(String(form.get("cc") ?? ""))
     if (!to || !to.length) return apiError(400, "받는 사람 주소를 확인해 주세요")
     if (!cc) return apiError(400, "참조 주소를 확인해 주세요")
-    r = await sendMail(me.id, me.name, { kind: "forward", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, to, cc, text, files }, sendId, defer)
+    r = await sendMail(me.id, me.name, { kind: "forward", threadId: String(form.get("threadId") ?? ""), messageId: String(form.get("messageId") ?? "") || undefined, to, cc, bcc, text, files, subject: subjectEdit, quoted }, sendId, defer)
   } else {
     const to = addrs(String(form.get("to") ?? ""))
     const cc = addrs(String(form.get("cc") ?? ""))
@@ -65,7 +80,7 @@ export async function POST(req: NextRequest) {
     if (!cc) return apiError(400, "참조 주소를 확인해 주세요")
     const subject = String(form.get("subject") ?? "").trim()
     if (!subject) return apiError(400, "제목을 써 주세요")
-    r = await sendMail(me.id, me.name, { kind: "new", to, cc, subject, text, files }, sendId, defer)
+    r = await sendMail(me.id, me.name, { kind: "new", to, cc, bcc, subject, text, files }, sendId, defer)
   }
   if (!r.ok) return apiError(400, r.error)
   return NextResponse.json(r)

@@ -77,3 +77,42 @@ export function quotedOriginal(last: ReplySource): string {
   ]
   return `${head.join("\n")}\n\n${last.text.trim()}`
 }
+
+/** 회신 · 전달 화면에서 받는 사람 · 제목 · 인용을 고쳐 보낼 때 — 빈 값은 원 메일에서 만든 기본값 */
+export interface OutgoingEdits {
+  kind: "reply" | "forward"
+  /** 전체답장 — 받는 사람을 고치지 않았을 때만 쓴다 */
+  all?: boolean
+  to?: Addr[]
+  cc?: Addr[]
+  subject?: string
+  text: string
+  /** 화면이 인용을 본문에 이미 넣었다 — 서버가 다시 붙이지 않는다 */
+  quoted?: boolean
+}
+
+/** 회신 · 전달로 나갈 받는 사람 · 참조 · 제목 · 본문 · 스레드 머리. 순수 함수 */
+export function outgoingParts(src: ReplySource, me: string, e: OutgoingEdits) {
+  const auto = e.kind === "reply" ? replyRecipients(src, me, !!e.all) : { to: [], cc: [] }
+  const subject = e.subject?.trim() || (e.kind === "reply" ? replySubject(src.subject) : forwardSubject(src.subject))
+  return {
+    to: e.to ?? auto.to,
+    cc: e.cc ?? auto.cc,
+    subject,
+    text: e.quoted ? e.text : `${e.text.trim()}\n\n${quotedOriginal(src)}`,
+    headers: e.kind === "reply" ? replyThreadHeaders(src) : {},
+  }
+}
+
+/** SMTP 봉투의 받는 주소 — 받는 사람 · 참조 · 숨은참조, 대소문자 무시 중복 없이. 숨은참조는 머리에 쓰지 않고 여기에만 든다 */
+export function envelopeRecipients(to: Addr[], cc: Addr[], bcc: Addr[] = []): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const a of [...to, ...cc, ...bcc]) {
+    const k = low(a.address)
+    if (!k || seen.has(k)) continue
+    seen.add(k)
+    out.push(a.address.trim())
+  }
+  return out
+}

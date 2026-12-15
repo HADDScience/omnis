@@ -1,0 +1,150 @@
+// 메일 작성 패널의 초안 — 새 메일 · 답장 · 전체답장 · 전달이 같은 꼴을 쓴다. 순수 함수. 시험: lib/mail/compose-draft.test.ts
+//
+// 회신 · 전달은 받는 사람 · 제목 · 인용을 화면이 채워 연다. 보낼 때는 인용을 본문 뒤에 붙여 quoted=1 로 보낸다 —
+// 서버(lib/mail/compose.ts outgoingParts)는 그때 인용을 다시 붙이지 않는다.
+import { forwardSubject, quotedOriginal, replyRecipients, replySubject, type Addr } from "./compose"
+
+export type DraftKind = "new" | "reply" | "all" | "forward"
+
+/** 이미 올린 첨부 — 새로고침 뒤 되살리거나 다른 화면(옴니스 메일 초안 카드)에서 넘겨받는다 */
+export interface DraftFile {
+  fileId: string
+  name: string
+  size: number
+}
+
+export interface ComposeDraft {
+  kind: DraftKind
+  threadId?: string
+  messageId?: string
+  to: string
+  cc: string
+  bcc: string
+  subject: string
+  text: string
+  /** 회신 · 전달의 인용 — 본문 아래 접혀 있다가 보낼 때 붙는다. 지우면 빈 문자열 */
+  quote: string
+  files: DraftFile[]
+  /** 전달할 때 원 메일 첨부 수(서버가 붙인다) */
+  forwardFiles?: number
+  /** 인용을 서버가 붙인다 — 원 메일을 화면이 갖고 있지 않은 회신(옴니스 메일 초안 카드의 「고쳐 쓰기」) */
+  serverQuote?: boolean
+}
+
+/** 회신 · 전달할 원 메일 — 스레드 화면의 ThreadMessage 에서 쓰는 칸만 */
+export interface SourceMessage {
+  id: string
+  fromName: string | null
+  fromAddress: string
+  to: Addr[]
+  cc: Addr[]
+  date: string
+  subject: string
+  body: string
+  quoted: string
+  attachments: unknown[]
+}
+
+/** 「이름 <주소>」 — 이름에 쉼표 · 꺾쇠가 있으면 따옴표로 싼다. 서버 addrs() 가 그대로 읽는 꼴 */
+export function formatAddr(a: { name?: string | null; address: string }): string {
+  const name = a.name?.trim()
+  if (!name || name.toLowerCase() === a.address.toLowerCase()) return a.address
+  return /[,;<>"]/.test(name) ? `"${name.replace(/"/g, "")}" <${a.address}>` : `${name} <${a.address}>`
+}
+
+export const formatAddrs = (list: { name?: string | null; address: string }[]) => list.map(formatAddr).join(", ")
+
+/** 받는 사람 칸 뒤에 한 사람을 붙인다 — 이미 있으면 그대로 */
+export function appendAddr(field: string, a: { name?: string | null; address: string }): string {
+  const parts = field.split(/[,;\n]/).map((s) => s.trim()).filter(Boolean)
+  const key = a.address.toLowerCase()
+  if (parts.some((p) => (/<([^>]+)>/.exec(p)?.[1] ?? p).trim().toLowerCase() === key)) return field
+  return [...parts, formatAddr(a)].join(", ") + ", "
+}
+
+export function emptyDraft(init: Partial<ComposeDraft> = {}): ComposeDraft {
+  return { kind: "new", to: "", cc: "", bcc: "", subject: "", text: "", quote: "", files: [], ...init }
+}
+
+/** 답장 · 전체답장 · 전달 초안 — 원 메일에서 받는 사람 · 제목 · 인용을 채운다 */
+export function draftFrom(kind: Exclude<DraftKind, "new">, threadId: string, m: SourceMessage, me: string): ComposeDraft {
+  const src = {
+    messageId: null,
+    references: [],
+    subject: m.subject,
+    fromAddress: m.fromAddress,
+    fromName: m.fromName,
+    to: m.to,
+    cc: m.cc,
+    date: new Date(m.date),
+    text: [m.body, m.quoted].filter((s) => s.trim()).join("\n\n"),
+  }
+  const quote = quotedOriginal(src)
+  if (kind === "forward")
+    return emptyDraft({ kind, threadId, messageId: m.id, subject: forwardSubject(m.subject), quote, forwardFiles: m.attachments.length })
+  const r = replyRecipients(src, me, kind === "all")
+  return emptyDraft({ kind, threadId, messageId: m.id, to: formatAddrs(r.to), cc: formatAddrs(r.cc), subject: replySubject(m.subject), quote })
+}
+
+/** 쓴 것이 있는가 — 닫을 때 버릴지 물을지 정한다. 회신이 미리 채운 받는 사람 · 제목 · 인용은 쓴 것으로 치지 않는다 */
+export function hasContent(d: ComposeDraft, base?: ComposeDraft | null): boolean {
+  if (d.text.trim() || d.files.length || d.bcc.trim()) return true
+  const b = base ?? emptyDraft({ kind: d.kind })
+  return d.to.trim() !== b.to.trim() || d.cc.trim() !== b.cc.trim() || d.subject.trim() !== b.subject.trim()
+}
+
+/** 보낼 FormData 의 칸들 — 인용은 본문 뒤에 붙이고 quoted=1 */
+export function sendFields(d: ComposeDraft, fileIds: string[]): [string, string][] {
+  const out: [string, string][] = []
+  const kind = d.kind === "new" ? "new" : d.kind === "forward" ? "forward" : "reply"
+  out.push(["kind", kind])
+  if (kind !== "new") {
+    out.push(["threadId", d.threadId ?? ""], ["messageId", d.messageId ?? ""], ["all", d.kind === "all" ? "1" : "0"])
+    if (!d.serverQuote) out.push(["quoted", "1"])
+  }
+  out.push(["to", d.to], ["cc", d.cc], ["bcc", d.bcc], ["subject", d.subject])
+  out.push(["text", d.quote.trim() ? `${d.text.trimEnd()}\n\n${d.quote}` : d.text])
+  for (const id of fileIds) out.push(["fileIds", id])
+  return out
+}
+
+/** 보내기를 누를 수 있는가 — 받는 사람이 있어야 한다. 새 메일은 제목도 */
+export function canSend(d: ComposeDraft): boolean {
+  if (!d.to.replace(/[,;\s]/g, "")) return false
+  if (d.kind === "new" && !d.subject.trim()) return false
+  if (d.kind !== "new" && d.kind !== "forward" && !d.text.trim()) return false
+  return true
+}
+
+/** 새로고침 대비 저장본 — 모양이 어긋나면 버린다 */
+export function parseSavedDraft(raw: string | null): { draft: ComposeDraft; open: boolean } | null {
+  if (!raw) return null
+  try {
+    const v = JSON.parse(raw) as { draft?: Partial<ComposeDraft>; open?: boolean }
+    const d = v.draft
+    if (!d || typeof d !== "object" || !["new", "reply", "all", "forward"].includes(String(d.kind))) return null
+    const str = (x: unknown) => (typeof x === "string" ? x : "")
+    const files = Array.isArray(d.files)
+      ? d.files.filter((f): f is DraftFile => !!f && typeof f.fileId === "string" && typeof f.name === "string" && typeof f.size === "number")
+      : []
+    return {
+      open: v.open !== false,
+      draft: {
+        kind: d.kind as DraftKind,
+        threadId: d.threadId ? str(d.threadId) : undefined,
+        messageId: d.messageId ? str(d.messageId) : undefined,
+        to: str(d.to),
+        cc: str(d.cc),
+        bcc: str(d.bcc),
+        subject: str(d.subject),
+        text: str(d.text),
+        quote: str(d.quote),
+        files,
+        forwardFiles: typeof d.forwardFiles === "number" ? d.forwardFiles : undefined,
+        ...(d.serverQuote ? { serverQuote: true } : {}),
+      },
+    }
+  } catch {
+    return null
+  }
+}
