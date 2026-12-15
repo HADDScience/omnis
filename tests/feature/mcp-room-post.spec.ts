@@ -68,6 +68,9 @@ test.describe("MCP 글 보내기 — 방", () => {
 
   // 지키는 것: 참여자는 방 이름으로 단톡방에 글을 보내고, 화면처럼 방 목록 시각 · 상대의 안 읽은 수 · 멘션 알림이 따라온다
   test("참여자는 이름으로 단톡방에 보낸다 — 안 읽은 수 · 멘션 알림", async ({ request }) => {
+    // 상대가 방 목록을 한 번 연 뒤라야 안 읽은 수를 센다 — 처음 목록을 여는 순간이 안 읽음 기준 시각이다(lib/chat-prefs.ts ensureReadBaseline).
+    // 그 전에 온 글은 「기준 전 글」이라 세지 않는다. 시험 순서에 따라 상대가 목록을 이미 열었거나 아니어서 CI 에서만 흔들렸다
+    await call(request, MATE, "list_rooms", { query: ROOM_NAME })
     const before = await prisma.chatRoom.findUniqueOrThrow({ where: { id: roomId }, select: { lastMessageAt: true } })
     const line = `@사원3 확인 부탁 ${stamp}`
     const r = await call(request, SENDER, "post_message", { room: ROOM_NAME, content: line })

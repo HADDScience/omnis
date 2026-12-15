@@ -97,7 +97,8 @@ test("연결 안 됨 → 연결하기 카드 → 메일 탭에서 연결 → 대
 
   // 연결이 끝나면 그 대화로 돌아오고, 하던 요청을 이어 가게 한 번 말을 건다
   await page.waitForURL((u) => u.pathname === roomPath, { timeout: 240_000 })
-  await expect(page.getByText("메일 연결했어요. 하던 거 이어서 해 주세요.")).toBeVisible({ timeout: 60_000 })
+  // 같은 문구가 방 목록 미리보기 · 시험 답 안에도 나온다(답이 빨리 오면 셋) — 내가 보낸 글 하나만
+  await expect(page.getByText("메일 연결했어요. 하던 거 이어서 해 주세요.", { exact: true })).toBeVisible({ timeout: 60_000 })
   expect(new URL(page.url()).searchParams.get("mailResume")).toBeNull()
   expect((await prisma.mailAccount.findUniqueOrThrow({ where: { userId } })).address).toBe(ADDRESS)
 })

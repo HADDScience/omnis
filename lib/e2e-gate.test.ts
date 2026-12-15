@@ -15,7 +15,9 @@ const report = (specs: ReturnType<typeof spec>[], describe?: string) => ({
 })
 
 test("알려진 실패 — 파일 · 프로젝트 · 제목 조건을 모두 본다", () => {
-  assert.equal(isKnown({ file: "feature/login-code.spec.ts", project: "feature", title: "아무거나" }), true)
+  assert.equal(isKnown({ file: "feature/brand-logo.spec.ts", project: "feature", title: "아무거나" }), true)
+  // 고쳐서 목록에서 뺀 것은 다시 실패하면 새 실패다(2026-12-15 login-code)
+  assert.equal(isKnown({ file: "feature/login-code.spec.ts", project: "feature", title: "아무거나" }), false)
   assert.equal(isKnown({ file: "feature/settings-ai-survey.spec.ts", project: "mobile", title: "폰" }), true)
   assert.equal(isKnown({ file: "feature/settings-ai-survey.spec.ts", project: "feature", title: "앞뒤가 안 맞는 답 (dark)" }), true)
   // 같은 파일이라도 PC · 밝은 화면 시험은 알려진 실패가 아니다
@@ -26,7 +28,7 @@ test("알려진 실패 — 파일 · 프로젝트 · 제목 조건을 모두 본
 test("판정 — 마지막까지 실패한 것만 세고, 알려진 실패는 따로 둔다", () => {
   const r = classify([
     report([
-      spec("feature/login-code.spec.ts", "코드 로그인", [{ projectName: "feature", status: "unexpected" }]),
+      spec("feature/brand-logo.spec.ts", "로고", [{ projectName: "feature", status: "unexpected" }]),
       spec("feature/admin-page.spec.ts", "관리자", [{ projectName: "feature", status: "flaky" }]),
     ]),
     report(
@@ -40,7 +42,7 @@ test("판정 — 마지막까지 실패한 것만 세고, 알려진 실패는 �
   assert.equal(r.total, 4)
   assert.equal(r.passed, 1)
   assert.equal(r.flaky.length, 1)
-  assert.deepEqual(r.knownFailed.map((t: { file: string }) => t.file), ["feature/login-code.spec.ts"])
+  assert.deepEqual(r.knownFailed.map((t: { file: string }) => t.file), ["feature/brand-logo.spec.ts"])
   assert.deepEqual(r.newFailed.map((t: { title: string }) => t.title), ["채팅 › 고친다"])
 })
 
