@@ -29,6 +29,21 @@ const TAKE = 1000
 type Env = Record<string, string | undefined>
 type Run = (id: string, deadline: number) => Promise<CollectOut>
 
+/**
+ * 글 하나마다 collectMessage 뒤에 순서대로 부르는 단계 — 방 차례 안이라 앞 글의 단계가 끝난 뒤에 뒤 글이 들어간다.
+ * 분류 파이프라인 진입 함수(C, lib/objects/classify/route.ts routeMessage)는 머지되면 여기에 한 줄로 더한다(brief 「약속 기록」).
+ * 단계 오류는 기록만 하고 다음 단계 · 다음 글로 간다. 스위치(OMNIS_ROUTE 등)는 단계가 스스로 읽는다
+ */
+const ORDER_STEPS: { label: string; run: (messageId: string) => Promise<unknown> }[] = []
+
+async function runInOrder(id: string, env: Env, deadline: number): Promise<CollectOut> {
+  const out = await collectMessage(id, { env, deadline })
+  for (const step of ORDER_STEPS) {
+    await step.run(id).catch((err) => console.error(`[collect:order] ${step.label} 실패`, { messageId: id, err: err instanceof Error ? err.name : "error" }))
+  }
+  return out
+}
+
 export interface RoomOut {
   skipped: string | null
   done: number
@@ -151,7 +166,7 @@ export async function collectRoom(
   // 원천 밖 방(1:1 · 단톡 · 옴니스 1:1)이면 잠금 줄을 만들지 않고 돌아간다
   const any = await prisma.chatMessage.findFirst({ where: pendingWhere(env, backlogSince(now), new Date(), { roomId }), select: { id: true } })
   if (!any) return { ...out, skipped: "원천 밖 · 처리할 글 없음" }
-  const run: Run = opts.run ?? ((id, deadline) => collectMessage(id, { env, deadline }))
+  const run: Run = opts.run ?? ((id, deadline) => runInOrder(id, env, deadline))
   const lockId = roomLockId(roomId)
   for (let round = 0; round < 3; round++) {
     if (!(await takeLock(lockId, now))) return round === 0 ? { ...out, skipped: "다른 실행이 도는 중" } : out
