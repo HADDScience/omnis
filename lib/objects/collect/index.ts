@@ -39,7 +39,9 @@ async function collectBudgetOpenNow(now: Date): Promise<boolean> {
   return collectBudgetOpen(spent.collectKrw, b)
 }
 
-import { collectRunId } from "./ids"
+import { collectKakaoRunId, collectRunId } from "./ids"
+import { isKakaoImport, kakaoCompare, kakaoMode } from "./kakao-rules"
+import { mailSafeResult } from "./mail-rules"
 export { collectRunId } from "./ids"
 
 const SELECT = {
@@ -53,6 +55,7 @@ const SELECT = {
   externalSpeaker: { select: { name: true } },
   task: { select: { name: true } },
   room: { select: { id: true, kind: true } },
+  sourceId: true,
 } as const
 
 type Row = {
@@ -124,18 +127,32 @@ export async function loadRelatePool(now: Date): Promise<RelateCandidate[]> {
  */
 export async function collectMessage(
   messageId: string,
-  deps: { caller?: Caller; jev?: JevCall; now?: Date; env?: Record<string, string | undefined>; skipBudget?: boolean } = {}
+  deps: {
+    caller?: Caller
+    jev?: JevCall
+    now?: Date
+    env?: Record<string, string | undefined>
+    skipBudget?: boolean
+    /** 카톡 이식 글(./kakao.ts) — 늘 dry, 새벽 분류의 본 글(seen)에 넣지 않는다, 실행 기록 id · 원천 표시가 다르다 */
+    origin?: "kakao"
+    deadline?: number
+  } = {}
 ): Promise<CollectOut> {
   const env = deps.env ?? (await flagEnv())
-  const mode = collectMode(env.OMNIS_COLLECT)
+  const kakao = deps.origin === "kakao"
+  if (kakao && kakaoMode(env.OMNIS_COLLECT_KAKAO) === "off") return { runId: null, skipped: "off" }
+  // 카톡 원천은 OMNIS_COLLECT 가 on 이어도 dry — 이식 구조화와 겹친다(누가 반영할지는 정우창이 나중에 정한다)
+  const mode = collectMode(env.OMNIS_COLLECT) === "off" ? "off" : kakao ? "dry" : collectMode(env.OMNIS_COLLECT)
   if (mode === "off") return { runId: null, skipped: "off" }
-  const deadline = Date.now() + COLLECT_LIMIT_MS
+  const deadline = Math.min(deps.deadline ?? Infinity, Date.now() + COLLECT_LIMIT_MS)
   const cfg = { ...classifyConfig(env), mode }
   const now = deps.now ?? new Date()
 
   // 원천 — 새벽 분류와 같은 조건(수집이 켜진 방, 켜 두면 옴니스 1:1 방의 본인 글). 수집을 끈 방 · 옴니스 답은 여기서 끝난다
   const msg = await prisma.chatMessage.findFirst({ where: { AND: [{ id: messageId, kind: "NORMAL", deletedAt: null }, sourceWhere(cfg.sources)] }, select: SELECT })
   if (!msg) return { runId: null, skipped: "원천 밖" }
+  // 카톡 원천은 이식 글만, 채팅 원천(라우트)은 이식 글이 아닌 것만 — 같은 글이 두 원천으로 두 번 돌지 않게
+  if (kakao !== isKakaoImport(msg.sourceId)) return { runId: null, skipped: "원천 밖" }
   // 비용은 시스템 몫(2026-12-14 정우창 — 사용자 결정 3 「글쓴이 몫」 을 바꿨다). 글분류 시스템 월 상한을 넘었으면 새벽 분류(회사 몫)가 받는다
   if (!deps.skipBudget && !(await collectBudgetOpenNow(now))) return { runId: null, skipped: SYSTEM_LIMIT }
 
@@ -151,16 +168,18 @@ export async function collectMessage(
   })
   if (input.msgs.length === 0) return { runId: null, skipped: "원천 밖" }
   // 단계 A 를 먼저 — 시스템 글 · 이미 본 글 · (맥락이 없으면) 짧은 글은 실행 기록 없이 끝낸다
-  const why = dropReason(input.msgs[0], { minChars: cfg.minChars, used: input.used, seen: input.seen, keepShort: context.length > 0 })
+  // 카톡 원천은 새벽 분류가 이미 본 글도 본다 — 비교가 목적이고, 겹침은 실행 기록 id(잠금)가 막는다
+  const why = dropReason(input.msgs[0], { minChars: cfg.minChars, used: input.used, seen: kakao ? new Set<string>() : input.seen, keepShort: context.length > 0 })
   if (why) return { runId: null, skipped: why }
   if (input.monthKrw >= (await loadBudget()).monthlyKrw) return { runId: null, skipped: "회사 월 예산 초과" }
 
   // 잠금 — 실행 기록 줄을 먼저 만든다. 이미 있으면(다른 요청이 처리 중이거나 처리했다) 손대지 않는다.
   // 이 줄에는 seen 이 없어, 여기서 멈추면 새벽 분류가 이 글을 받는다
-  const runId = collectRunId(msg.id)
+  const runId = kakao ? collectKakaoRunId(msg.id) : collectRunId(msg.id)
+  const label = kakao ? "카톡" : "글마다"
   try {
     await prisma.activityLog.create({
-      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: mode, title: `글마다 ${mode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id } },
+      data: { id: runId, userId: null, action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, entityId: mode, title: `${label} ${mode} · 처리 중`, metadata: { trigger: "collect", messageId: msg.id, ...(kakao ? { source: "kakao" } : {}) } },
     })
   } catch (err) {
     if ((err as { code?: string }).code === "P2002") return { runId: null, skipped: "이미 처리함" }
@@ -172,8 +191,17 @@ export async function collectMessage(
   const relatePool = relate !== "off" ? await loadRelatePool(now) : undefined
   const relateJev = relate === "jev" ? recordedJev(deps.jev ?? gatewayJev()) : undefined
   const res = await classify({ ...input, context }, cfg, deps.caller ?? geminiCaller(cfg, COLLECT_FEATURE), { mode, now, deadline, relatePool, relateJev })
-  const applied = mode === "on" ? await applyActions(res, runId) : null
-  await writeRunLog(runId, res, applied, "collect", undefined, { label: "글마다", meta: { messageId: msg.id, context: context.map((m) => m.id) } })
+  const applied = mode === "on" && !kakao ? await applyActions(res, runId) : null
+  if (kakao) {
+    // 본 글(seen)을 비워 둔다 — 새벽 분류(on)가 카톡 글을 계속 받게. 표본의 제목 · 까닭 · 인용은 지운다(메일과 같이 id · 판정만).
+    // 이식의 카드 연결과 수집 판정을 나란히(id · 건수만)
+    await writeRunLog(runId, { ...mailSafeResult(res), seen: [] }, null, "collect", undefined, {
+      label,
+      meta: { source: "kakao", messageId: msg.id, context: context.map((m) => m.id), compare: kakaoCompare(msg.taskId, res) },
+    })
+    return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: [] }
+  }
+  await writeRunLog(runId, res, applied, "collect", undefined, { label, meta: { messageId: msg.id, context: context.map((m) => m.id) } })
   return { runId, skipped: null, outcomes: res.outcomes as Record<string, number>, context: context.length, seen: res.seen }
 }
 

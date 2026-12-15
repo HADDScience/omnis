@@ -16,6 +16,7 @@ import { DEFAULT_TENANT, runForTenant } from "@/lib/tenant"
 import { crawlNas } from "@/lib/nas-index"
 import { IS_DEMO } from "@/lib/demo"
 import { importGovgrants } from "@/lib/govgrants-sync"
+import { collectWatch } from "@/lib/objects/collect/watch"
 
 /**
  * 하루 한 번 도는 일을 모두 여기서 차례로 한다.
@@ -95,6 +96,15 @@ export async function GET(req: Request) {
     } catch (e) {
       console.error("[cron/daily] 분류 하루 기록 실패", e)
     }
+  }
+
+  try {
+    // 글마다 처리 0건 감시 — 원천별 하루 기록이 0건이 되면 알림 한 번(스위치 OMNIS_COLLECT_WATCH, 기본 off)
+    const w = await collectWatch()
+    out.collectWatch = w
+    if (!w.skipped) console.log(`[cron/daily] 글마다 처리 감시 — 0건 ${w.zero?.join(",") || "없음"} · 알림 ${w.alert?.join(",") || "없음"}`)
+  } catch (e) {
+    console.error("[cron/daily] 글마다 처리 감시 실패", e instanceof Error ? e.name : "error")
   }
 
   try {
