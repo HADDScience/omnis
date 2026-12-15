@@ -61,3 +61,22 @@ test("session — 한 로그인 안에서 두 폴더 목록과 원문을 받는�
   assert.ok(got.sent > 0)
   await assert.rejects(mockTransport.session({ ...c, password: "wrong" }, async () => 1))
 })
+
+test("읽음 — 받을 때 FLAGS 가 같이 오고, FLAGS 만 읽기 · 바꾸기(store)가 된다", async () => {
+  const c = { address: "seen-test@haddscience.example", password: "mock-ok" }
+  await mockTransport.session(c, async (s) => {
+    const f = await s.fetchUids("INBOX", [1, 2])
+    assert.deepEqual(f.messages.map((m) => [m.uid, m.seen]), [[1, true], [2, false]])
+    assert.deepEqual(await s.flags("INBOX", { uids: [1, 2, 3] }), { seen: [1], unseen: [2, 3], modseq: null, condstore: false })
+    await s.store("INBOX", [2], true)
+    await s.store("INBOX", [1], false)
+    const all = await s.flags("INBOX", { since: new Date(0) })
+    assert.deepEqual([all.seen, all.unseen], [[2], [1, 3, 4]])
+    // 보낸함은 모두 읽음
+    assert.deepEqual((await s.flags("SENT", {})).unseen, [])
+  })
+  // store-down — 읽음 바꾸기만 실패한다
+  const down = { address: "store-down-test@haddscience.example", password: "mock-ok" }
+  await assert.rejects(mockTransport.session(down, (s) => s.store("INBOX", [2], true)))
+  assert.equal((await mockTransport.session(down, (s) => s.flags("INBOX", { uids: [2] }))).unseen[0], 2)
+})

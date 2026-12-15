@@ -9,9 +9,7 @@ import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import {
-  MAIL_SEEN_EVENT,
   chatUnread,
-  mailSeenKey,
   mailUnread,
   readStore,
   sideFor,
@@ -40,7 +38,7 @@ export interface ChatMailSide {
 
 /**
  * nav 「채팅」 칸의 쪽. 채팅 · 메일 화면에서는 주소가 정하고(화면 안 전환 단추와 늘 같다), 다른 화면에서는 마지막으로 고른 쪽.
- * 안 보이는 쪽만 1분마다 새 소식을 본다 — 채팅은 방 목록의 안 읽은 수, 메일은 받은편지함 최근 날짜 > 이 기기에서 본 날짜.
+ * 안 보이는 쪽만 1분마다 새 소식을 본다 — 채팅은 방 목록의 안 읽은 수, 메일은 받은편지함의 안 읽은 수(웍스 읽음과 맞춘 값).
  */
 export function useChatMailSide(): ChatMailSide {
   const pathname = usePathname()
@@ -70,8 +68,7 @@ export function useChatMailSide(): ChatMailSide {
   )
 
   const [chatDot, setChatDot] = useState(false)
-  const [mailLatest, setMailLatest] = useState<string | null>(null)
-  const [mailSeen, setMailSeen] = useState<string | null>(null)
+  const [mailCount, setMailCount] = useState(0)
   const hidden: Side = side === "chat" ? "mail" : "chat"
 
   const poll = useCallback(async () => {
@@ -86,36 +83,25 @@ export function useChatMailSide(): ChatMailSide {
       } else {
         const res = await fetch(apiUrl("/api/mail/unread"), { cache: "no-store" })
         if (!res.ok) return
-        const { latestAt } = (await res.json()) as { latestAt: string | null }
-        const key = mailSeenKey(userId!)
-        // 처음 보는 기기 — 지금까지 온 것은 본 것으로 둔다(점이 처음부터 켜져 있지 않게)
-        if (latestAt && !readStore(key)) writeStore(key, latestAt)
-        setMailSeen(readStore(key))
-        setMailLatest(latestAt)
+        const { unread } = (await res.json()) as { unread?: number }
+        setMailCount(unread ?? 0)
       }
     } catch {
       // 오프라인 등 — 다음 차례에 다시 본다
     }
-  }, [enabled, hidden, userId])
+  }, [enabled, hidden])
 
   useEffect(() => {
     void poll()
   }, [poll])
   useVisibleInterval(() => void poll(), POLL_MS, enabled)
 
-  useEffect(() => {
-    if (!enabled) return
-    const onSeen = () => setMailSeen(readStore(mailSeenKey(userId!)))
-    window.addEventListener(MAIL_SEEN_EVENT, onSeen)
-    return () => window.removeEventListener(MAIL_SEEN_EVENT, onSeen)
-  }, [enabled, userId])
-
   return {
     enabled,
     side,
     unread: {
       chat: hidden === "chat" && chatDot,
-      mail: hidden === "mail" && mailUnread(mailLatest, mailSeen),
+      mail: hidden === "mail" && mailUnread(mailCount),
     },
     remember,
   }

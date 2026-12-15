@@ -3,6 +3,8 @@
 //   주소가 "long-thread" 로 시작하면 열두 통이 이어진 스레드 하나를 더 넣는다(가운데 접기 시험)
 //   받는 사람이 "smtp-down" 으로 시작하면 보내기(send)가 연결 실패
 //   주소가 "sync-down" 으로 시작하면 연결은 되고 가져오기(list)만 연결 실패 — 화면의 실패 이유 · 다시 시도를 본다
+//   주소가 "store-down" 으로 시작하면 읽음 바꾸기(store)만 실패 — 화면은 막히지 않고 다음 가져오기가 다시 하는지 본다
+// 읽음: 받은함 첫 통(견적 문의)만 읽은 것, 나머지 받은 메일은 안 읽은 것. 보낸함은 모두 읽은 것
 // 주소마다 처음 열 때 견본 메일 몇 통(스레드 둘 · 헤더 없는 회신 · HTML · 첨부)을 넣는다. 보낸 메일은 globalThis 에 남아 시험이 읽는다.
 import nodemailer from "nodemailer"
 import type { Creds, FetchedMessage, Folder, MailTransport } from "./transport"
@@ -71,8 +73,8 @@ async function seed(address: string): Promise<Record<Folder, Box>> {
       ;(mine ? sent : inbox).push(msg)
     }
   }
-  const box = (list: Buffer[]): Box => ({ uidValidity: "1", next: list.length + 1, items: list.map((source, i) => ({ uid: i + 1, source })) })
-  return { INBOX: box(inbox), SENT: box(sent) }
+  const box = (list: Buffer[], seen: (i: number) => boolean): Box => ({ uidValidity: "1", next: list.length + 1, items: list.map((source, i) => ({ uid: i + 1, source, seen: seen(i) })) })
+  return { INBOX: box(inbox, (i) => i === 0), SENT: box(sent, () => true) }
 }
 
 async function boxesOf(address: string) {
@@ -109,11 +111,26 @@ export const mockTransport: MailTransport = {
   async fetchUids(c, folder, uids) {
     check(c)
     const want = new Set(uids)
-    return { messages: (await boxesOf(c.address))[folder].items.filter((m) => want.has(m.uid)), tried: uids }
+    return { messages: (await boxesOf(c.address))[folder].items.filter((m) => want.has(m.uid)).map((m) => ({ ...m, seen: !!m.seen })), tried: uids }
   },
   async session(c, fn) {
     check(c)
-    return fn({ list: (folder, q) => mockTransport.list(c, folder, q), fetchUids: (folder, uids) => mockTransport.fetchUids(c, folder, uids) })
+    return fn({
+      list: (folder, q) => mockTransport.list(c, folder, q),
+      fetchUids: (folder, uids) => mockTransport.fetchUids(c, folder, uids),
+      // CONDSTORE 없는 서버처럼 — uids 를 주면 그것만, 아니면 전부(웍스와 같다)
+      async flags(folder, q) {
+        const items = (await boxesOf(c.address))[folder].items
+        const want = q.uids ? new Set(q.uids) : null
+        const picked = items.filter((m) => !want || want.has(m.uid))
+        return { seen: picked.filter((m) => m.seen).map((m) => m.uid), unseen: picked.filter((m) => !m.seen).map((m) => m.uid), modseq: null, condstore: false }
+      },
+      async store(folder, uids, seen) {
+        if (c.address.toLowerCase().startsWith("store-down")) throw Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" })
+        const want = new Set(uids)
+        for (const m of (await boxesOf(c.address))[folder].items) if (want.has(m.uid)) m.seen = seen
+      },
+    })
   },
   async source(c, folder, uid) {
     check(c)
@@ -128,6 +145,6 @@ export const mockTransport: MailTransport = {
   async appendSent(c, raw) {
     check(c)
     const b = (await boxesOf(c.address)).SENT
-    b.items.push({ uid: b.next++, source: raw })
+    b.items.push({ uid: b.next++, source: raw, seen: true })
   },
 }

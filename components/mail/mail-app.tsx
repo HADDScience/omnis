@@ -13,8 +13,7 @@ import { MailConnect } from "./mail-connect"
 import type { AddressSource } from "@/lib/mail/address"
 import { MailThread } from "./mail-thread"
 import { MailCompose } from "./mail-compose"
-import { useCurrentUser } from "@/components/layout/current-user"
-import { markMailSeen } from "@/lib/chat-mail-side"
+import { useVisibleInterval } from "@/hooks/use-visible-interval"
 import { reloadsAfterSend } from "@/lib/mail/send-client"
 
 export interface MailStatus {
@@ -36,6 +35,8 @@ function go(params: { t?: string; compose?: boolean }) {
 /** 가져오기 한 요청 · 전체 시간 제한 — 넘기면 멈추고 「다시 시도」(다시 부르면 받은 데서 잇는다) */
 const SYNC_REQUEST_MS = 70_000
 const SYNC_TOTAL_MS = 5 * 60_000
+/** 메일 화면을 띄워 두면 이만큼마다 새 메일 · 웍스에서 바뀐 읽음을 가져온다(화면이 보일 때만) */
+const SYNC_EVERY_MS = 2 * 60_000
 
 const when = (iso: string) => {
   const d = new Date(iso)
@@ -64,18 +65,18 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
   const [query, setQuery] = useState("")
   const atList = !threadId && !composing
 
-  const { userId } = useCurrentUser()
   // 새 메일을 보낸 뒤 목록 다시 읽기 예약 — 보낸 사본은 응답 뒤에 들어온다
   const cancelReloads = useRef<(() => void) | null>(null)
   useEffect(() => () => cancelReloads.current?.(), [])
   const loadThreads = useCallback(async () => {
     const res = await fetch(apiUrl("/api/mail/threads"), { cache: "no-store" })
     if (!res.ok) return
-    const list = ((await res.json()) as { threads: ThreadSummary[] }).threads
-    setThreads(list)
-    // 메일 화면에 보인 것까지는 본 것 — nav 의 메일 점이 꺼진다
-    markMailSeen(userId, list.reduce<string | null>((m, t) => (!m || t.lastAt > m ? t.lastAt : m), null))
-  }, [userId])
+    setThreads(((await res.json()) as { threads: ThreadSummary[] }).threads)
+  }, [])
+  /** 스레드를 열었거나(읽음) 「안 읽음으로 표시」 했을 때 — 목록을 다시 묻지 않고 그 줄만 바꾼다 */
+  const markThread = useCallback((id: string, unread: boolean) => {
+    setThreads((list) => list?.map((t) => (t.id === id && t.unread !== unread ? { ...t, unread } : t)) ?? list)
+  }, [])
 
   /**
    * 새 메일 가져오기 — 서버는 한 번에 조금씩 받고 남은 수를 알려 준다. 0 이 될 때까지 다시 부르며 목록을 그때그때 그린다.
@@ -102,13 +103,13 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
         } finally {
           window.clearTimeout(timer)
         }
-        const data = (await res.json().catch(() => ({}))) as { added?: number; remaining?: number; error?: string }
+        const data = (await res.json().catch(() => ({}))) as { added?: number; remaining?: number; flagged?: number; error?: string }
         if (!res.ok) throw new Error(data.error ?? "메일을 가져오지 못했습니다")
         got += data.added ?? 0
         const remaining = data.remaining ?? 0
         if (remaining || got) setProgress({ got, remaining })
-        // 새로 받은 것이 없으면 목록을 다시 묻지 않는다
-        if (data.added) await loadThreads()
+        // 새로 받은 것도, 웍스에서 읽음이 바뀐 것도 없으면 목록을 다시 묻지 않는다
+        if (data.added || data.flagged) await loadThreads()
         if (!remaining) break
         // 오래 받을 것(첫 가져오기 · 빈 UID 메우기)은 여기서 멈추고 다음에 열 때 잇는다 — 받은 데까지는 남고, 남은 것은 서버가 기억한다
         if (Date.now() > until) break
@@ -130,12 +131,12 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
     const first = firstList.current
     firstList.current = null
     if (first) {
-      markMailSeen(userId, first.reduce<string | null>((m, t) => (!m || t.lastAt > m ? t.lastAt : m), null))
       void sync()
       return
     }
     void loadThreads().then(() => sync())
-  }, [status.connected, loadThreads, sync, userId])
+  }, [status.connected, loadThreads, sync])
+  useVisibleInterval(() => void sync(), SYNC_EVERY_MS, status.connected)
 
   async function disconnect() {
     await fetch(apiUrl("/api/mail/connect"), { method: "DELETE" })
@@ -210,6 +211,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                       key={t.id}
                       href={`${BASE_PATH}/mail?t=${encodeURIComponent(t.id)}`}
                       data-mail-thread-row={t.id}
+                      data-unread={t.unread ? "" : undefined}
                       aria-current={t.id === threadId ? "true" : undefined}
                       onClick={(e) => {
                         if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return
@@ -219,12 +221,14 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
                       className={cn("flex flex-col gap-0.5 border-b border-border/50 px-4 py-3 transition-colors hover:bg-muted/50", t.id === threadId && "bg-muted")}
                     >
                       <div className="flex items-baseline gap-2">
-                        <span className="min-w-0 flex-1 truncate text-[14.5px] font-semibold">{t.people.join(", ") || "나"}</span>
+                        {/* 안 읽은 스레드 — 앞에 점, 보낸 사람 · 제목을 굵게 */}
+                        {t.unread && <span data-mail-unread-dot aria-label="안 읽음" className="size-2 shrink-0 translate-y-[-1px] self-center rounded-full bg-primary" />}
+                        <span className={cn("min-w-0 flex-1 truncate text-[14.5px]", t.unread ? "font-bold" : "font-medium")}>{t.people.join(", ") || "나"}</span>
                         {t.count > 1 && <span className="shrink-0 rounded-full bg-muted px-1.5 text-[11.5px] text-muted-foreground tabular-nums">{t.count}</span>}
                         <span className="shrink-0 text-[12px] text-muted-foreground tabular-nums">{when(t.lastAt)}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <span className="min-w-0 flex-1 truncate text-[13.5px]">{t.subject}</span>
+                        <span className={cn("min-w-0 flex-1 truncate text-[13.5px]", t.unread && "font-semibold")}>{t.subject}</span>
                         {t.hasAttachment && <HugeiconsIcon icon={Attachment01Icon} size={13} aria-label="첨부 있음" className="shrink-0 text-muted-foreground" />}
                       </div>
                       <p className="truncate text-[12.5px] text-muted-foreground">
@@ -266,7 +270,7 @@ export function MailApp({ initial, initialThreads = null }: { initial: MailStatu
               }}
             />
           ) : status.connected && threadId ? (
-            <MailThread key={threadId} threadId={threadId} onBack={() => go({})} onSent={() => void loadThreads()} />
+            <MailThread key={threadId} threadId={threadId} onBack={() => go({})} onSent={() => void loadThreads()} onUnreadChange={(unread) => markThread(threadId, unread)} />
           ) : (
             <div className="flex flex-1 items-center justify-center text-muted-foreground/40">
               <HugeiconsIcon icon={PencilEdit02Icon} size={40} aria-hidden />

@@ -485,6 +485,87 @@ test("빈 UID 메우기 — 캐시에서 빠진 받은편지함 메일을 다음
   }
 })
 
+test("읽음 — 안 읽은 스레드는 굵게 · 점, 열면 옴니스 · 웍스(목 서버) 모두 읽음, 「안 읽음으로 표시」 는 되돌린다. nav 수와 같다", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 읽고 고친다")
+  test.setTimeout(180_000)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await login(page, "팀장")
+  const ADDR = "seen-mail@haddscience.example"
+  const DOWN = "store-down-mail@haddscience.example"
+  const syncAll = async () => {
+    for (let i = 0; i < 10; i++) {
+      const r = await page.request.post("/api/mail/sync")
+      expect(r.ok()).toBe(true)
+      if (!(await r.json()).remaining) return
+    }
+  }
+  /** 웍스(목 서버) 쪽 읽음을 본다 — 캐시를 일부러 반대로 바꾸고 FLAGS 를 다시 읽게 하면, 서버 값으로 돌아온다 */
+  const serverSeen = async (userId: string, uids: number[], cacheAs: boolean) => {
+    await prisma.mailMessage.updateMany({ where: { userId, folder: "INBOX", uid: { in: uids } }, data: { seen: cacheAs } })
+    const acc = await prisma.mailAccount.findUniqueOrThrow({ where: { userId } })
+    const st = acc.syncState as Record<string, { flagsAt?: number }>
+    delete st.INBOX.flagsAt
+    await prisma.mailAccount.update({ where: { userId }, data: { syncState: st } })
+    await syncAll()
+    return (await prisma.mailMessage.findMany({ where: { userId, folder: "INBOX", uid: { in: uids } }, select: { seen: true } })).map((r) => r.seen)
+  }
+  const unreadRows = (userId: string) => prisma.mailMessage.count({ where: { userId, folder: "INBOX", seen: false } })
+  try {
+    expect((await page.request.post("/api/mail/connect", { data: { address: ADDR, password: "mock-ok" } })).ok()).toBe(true)
+    await page.goto("/mail")
+    const rows = page.locator("[data-mail-thread-row]")
+    await expect(rows).toHaveCount(2, { timeout: 30_000 })
+    const acc = await prisma.mailAccount.findFirstOrThrow({ where: { address: ADDR } })
+    // 견본: 받은함 4통 중 첫 통(견적 문의)만 웍스에서 읽은 것 — 두 스레드 모두 안 읽은 메일이 있다
+    expect(await unreadRows(acc.userId)).toBe(3)
+    expect((await (await page.request.get("/api/mail/unread")).json()).unread).toBe(3)
+    await expect(page.locator("[data-mail-thread-row][data-unread]")).toHaveCount(2)
+    await expect(rows.first().locator("[data-mail-unread-dot]")).toBeVisible()
+    await shot(page, "pc-20-unread-list")
+
+    // 공동연구 스레드를 연다 → 목록에서 굵은 줄이 풀리고, 캐시 · nav 수가 줄고, 웍스에도 읽음(STORE +FLAGS)
+    const kribb = rows.filter({ hasText: "공동연구 회의 일정" })
+    const kribbId = (await kribb.getAttribute("data-mail-thread-row"))!
+    await kribb.click()
+    await expect(page.locator("[data-mail-thread-subject]")).toBeVisible()
+    await expect(page.locator(`[data-mail-thread-row="${kribbId}"]`)).not.toHaveAttribute("data-unread", "")
+    await expect.poll(() => unreadRows(acc.userId)).toBe(1)
+    expect((await (await page.request.get("/api/mail/unread")).json()).unread).toBe(1)
+    const kribbUids = (await prisma.mailMessage.findMany({ where: { userId: acc.userId, folder: "INBOX", fromAddress: "seoyeon@kribb.example" }, select: { uid: true } })).map((r) => r.uid)
+    // 응답 뒤에 남기므로 닿을 때까지 몇 번 본다
+    await expect.poll(async () => (await serverSeen(acc.userId, kribbUids, false)).every(Boolean), { timeout: 30_000 }).toBe(true)
+    await shot(page, "pc-21-opened")
+
+    // 마지막 메일을 「안 읽음으로 표시」 → 목록으로, 그 스레드가 다시 굵게. 웍스에서도 안 읽음(-FLAGS)
+    const lastMsg = page.locator("[data-mail-message][data-expanded]").last()
+    await lastMsg.locator("[data-mail-message-more]").click()
+    await page.locator("[data-mail-mark-unread]").click()
+    await expect(page.locator(`[data-mail-thread-row="${kribbId}"]`)).toHaveAttribute("data-unread", "")
+    await expect.poll(() => unreadRows(acc.userId)).toBe(2)
+    const lastUid = Math.max(...kribbUids)
+    await expect.poll(async () => (await serverSeen(acc.userId, [lastUid], true))[0], { timeout: 30_000 }).toBe(false)
+    // 다시 그려도(새로고침) 같다
+    await page.reload()
+    await expect(page.locator(`[data-mail-thread-row="${kribbId}"]`)).toHaveAttribute("data-unread", "", { timeout: 30_000 })
+
+    // 웍스에 남기지 못해도 화면은 막히지 않는다 — 옴니스는 읽음, 남기지 못한 것은 다음 가져오기가 다시 하도록 쌓아 둔다
+    expect((await page.request.post("/api/mail/connect", { data: { address: DOWN, password: "mock-ok" } })).ok()).toBe(true)
+    await page.goto("/mail")
+    await expect(rows).toHaveCount(2, { timeout: 30_000 })
+    await rows.first().click()
+    await expect(page.locator("[data-mail-thread-subject]")).toBeVisible()
+    await expect(page.locator("[data-mail-thread-row][data-unread]")).toHaveCount(1)
+    const down = await prisma.mailAccount.findFirstOrThrow({ where: { address: DOWN } })
+    await expect
+      .poll(async () => ((await prisma.mailAccount.findUniqueOrThrow({ where: { userId: down.userId } })).syncState as Record<string, { storeQueue?: unknown[] }>).INBOX.storeQueue?.length ?? 0, { timeout: 30_000 })
+      .toBeGreaterThan(0)
+  } finally {
+    await page.request.delete("/api/mail/connect")
+    await prisma.mailAccount.deleteMany({ where: { address: { in: [ADDR, DOWN] } } }).catch(() => {})
+    await prisma.user.updateMany({ where: { email: { in: [ADDR, DOWN] } }, data: { email: null } }).catch(() => {})
+  }
+})
+
 test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safari · Firefox)는 이 창 안의 단계 카드", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   await login(page, "팀장")

@@ -6,11 +6,12 @@ import type { Prisma } from "@/generated/prisma/client"
 import { openSecret, sealSecret } from "./crypto"
 import { sanitizeMailHtml } from "./sanitize"
 import { buildThreads } from "./thread"
-import { mailTransport, type Creds, type Folder, type VerifyResult } from "./transport"
+import { mailTransport, type Creds, type Folder, type MailSession, type VerifyResult } from "./transport"
 import { forwardSubject, quotedOriginal, replyRecipients, replySubject, replyThreadHeaders, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
 import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
 import { FILL_VERSION, fillGaps, mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
+import { dropStored, FLAGS_RECENT_DAYS, FLAGS_VERSION, flagsPlan, queueStore, seenDiff } from "./flags"
 
 /**
  * 처음 가져오는 범위 — 최근 90일 전부. 폴더마다 상한은 상태(JSON)가 커지지 않게 두는 안전판이다.
@@ -100,13 +101,14 @@ function refsOf(p: ParsedMail): string[] {
   return Array.isArray(r) ? r : r ? r.split(/\s+/).filter(Boolean) : []
 }
 
-function toRow(userId: string, folder: Folder, uidValidity: string, uid: number, p: ParsedMail): Prisma.MailMessageCreateManyInput {
+function toRow(userId: string, folder: Folder, uidValidity: string, uid: number, p: ParsedMail, seen: boolean): Prisma.MailMessageCreateManyInput {
   const from = list(p.from)[0]
   return {
     userId,
     folder,
     uidValidity,
     uid,
+    seen,
     messageId: p.messageId ?? null,
     inReplyTo: typeof p.inReplyTo === "string" ? p.inReplyTo : null,
     references: refsOf(p),
@@ -122,15 +124,22 @@ function toRow(userId: string, folder: Folder, uidValidity: string, uid: number,
   }
 }
 
-/** 받은함 · 보낸함에서 새 메일을 가져와 캐시에 넣는다. 읽음 표시는 바꾸지 않는다(IMAP readonly) */
 /**
  * 새 메일을 가져온다 — 폴더마다 받을 UID 를 먼저 보고(가볍다), 원문은 SYNC_CHUNK 통씩 받아 그때마다 상태를 남긴다.
  * budgetMs 를 넘기면 멈추고 remaining(아직 받을 통 수)을 돌려준다 — 화면이 0 이 될 때까지 다시 부른다.
+ * 원문은 BODY.PEEK 로 받아 웍스의 읽음을 바꾸지 않는다. 받은함의 읽음(FLAGS)은 같은 연결에서 맞춘다(syncFlags)
  */
-export function syncMail(userId: string, opts: { budgetMs?: number; chunk?: number } = {}): Promise<{ added: number; remaining: number }> {
-  // 한 사람의 가져오기는 한 번에 하나 — 화면의 가져오기 · 보낸 뒤 가져오기 · nav 점 확인이 겹치면 같은 원문을 여러 번 받는다
+export function syncMail(userId: string, opts: { budgetMs?: number; chunk?: number } = {}): Promise<{ added: number; remaining: number; flagged: number }> {
+  return inChain(userId, () => syncMailOnce(userId, opts))
+}
+
+/**
+ * 한 사람의 IMAP 일은 한 번에 하나 — 화면의 가져오기 · 보낸 뒤 가져오기 · nav 점 확인 · 읽음 남기기가 겹치면
+ * 같은 원문을 여러 번 받거나, 서로의 상태(syncState)를 덮는다
+ */
+function inChain<T>(userId: string, fn: () => Promise<T>): Promise<T> {
   const prev = syncChains.get(userId) ?? Promise.resolve()
-  const run = prev.catch(() => {}).then(() => syncMailOnce(userId, opts))
+  const run = prev.catch(() => {}).then(fn)
   const tail = run.catch(() => {})
   syncChains.set(userId, tail)
   void tail.then(() => {
@@ -140,10 +149,119 @@ export function syncMail(userId: string, opts: { budgetMs?: number; chunk?: numb
 }
 const syncChains = new Map<string, Promise<unknown>>()
 
-async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: number }): Promise<{ added: number; remaining: number }> {
+/**
+ * 옴니스에서 방금 읽음을 바꾼 메일 — 웍스에 STORE 가 닿기 전에 돈 가져오기가 서버 값(옛 값)으로 되돌리지 않게 잠깐 건너뛴다.
+ * 이 서버 인스턴스 안에서만 본다(다른 인스턴스의 가져오기와 겹치는 일은 드물고, 다음 맞추기가 바로잡는다)
+ */
+const LOCAL_SEEN_HOLD_MS = 2 * 60_000
+const localSeen = new Map<string, number>()
+const heldUids = (userId: string) => {
+  const now = Date.now()
+  const out: number[] = []
+  for (const [k, at] of localSeen) {
+    if (now - at > LOCAL_SEEN_HOLD_MS) localSeen.delete(k)
+    else if (k.startsWith(`${userId}:`)) out.push(Number(k.slice(userId.length + 1)))
+  }
+  return out
+}
+
+/**
+ * 받은함의 읽음을 웍스와 맞춘다 — 원문은 받지 않고 FLAGS 만.
+ * 1) 지난번 웍스에 남기지 못한 읽음 바꿈(storeQueue)을 다시 남긴다
+ * 2) 처음 한 번은 캐시 전부, 그 뒤엔 1분에 한 번 — CONDSTORE 가 되면 바뀐 것만, 아니면 최근 FLAGS_RECENT_DAYS 일
+ * 바뀐 상태를 돌려준다(그대로면 null)
+ */
+async function syncFlags(userId: string, imap: MailSession, s: FolderState): Promise<{ state: FolderState; flipped: number; asked: number } | null> {
+  let next = s
+  if (s.storeQueue?.length) {
+    const done: { uid: number; seen: boolean }[] = []
+    for (const seen of [true, false]) {
+      const uids = s.storeQueue.filter((q) => q.seen === seen).map((q) => q.uid)
+      if (!uids.length) continue
+      try {
+        await imap.store("INBOX", uids, seen)
+        done.push(...uids.map((uid) => ({ uid, seen })))
+      } catch (e) {
+        console.warn(`[mail:seen] 다시 남기기 실패 · ${uids.length}통 — 다음 가져오기에서 또`, (e as Error).message)
+      }
+    }
+    next = dropStored(next, done)
+  }
+  const now = Date.now()
+  const plan = flagsPlan(next, now)
+  if (!plan) return next === s ? null : { state: next, flipped: 0, asked: 0 }
+  const since = new Date(now - FLAGS_RECENT_DAYS * 86_400_000)
+  const where = { userId, folder: "INBOX", uidValidity: next.uidValidity }
+  // 처음엔 캐시에 있는 UID 전부를 묻는다(받은 적 없는 메일은 물을 까닭이 없다)
+  const cachedAll = plan === "full" ? await prisma.mailMessage.findMany({ where, select: { uid: true, seen: true } }) : null
+  const r =
+    plan === "full"
+      ? cachedAll!.length
+        ? await imap.flags("INBOX", { uids: cachedAll!.map((c) => c.uid) })
+        : { seen: [], unseen: [], modseq: null, condstore: false }
+      : await imap.flags("INBOX", plan === "changed" ? { changedSince: next.modseq, since } : { since })
+  const asked = [...r.seen, ...r.unseen]
+  const cached = cachedAll ?? (asked.length ? await prisma.mailMessage.findMany({ where: { ...where, uid: { in: asked } }, select: { uid: true, seen: true } }) : [])
+  const skip = [...(next.storeQueue ?? []).map((q) => q.uid), ...heldUids(userId)]
+  const { toSeen, toUnseen } = seenDiff(cached, r, skip)
+  if (toSeen.length) await prisma.mailMessage.updateMany({ where: { ...where, uid: { in: toSeen } }, data: { seen: true } })
+  if (toUnseen.length) await prisma.mailMessage.updateMany({ where: { ...where, uid: { in: toUnseen } }, data: { seen: false } })
+  next = { ...next, flagsFull: FLAGS_VERSION, flagsAt: now }
+  if (r.modseq) next.modseq = r.modseq
+  else delete next.modseq
+  return { state: next, flipped: toSeen.length + toUnseen.length, asked: asked.length }
+}
+
+/**
+ * 읽음 표시 — 옴니스 캐시를 바로 바꾸고(화면은 기다리지 않는다), 웍스에는 응답 뒤에(defer) STORE 한다.
+ * 받은함 메일만 바꾼다. 웍스에 남기지 못하면 storeQueue 에 두고 다음 가져오기가 다시 남긴다.
+ * threadId 를 주면 그 스레드의 받은함 메일 전부, messageIds 를 주면 그 메일만. 남의 메일 id 는 무시한다
+ */
+export async function setMailSeen(userId: string, target: { threadId: string } | { messageIds: string[] }, seen: boolean, defer?: Defer): Promise<{ changed: number } | null> {
+  let ids: string[]
+  if ("threadId" in target) {
+    const idx = await threadIndex(userId)
+    if (!idx) return null
+    ids = idx.msgs.filter((m) => idx.map.get(m.id) === target.threadId).map((m) => m.id)
+    if (!ids.length) return null
+  } else ids = target.messageIds.slice(0, 500)
+  const rows = await prisma.mailMessage.findMany({ where: { userId, id: { in: ids }, folder: "INBOX", seen: !seen }, select: { id: true, uid: true } })
+  if (!rows.length) return { changed: 0 }
+  await prisma.mailMessage.updateMany({ where: { userId, id: { in: rows.map((r) => r.id) } }, data: { seen } })
+  const now = Date.now()
+  for (const r of rows) localSeen.set(`${userId}:${r.uid}`, now)
+  const uids = rows.map((r) => r.uid)
+  ;(defer ?? ((fn) => void fn()))(() => inChain(userId, () => pushSeen(userId, uids, seen)).catch(() => {}))
+  return { changed: rows.length }
+}
+
+/** 웍스에 읽음을 남긴다 — 실패하면 storeQueue 에 둔다(다음 가져오기의 syncFlags 가 다시) */
+async function pushSeen(userId: string, uids: number[], seen: boolean) {
+  const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true, syncState: true } })
+  if (!acc?.secretEnc) return
+  const t0 = Date.now()
+  // 웍스에 닿았거나 storeQueue 에 들어가면 잠깐 건너뛰기(localSeen)는 더 필요 없다 — 다음 맞추기가 바로 이 값을 본다
+  const release = () => uids.forEach((u) => localSeen.delete(`${userId}:${u}`))
+  try {
+    const t = await mailTransport()
+    await t.session({ address: acc.address, password: openSecret(acc.secretEnc) }, (s) => s.store("INBOX", uids, seen))
+    release()
+    console.info(`[mail:seen] ${seen ? "+" : "-"}Seen ${uids.length}통 · ${Date.now() - t0}ms`)
+  } catch (e) {
+    const state = { ...((acc.syncState ?? {}) as SyncState) }
+    if (state.INBOX) {
+      state.INBOX = queueStore(state.INBOX, uids, seen)
+      await prisma.mailAccount.updateMany({ where: { userId, secretEnc: acc.secretEnc }, data: { syncState: state as Prisma.InputJsonValue } })
+      release()
+    }
+    console.warn(`[mail:seen] ${seen ? "+" : "-"}Seen ${uids.length}통 실패 · ${Date.now() - t0}ms — 다음 가져오기에서 다시`, (e as Error).message)
+  }
+}
+
+async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: number }): Promise<{ added: number; remaining: number; flagged: number }> {
   const s0 = Date.now()
   const acc = await prisma.mailAccount.findUnique({ where: { userId } })
-  if (!acc?.secretEnc) return { added: 0, remaining: 0 }
+  if (!acc?.secretEnc) return { added: 0, remaining: 0, flagged: 0 }
   const deadline = s0 + (opts.budgetMs ?? SYNC_BUDGET_MS)
   const chunk = opts.chunk ?? SYNC_CHUNK
   const creds = { address: acc.address, password: openSecret(acc.secretEnc) }
@@ -155,7 +273,7 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
   const folders = ["INBOX", "SENT"] as Folder[]
   const since = new Date(Date.now() - FIRST_SYNC_DAYS * 86_400_000)
   // 단계별 걸린 시간 · 통 수 · 바이트 — 내용 · 주소 없이(어디서 느린지 운영 로그로 보려고)
-  const m = { login: 0, list: 0, fetch: 0, parse: 0, db: Date.now() - s0, n: 0, bytes: 0 }
+  const m = { login: 0, list: 0, flags: 0, fetch: 0, parse: 0, db: Date.now() - s0, n: 0, bytes: 0, flipped: 0, asked: 0 }
   let added = 0
   const c0 = Date.now()
   // 한 요청은 로그인 한 번 — 목록(두 폴더)과 원문 받기를 같은 연결로
@@ -190,6 +308,17 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
       if (reset || JSON.stringify(prev) !== JSON.stringify(next)) changed = true
       state[folder] = next
     }
+    // 받은함 읽음 맞추기 — 같은 연결로 FLAGS 만(원문 없음)
+    a = Date.now()
+    const f = state.INBOX ? await syncFlags(userId, imap, state.INBOX) : null
+    if (f) {
+      state.INBOX = f.state
+      m.flipped = f.flipped
+      m.asked = f.asked
+      changed = true
+    }
+    m.flags = Date.now() - a
+    a = Date.now()
     // 새 메일이 없으면 상태를 다시 쓰지 않는다(DB 왕복 하나 덜)
     if (changed) await save()
     m.db += Date.now() - a
@@ -218,7 +347,7 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
       for (const msg of messages) {
         m.n++
         m.bytes += msg.source.length
-        rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await simpleParser(msg.source)))
+        rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await simpleParser(msg.source), msg.seen ?? folder === "SENT"))
       }
       m.parse += Date.now() - a
       a = Date.now()
@@ -237,15 +366,19 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
   if (!remaining && (added || !acc.lastSyncAt || Date.now() - acc.lastSyncAt.getTime() > 60_000)) await save(true)
   m.db += Date.now() - a
   console.info(
-    `[mail:sync] total ${Date.now() - s0}ms · login ${m.login}ms · list ${m.list}ms · fetch ${m.fetch}ms · parse ${m.parse}ms · db ${m.db}ms · ${m.n}통 ${Math.round(m.bytes / 1024)}KB · 남은 ${remaining}`,
+    `[mail:sync] total ${Date.now() - s0}ms · login ${m.login}ms · list ${m.list}ms · flags ${m.flags}ms(${m.asked}통 물음 · ${m.flipped}통 바뀜) · fetch ${m.fetch}ms · parse ${m.parse}ms · db ${m.db}ms · ${m.n}통 ${Math.round(m.bytes / 1024)}KB · 남은 ${remaining}`,
   )
-  return { added, remaining }
+  // flagged — 웍스에서 읽음이 바뀌어 캐시를 고친 수(화면은 0 이 아니면 목록을 다시 읽는다)
+  return { added, remaining, flagged: m.flipped }
 }
 
 /** 목록 미리보기(140자)를 만들 본문 앞부분 — 인용 줄을 걷어 내고도 140자가 남을 만큼 */
 const PREVIEW_SOURCE_CHARS = 4000
 
-const HEAD = { id: true, folder: true, messageId: true, inReplyTo: true, references: true, subject: true, fromAddress: true, fromName: true, to: true, cc: true, date: true } as const
+const HEAD = { id: true, folder: true, messageId: true, inReplyTo: true, references: true, subject: true, fromAddress: true, fromName: true, to: true, cc: true, date: true, seen: true } as const
+
+/** 안 읽은 메일 — 받은함의 남이 보낸 것 가운데 웍스에서 읽지 않은 것 */
+const isUnread = (m: { folder: string; seen: boolean; fromAddress: string }, me: string) => m.folder === "INBOX" && !m.seen && m.fromAddress.toLowerCase() !== me
 
 async function threadIndex(userId: string) {
   // 계정과 메일 머리를 한 번에(DB 는 싱가포르, 함수는 서울 — 왕복 하나가 80ms 안팎이라 차례로 묻지 않는다)
@@ -284,6 +417,8 @@ export interface ThreadSummary {
   lastFromMe: boolean
   preview: string
   hasAttachment: boolean
+  /** 안 읽은 메일이 하나라도 있다 */
+  unread: boolean
 }
 
 /** 스레드 목록 — 마지막 메일이 최근인 순 */
@@ -331,6 +466,7 @@ export async function listThreads(userId: string, q?: string): Promise<ThreadSum
       lastFromMe: last.fromAddress.toLowerCase() === me,
       preview: splitQuotedText(textOf.get(last.id) ?? "").body.replace(/\s+/g, " ").slice(0, 140),
       hasAttachment: g.some((m) => withAttach.has(m.id)),
+      unread: g.some((m) => isUnread(m, me)),
     }
     if (needle && ![s.subject, s.preview, ...s.people].some((x) => x.toLowerCase().includes(needle))) continue
     out.push(s)
@@ -344,21 +480,23 @@ const NAV_SYNC_STALE_MS = 2 * 60_000
 const NAV_SYNC_BUDGET_MS = 8_000
 
 /**
- * nav 의 메일 안 읽은 점 — 남이 보낸 받은편지함 메일 가운데 가장 최근 날짜. 「본 때」 는 기기에 둔다(lib/chat-mail-side.ts).
+ * nav 의 메일 안 읽은 점 — 남이 보낸 받은편지함 메일 가운데 웍스에서 읽지 않은 수(unread)와 가장 최근 날짜.
+ * 점은 unread > 0 일 때(스레드 목록의 굵은 줄과 같은 기준, lib/chat-mail-side.ts).
  * 첫 가져오기가 끝난 계정만, 마지막 가져오기가 오래됐으면 짧게(8초) 더 가져온 뒤 본다
  */
-export async function mailLatestInbox(userId: string): Promise<{ connected: boolean; latestAt: string | null }> {
+export async function mailLatestInbox(userId: string): Promise<{ connected: boolean; latestAt: string | null; unread: number }> {
   const acc = await prisma.mailAccount.findUnique({ where: { userId }, select: { address: true, secretEnc: true, lastSyncAt: true } })
-  if (!acc?.secretEnc) return { connected: false, latestAt: null }
+  if (!acc?.secretEnc) return { connected: false, latestAt: null, unread: 0 }
   if (acc.lastSyncAt && Date.now() - acc.lastSyncAt.getTime() > NAV_SYNC_STALE_MS) {
     await syncMail(userId, { budgetMs: NAV_SYNC_BUDGET_MS }).catch(() => {})
   }
-  const last = await prisma.mailMessage.findFirst({
-    where: { userId, folder: "INBOX", NOT: { fromAddress: { equals: acc.address, mode: "insensitive" } } },
-    orderBy: { date: "desc" },
-    select: { date: true },
-  })
-  return { connected: true, latestAt: last?.date.toISOString() ?? null }
+  const others = { userId, folder: "INBOX", NOT: { fromAddress: { equals: acc.address, mode: "insensitive" as const } } }
+  const [last, unread] = await Promise.all([
+    prisma.mailMessage.findFirst({ where: others, orderBy: { date: "desc" }, select: { date: true } }),
+    // 스레드 목록의 안 읽음과 같은 기준 — 받은함 · 남이 보낸 것 · 웍스에서 읽지 않은 것
+    prisma.mailMessage.count({ where: { ...others, seen: false } }),
+  ])
+  return { connected: true, latestAt: last?.date.toISOString() ?? null, unread }
 }
 
 export interface ThreadMessage {
@@ -375,6 +513,8 @@ export interface ThreadMessage {
   html: string | null
   htmlQuoted: string | null
   attachments: { index: number; filename: string; size: number; contentType: string }[]
+  /** 받은함의 안 읽은 메일(열면 읽음으로 바뀐다) */
+  unread: boolean
 }
 
 /** 한 스레드의 메일 — 시간순. 남의 스레드 id 를 주면 null */
@@ -405,6 +545,7 @@ export async function getThread(userId: string, threadId: string): Promise<{ sub
         html: h ? sanitizeMailHtml(h.body) : null,
         htmlQuoted: h?.quoted ? sanitizeMailHtml(h.quoted) : null,
         attachments: r.attachments as unknown as ThreadMessage["attachments"],
+        unread: isUnread(r, me),
       }
     }),
   }
