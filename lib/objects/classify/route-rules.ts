@@ -334,7 +334,8 @@ export function openQuestionFor(authorId: string, recent: TaskCard["recent"], at
 // ─── 2-2) 지식 — 유형 고르기 ───
 
 export const KIND_INSTRUCTIONS =
-  "The piece states a company fact worth recording. Which kind of company record does it belong to? Pick exactly one option; pick X if none fits."
+  "The piece states a company fact worth recording. Which kind of company record does it belong to? Pick exactly one option; pick X if none fits. " +
+  "A notice that the company applied for, was selected for, or was rejected from a support program is a record (company history) event — grant_decision is only for running a project after selection (agreement, reports, budget, settlement)."
 export const KIND_NONE = "None of these kinds — keep it as a knowledge card."
 
 /** 선택지 키는 유형 키, 기준 문구는 유형 정의(label · llmDescription) */

@@ -209,3 +209,14 @@ test("자리표시만 있는 글은 본문 없음 — 글귀가 있으면 그대
   for (const c of ["Photo", " 사진 ", "File: 견적.pdf", "이모티콘", "__TASK_CREATED__x"]) assert.equal(bodyOf(c), "", c)
   assert.equal(bodyOf(" 사진 보내드립니다 "), "사진 보내드립니다")
 })
+
+test("지원사업 신청 · 선정은 연혁(record), grant_decision 은 선정 뒤 수행과제 — 두 설명이 겹치지 않는다(2026-12-15 정우창)", async () => {
+  const { OBJECT_TYPES } = await import("../index")
+  const { kindAsk, KIND_INSTRUCTIONS } = await import("./route-rules")
+  const c = kindAsk(OBJECT_TYPES).criteria
+  assert.ok(c.record.includes("선정"))
+  assert.ok(c.grant_decision.startsWith("수행과제 — "))
+  assert.ok(c.grant_decision.includes("record(연혁·실적)다"), "선정 통보는 record 로 보낸다고 적는다")
+  for (const k of Object.keys(c)) assert.ok(c[k].length <= 320, `${k} 기준 문구가 너무 길다`)
+  assert.ok(KIND_INSTRUCTIONS.includes("record (company history)"))
+})

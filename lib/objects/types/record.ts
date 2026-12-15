@@ -8,7 +8,7 @@ export const recordType = defineType({
   storage: "table",
   backing: "public.CompanyRecord",
   llmDescription:
-    "회사가 겪은 대외 사건 한 건 — 지원사업 선정, 수상, 학회·전시 참가, 포럼 발표, MOU 체결, 인증 취득 같은 것. 과제 신청서 · 사업계획서의 「연혁 · 주요 실적」 이 된다. 특허 · 상표는 이 유형이 아니다.",
+    "회사가 겪은 대외 사건 한 건 — 지원사업 신청 · 선정(선정 통보 · 결과 알림 포함), 수상, 학회·전시 참가, 포럼 발표, MOU 체결, 인증 취득 같은 것. 과제 신청서 · 사업계획서의 「연혁 · 주요 실적」 이 된다. 이미 수행 중인 과제의 협약 · 보고 · 정산 소식은 grant_decision(수행과제)이다. 특허 · 상표는 이 유형이 아니다.",
   examples: [{ text: "올해 받은 수상 정리해줘" }, { text: "작년에 참가한 전시회 목록", note: "kind = exhibition" }],
   visibilityPolicy: "column",
   aiPropose: true,
