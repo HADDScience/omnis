@@ -600,7 +600,8 @@ export function OmnisRoom({
       }
       // 질문 글이 남지 못했으면 — 한도(429)는 다시 보내도 같으니 입력창에 되돌리고, 그 밖(연결 · 서버 오류)은 말풍선을 남겨 다시 보내게 한다
       const saved = questionId ? state?.messages.some((m) => m.id === questionId) : false
-      if ("content" in body && !saved && status !== 429) setFailed({ body, shown, files, reason: message })
+      // 연결이 끊긴 것(fetch 의 TypeError 「Failed to fetch」)은 브라우저 문구 대신 전사방과 같은 말로
+      if ("content" in body && !saved && status !== 429) setFailed({ body, shown, files, reason: status ? message : "연결이 끊겨 보내지 못했습니다" })
       else {
         if (status !== 429) toast.error(message)
         if ("content" in body && !saved) setDraft(body.content)
