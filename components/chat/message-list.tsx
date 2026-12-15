@@ -154,6 +154,8 @@ interface MessageListProps {
   collectMark?: (messageId: string) => React.ReactNode
   /** 옴니스 코어 수집 표시(C3) — 말이 바뀐 줄. 없으면 그리지 않는다 */
   collectLine?: (messageId: string) => React.ReactNode
+  /** 스켈레톤 자리에서 처음 그린다 — 같은 자리에서 120ms 에 걸쳐 나타난다(틀은 그대로, 글 칸만 바뀐다) */
+  fadeIn?: boolean
 }
 
 export function MessageList({
@@ -181,6 +183,7 @@ export function MessageList({
   searchText = "",
   collectMark,
   collectLine,
+  fadeIn = false,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   // 수집 점은 한 자리에만 그린다 — 폰 메신저는 말풍선 옆 칸, 그 밖은 시각 줄. 두 곳에 그리면 카드가 둘 열린다
@@ -415,7 +418,7 @@ export function MessageList({
   }
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col">
+    <div className={`relative flex min-h-0 flex-1 flex-col ${fadeIn ? "animate-in fade-in-0 duration-[120ms] ease-chat motion-reduce:animate-none" : ""}`}>
       {/* 위로 올려 읽는 중 — 끌어내리지 않고 단추로 알린다. 붙은 글이 있으면 배지에 수 */}
       <ScrollToBottom show={away || unseen > 0} count={unseen} onClick={jumpToLatest} />
       <div
