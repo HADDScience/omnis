@@ -19,7 +19,7 @@ import { internTaskWhere, principalFor, type InternScope } from "@/lib/access/pr
 import { configuredCalendarNames, davConfigFromEnv } from "@/lib/caldav/client"
 import { PROVIDER } from "@/lib/caldav/sync"
 import { SEOUL, fromWall, toWall } from "@/lib/calendar/time"
-import { worksItems } from "@/lib/calendar/works"
+import { isCalendarAddress, worksItems } from "@/lib/calendar/works"
 import { calendarGroupsFor, type CalendarGroup, type CalendarItem, type CalendarResponse, type CalendarSource } from "@/lib/calendar/types"
 import { RECORD_KIND_LABEL } from "@/lib/schemas/company"
 
@@ -304,6 +304,7 @@ async function worksPart(q: CalendarQuery, include: boolean): Promise<[CalendarS
   const select = {
     id: true, calendarId: true, uid: true, recurrenceId: true, summary: true, description: true, location: true,
     startAt: true, endAt: true, isAllDay: true, tzid: true, rrule: true, exdates: true, status: true,
+    organizer: true, attendees: true,
   } as const
 
   // 창과 겹치는 단일 일정 · 예외 회차, 창에 회차가 걸칠 수 있는 반복 마스터
@@ -332,5 +333,11 @@ async function worksPart(q: CalendarQuery, include: boolean): Promise<[CalendarS
   const rows = [...inRange, ...exceptions]
     .filter((r) => (seen.has(r.id) ? false : (seen.add(r.id), true)))
     .map((r) => ({ ...r, calendarName: nameOf.get(r.calendarId) ?? "" }))
-  return [sources, worksItems(rows, q.from, q.until)]
+  // 주관의 이름 — 웍스는 ORGANIZER 에 메일만 준다. 옴니스 사용자와는 메일로만 맞춘다(auth-architecture)
+  const organizers = [...new Set(rows.map((r) => r.organizer?.toLowerCase()).filter((e): e is string => !!e && !isCalendarAddress(e)))]
+  const users = organizers.length
+    ? await prisma.user.findMany({ where: { email: { in: organizers, mode: "insensitive" } }, select: { email: true, name: true } })
+    : []
+  const nameByEmail = new Map(users.filter((u) => u.email).map((u) => [u.email!.toLowerCase(), u.name]))
+  return [sources, worksItems(rows, q.from, q.until, nameByEmail)]
 }

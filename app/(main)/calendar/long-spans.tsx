@@ -12,7 +12,7 @@ const COLLAPSED = 4
  * 일주일이 넘는 기간(지원사업 · 프로젝트)은 칸마다 그리지 않고 여기 모은다.
  * 2026-10 로컬 스냅샷에서 지원사업 16건이 달 전체에 걸쳐 있었다 — 칸마다 그리면 모든 날이 같은 칩으로 찬다.
  */
-export function LongSpans({ items, calendarOrder }: { items: CalendarItem[]; calendarOrder: string[] }) {
+export function LongSpans({ items, calendarOrder, onOpen }: { items: CalendarItem[]; calendarOrder: string[]; onOpen: (item: CalendarItem) => void }) {
   const [open, setOpen] = useState(false)
   const shown = open ? items : items.slice(0, COLLAPSED)
   return (
@@ -37,6 +37,16 @@ export function LongSpans({ items, calendarOrder }: { items: CalendarItem[]; cal
                 <Link href={i.href} className="flex min-w-0 items-center gap-2 rounded px-1 py-0.5 hover:bg-muted" title={spanLabel(i)}>
                   {inner}
                 </Link>
+              ) : i.group === "works" ? (
+                <button
+                  type="button"
+                  data-event-row={i.id}
+                  onClick={() => onOpen(i)}
+                  className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left hover:bg-muted"
+                  title={spanLabel(i)}
+                >
+                  {inner}
+                </button>
               ) : (
                 <div className="flex min-w-0 items-center gap-2 px-1 py-0.5" title={spanLabel(i)}>
                   {inner}

@@ -36,7 +36,16 @@ export type CalendarItem = {
   recurring?: boolean
   location?: string | null
   description?: string | null
+  /** 웍스 일정의 주관(ORGANIZER). name 은 참석자 CN 이나 옴니스 사용자 이름에서 찾고, 없으면 null */
+  organizer?: CalendarPerson | null
+  /** 웍스 일정의 참석자(ATTENDEE) */
+  attendees?: CalendarPerson[]
 }
+
+export type CalendarPerson = { email: string | null; name: string | null; partstat: string | null }
+
+/** 웍스 캘린더 웹 — 일정 하나로 바로 가는 주소는 없어 캘린더 첫 화면으로 보낸다 */
+export const WORKS_CALENDAR_URL = "https://calendar.worksmobile.com"
 
 export type CalendarSource = {
   id: string

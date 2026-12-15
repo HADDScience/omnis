@@ -40,6 +40,8 @@ const row = (p: Partial<WorksRow> & Pick<WorksRow, "id" | "calendarId" | "summar
   rrule: null,
   exdates: [],
   status: null,
+  organizer: null,
+  attendees: null,
   ...p,
 })
 

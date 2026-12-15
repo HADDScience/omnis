@@ -29,6 +29,7 @@ import {
 import { CALENDAR_GROUPS, calendarGroupsFor, type CalendarGroup, type CalendarItem, type CalendarResponse } from "@/lib/calendar/types"
 import { CalendarFilters } from "./calendar-filters"
 import { DayAgenda } from "./day-agenda"
+import { EventDetail } from "./event-detail"
 import { LongSpans } from "./long-spans"
 import { toneOf } from "./tones"
 
@@ -225,6 +226,10 @@ export function CalendarView({
     return { byDay, long }
   }, [visible])
 
+  // 웍스 일정 상세 — 옴니스에 원본이 없어 페이지 대신 패널(폰은 아래 서랍)로 연다
+  const [detail, setDetail] = useState<CalendarItem | null>(null)
+  const openDetail = useCallback((item: CalendarItem) => setDetail(item), [])
+
   const selectedItems = byDay.get(selected) ?? []
   const selectedLong = long.filter((i) => coversDay(i, selected))
   const today = todayKey()
@@ -306,7 +311,7 @@ export function CalendarView({
         </div>
       )}
 
-      {long.length > 0 && <LongSpans items={long} calendarOrder={calendarOrder} />}
+      {long.length > 0 && <LongSpans items={long} calendarOrder={calendarOrder} onOpen={openDetail} />}
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
         <section aria-label={`${ym.year}년 ${ym.month}월`} className="min-w-0">
@@ -324,7 +329,7 @@ export function CalendarView({
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-7 border-l" role="group" aria-label="날짜를 고르면 아래에 그날 일정이 나온다">
+            <div className="grid grid-cols-7 border-l" role="group" aria-label="날짜">
               {days.map((d) => (
                 <DayCell
                   key={d.key}
@@ -333,6 +338,10 @@ export function CalendarView({
                   isToday={d.key === today}
                   isSelected={d.key === selected}
                   onSelect={() => setSelected(d.key)}
+                  onOpen={(item) => {
+                    setSelected(d.key)
+                    openDetail(item)
+                  }}
                   calendarOrder={calendarOrder}
                 />
               ))}
@@ -340,8 +349,10 @@ export function CalendarView({
           )}
         </section>
 
-        <DayAgenda dateKey={selected} items={selectedItems} longItems={selectedLong} calendarOrder={calendarOrder} />
+        <DayAgenda dateKey={selected} items={selectedItems} longItems={selectedLong} calendarOrder={calendarOrder} onOpen={openDetail} />
       </div>
+
+      <EventDetail item={detail} calendarOrder={calendarOrder} onClose={() => setDetail(null)} />
     </div>
   )
 }
@@ -374,6 +385,7 @@ function DayCell({
   isToday,
   isSelected,
   onSelect,
+  onOpen,
   calendarOrder,
 }: {
   day: GridDay
@@ -381,22 +393,30 @@ function DayCell({
   isToday: boolean
   isSelected: boolean
   onSelect: () => void
+  /** 웍스 일정 칩을 누르면 — 그 날을 고르고 상세를 연다 */
+  onOpen: (item: CalendarItem) => void
   calendarOrder: string[]
 }) {
   const label = `${day.key.slice(5, 7).replace(/^0/, "")}월 ${day.day}일, 일정 ${items.length}건`
+  // 칸 전체가 날 고르기 단추이고(뒤에 깔린 absolute 단추), 웍스 칩만 그 위에서 따로 눌린다 — 단추 안에 단추를 넣지 않으려고
   return (
-    <button
-      type="button"
-      aria-pressed={isSelected}
-      aria-current={isToday ? "date" : undefined}
-      aria-label={label}
-      onClick={onSelect}
-      className={`flex min-h-[52px] min-w-0 flex-col items-stretch gap-0.5 border-r border-b p-1 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring sm:min-h-[96px] ${
+    <div
+      data-day={day.key}
+      className={`relative flex min-h-[52px] min-w-0 flex-col items-stretch gap-0.5 border-r border-b p-1 text-left sm:min-h-[96px] ${
         day.inMonth ? "" : "bg-muted/30 text-muted-foreground"
       } ${isSelected ? "bg-primary/[0.06] ring-1 ring-inset ring-primary/40" : ""}`}
     >
+      <button
+        type="button"
+        aria-pressed={isSelected}
+        aria-current={isToday ? "date" : undefined}
+        aria-label={label}
+        onClick={onSelect}
+        className="absolute inset-0 outline-none transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+      />
       <span
-        className={`flex size-6 items-center justify-center self-center rounded-full text-[12px] tabular-nums sm:self-start ${
+        aria-hidden
+        className={`pointer-events-none relative flex size-6 items-center justify-center self-center rounded-full text-[12px] tabular-nums sm:self-start ${
           isToday ? "bg-primary font-semibold text-primary-foreground" : day.weekday === 0 ? "text-rose-600 dark:text-rose-400" : ""
         }`}
       >
@@ -404,31 +424,39 @@ function DayCell({
       </span>
 
       {/* 좁은 화면 — 점만. 누르면 아래 목록에 그날이 나온다 */}
-      <span className="flex flex-wrap justify-center gap-0.5 sm:hidden" aria-hidden>
+      <span className="pointer-events-none relative flex flex-wrap justify-center gap-0.5 sm:hidden" aria-hidden>
         {items.slice(0, 4).map((i) => (
           <span key={i.id} className={`size-1.5 rounded-full ${toneOf(i, calendarOrder).dot} ${i.muted ? "opacity-40" : ""}`} />
         ))}
       </span>
 
-      {/* 넓은 화면 — 제목 칩 셋까지 */}
-      <span className="hidden min-w-0 flex-col gap-0.5 sm:flex" aria-hidden>
+      {/* 넓은 화면 — 제목 칩 셋까지. 웍스 칩은 눌러서 상세를 연다 */}
+      <span className="pointer-events-none relative hidden min-w-0 flex-col gap-0.5 sm:flex">
         {items.slice(0, MAX_CHIPS).map((i) => {
           const tone = toneOf(i, calendarOrder)
-          return (
-            <span
+          const chip = `truncate rounded-[3px] border-l-2 px-1 py-px text-left text-[11px] leading-tight ${tone.chip} ${tone.bar} ${
+            i.muted ? "opacity-50 line-through decoration-1" : ""
+          }`
+          return i.group === "works" ? (
+            <button
               key={i.id}
-              className={`truncate rounded-[3px] border-l-2 px-1 py-px text-[11px] leading-tight ${tone.chip} ${tone.bar} ${
-                i.muted ? "opacity-50 line-through decoration-1" : ""
-              }`}
+              type="button"
+              data-event-chip={i.id}
+              onClick={() => onOpen(i)}
+              className={`pointer-events-auto min-w-0 outline-none hover:brightness-95 focus-visible:ring-2 focus-visible:ring-ring ${chip}`}
             >
+              {i.title}
+            </button>
+          ) : (
+            <span key={i.id} aria-hidden className={chip}>
               {i.title}
             </span>
           )
         })}
         {items.length > MAX_CHIPS && (
-          <span className="px-1 text-[10.5px] text-muted-foreground">+{items.length - MAX_CHIPS}건 더</span>
+          <span aria-hidden className="px-1 text-[10.5px] text-muted-foreground">+{items.length - MAX_CHIPS}건 더</span>
         )}
       </span>
-    </button>
+    </div>
   )
 }
