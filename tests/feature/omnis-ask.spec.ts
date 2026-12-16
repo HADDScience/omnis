@@ -88,7 +88,11 @@ test.describe("어느 일 얘기인지 묻기 @chat", () => {
   test.afterAll(async ({ browser }) => {
     await setAskers(browser, null)
     await prisma.routeLabel.deleteMany({ where: { messageId } })
+    // 아침 묶음 글(옴니스 방)도 지운다 — 같은 사람(사원1)을 쓰는 omnis-proactive 시험이 방의 글 수를 센다
+    const posted = await prisma.omnisPrompt.findMany({ where: { userId: { in: [me, ceo] }, kind: "classify_check" }, select: { messageId: true } })
     await prisma.omnisPrompt.deleteMany({ where: { userId: { in: [me, ceo] }, kind: "classify_check" } })
+    const ids = posted.map((p) => p.messageId).filter((x): x is string => !!x)
+    if (ids.length) await prisma.chatMessage.deleteMany({ where: { id: { in: ids } } })
     await prisma.omnisPromptPref.deleteMany({ where: { userId: me, kind: "classify_check" } })
     await prisma.activityLog.deleteMany({ where: { id: `route-${messageId}` } })
     await prisma.chatMessage.deleteMany({ where: { id: messageId } })
@@ -125,12 +129,15 @@ test.describe("어느 일 얘기인지 묻기 @chat", () => {
 
     await card.locator("[data-classify-context]").click()
     const sheet = page.locator("[data-classify-sheet]")
-    await expect(sheet.locator('[data-context-line="focus"]')).toContainText(text)
+    await expect(sheet.locator('[data-context-line="focus"]')).toContainText(text, { timeout: 60_000 })
     if (SHOTS) await page.screenshot({ path: path.join(SHOTS, "ask-context.png") })
     await page.keyboard.press("Escape")
     await expect(sheet).toBeHidden()
 
+    // dev 서버는 답 라우트를 처음 부를 때 컴파일한다 — 응답을 기다린 뒤 본다
+    const saved = page.waitForResponse((r) => r.url().includes("/answer") && r.request().method() === "POST", { timeout: 60_000 })
     await card.getByRole("button", { name: new RegExp(names[0]) }).click()
+    expect((await saved).ok()).toBe(true)
     const done = page.locator('[data-classify-done="answered"]')
     await expect(done).toContainText(names[0])
     await expect(page.locator("[data-classify-card]")).toHaveCount(0)
