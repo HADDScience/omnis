@@ -3,6 +3,7 @@
 import { useState, useCallback, useEffect, useMemo, useRef, useLayoutEffect } from "react"
 import { toast } from "sonner"
 import { MessageList } from "@/components/chat/message-list"
+import { TodayEntry } from "@/components/today-sheet/today-entry"
 import type { MeetingNoteTarget } from "@/components/chat/meeting-note-sheet"
 import { useCollectMarks } from "@/components/collect/use-collect-marks"
 import { MessageInput } from "@/components/chat/message-input"
@@ -995,6 +996,7 @@ export function ChatPanel({
         messages={visibleMessages}
         currentUserId={currentUserId}
         fadeIn={sawSkeleton}
+        afterToday={filterTaskId ? undefined : <TodayEntry where="room" />}
         tasks={tasks}
         processingSlug={processing}
         onLoadOlder={loadOlder}
