@@ -59,6 +59,29 @@ async function seed(address: string): Promise<Record<Folder, Box>> {
     }),
     await build({ from: address, to: '"박서연 (한국생명연)" <seoyeon@kribb.example>', subject: "RE: 공동연구 회의 일정", date: day(11, 16), text: "화요일 좋습니다.\n장소는 본관입니다." }),
   ]
+  // 주소가 "inline-img" 로 시작하면 — 본문 안 그림(cid) · 같은 그림 사본 · 사진 첨부 둘(같은 것) · PDF 하나가 든 전달 메일(UID 3721 꼴)
+  if (address.toLowerCase().startsWith("inline-img")) {
+    const { default: sharp } = await import("sharp")
+    const solid = (width: number, height: number, background: string) => sharp({ create: { width, height, channels: 3, background } })
+    const logo = await solid(160, 40, "#1d4ed8").png().toBuffer()
+    const photo = await solid(1200, 900, "#16a34a").jpeg().toBuffer()
+    const chart = await solid(800, 600, "#f59e0b").png().toBuffer()
+    inbox.push(
+      await build({
+        from: '"허채정" <chaejeong@haddscience.example>', to: address, subject: "Fwd: 시약 주문 관련", date: day(12, 15), messageId: "<img1@haddscience.example>",
+        html: '<p>확인 부탁드립니다.</p><p><img src="cid:logo@sig" width="160" height="40"></p><p>-----Original Message-----</p><p>주문서와 사진 보내드립니다.</p>',
+        text: "확인 부탁드립니다.",
+        attachments: [
+          { filename: "image001.png", content: logo, contentType: "image/png", cid: "logo@sig" },
+          { filename: "photo.jpg", content: photo, contentType: "image/jpeg" },
+          { filename: "chart.png", content: chart, contentType: "image/png" },
+          { filename: "image001.png", content: logo, contentType: "image/png" },
+          { filename: "photo.jpg", content: photo, contentType: "image/jpeg" },
+          { filename: "주문서.pdf", content: Buffer.from("%PDF-1.4 mock"), contentType: "application/pdf" },
+        ],
+      }),
+    )
+  }
   if (address.toLowerCase().startsWith("long-thread")) {
     const partner = '"최지훈 (다온랩)" <jihoon@daon.example>'
     let refs: string[] = []

@@ -7,6 +7,9 @@ export interface ViewerPhoto {
   name: string
   /** 원본 주소(/api/files/{id}/raw) */
   original: string
+  /** 큰 폭 미리보기 · 썸네일 줄 주소 — 채팅 파일이 아닌 사진(메일 첨부)이 준다. 없으면 /api/files/{id}/thumb */
+  preview?: string
+  thumb?: string
   /** 그 사진이 붙은 글 — 없으면 「글로 이동」 · 삭제 · 공유를 그리지 않는다 */
   messageId?: string
   authorName?: string

@@ -367,7 +367,12 @@ function ViewerBody({ photos, index, onIndex, onClose, onGoToMessage, onOpenGall
                   aria-current={i === index ? "true" : undefined}
                   className={`relative size-[44px] shrink-0 overflow-hidden rounded-md border-2 ${i === index ? "border-yellow-300" : "border-transparent opacity-70"}`}
                 >
-                  <ThumbImage fileId={p.fileId} original={p.original} cssWidth={44} className="size-full object-cover" draggable={false} />
+                  {p.thumb ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- 인증이 필요한 첨부 라우트
+                    <img src={p.thumb} alt="" loading="lazy" className="size-full object-cover" draggable={false} />
+                  ) : (
+                    <ThumbImage fileId={p.fileId} original={p.original} cssWidth={44} className="size-full object-cover" draggable={false} />
+                  )}
                 </button>
               ))}
             </div>
@@ -444,7 +449,7 @@ function ViewerBody({ photos, index, onIndex, onClose, onGoToMessage, onOpenGall
 
 /** 큰 폭 미리보기(WebP 960)를 먼저 그리고, 원본을 다 받으면 바꾼다. 미리보기가 안 되면 처음부터 원본 */
 function StageImage({ photo, imgRef, style }: { photo: ViewerPhoto; imgRef: React.RefObject<HTMLImageElement | null>; style: React.CSSProperties }) {
-  const [src, setSrc] = useState(() => thumbUrl(photo.fileId, 960))
+  const [src, setSrc] = useState(() => photo.preview ?? thumbUrl(photo.fileId, 960))
   useEffect(() => {
     const full = new Image()
     full.onload = () => setSrc(photo.original)

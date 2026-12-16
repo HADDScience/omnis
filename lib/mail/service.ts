@@ -1,7 +1,9 @@
 // 메일 탭 서버 쪽 — 연결 · 가져오기(캐시) · 스레드 · 발송 · 첨부. 모든 함수가 userId 를 받고 그 사람 것만 다룬다. 서버 전용.
-import { simpleParser, type AddressObject, type ParsedMail } from "mailparser"
+import type { AddressObject, ParsedMail } from "mailparser"
+import { parseMail } from "./parse"
 import nodemailer from "nodemailer"
 import { prisma } from "@/lib/db"
+import { apiUrl } from "@/lib/base-path"
 import type { Prisma } from "@/generated/prisma/client"
 import { openSecret, sealSecret } from "./crypto"
 import { sanitizeMailHtml } from "./sanitize"
@@ -9,6 +11,7 @@ import { buildThreads } from "./thread"
 import { mailTransport, type Creds, type Folder, type MailSession, type VerifyResult } from "./transport"
 import { envelopeRecipients, outgoingParts, type Addr } from "./compose"
 import { splitQuotedHtml, splitQuotedText } from "./quote"
+import { attachmentMeta, dropDeadCid, needsReparse, resolveInlineImages, type StoredAttachment } from "./inline-images"
 import { defaultMailAddress, shouldFillAccountEmail, type AddressSource } from "./address"
 import { FILL_VERSION, fillGaps, mergeListed, nextChunk, remainingOf, withoutDone, type FolderState } from "./sync-plan"
 import { dropStored, FLAGS_RECENT_DAYS, FLAGS_VERSION, flagsPlan, queueStore, seenDiff } from "./flags"
@@ -120,7 +123,7 @@ function toRow(userId: string, folder: Folder, uidValidity: string, uid: number,
     date: p.date ?? new Date(),
     text: (p.text ?? "").slice(0, 200_000),
     html: p.html ? sanitizeMailHtml(p.html).slice(0, 400_000) : null,
-    attachments: p.attachments.map((a, index) => ({ index, filename: a.filename ?? `첨부 ${index + 1}`, size: a.size, contentType: a.contentType })) as unknown as Prisma.InputJsonValue,
+    attachments: attachmentMeta(p.attachments) as unknown as Prisma.InputJsonValue,
   }
 }
 
@@ -351,7 +354,7 @@ async function syncMailOnce(userId: string, opts: { budgetMs?: number; chunk?: n
       for (const msg of messages) {
         m.n++
         m.bytes += msg.source.length
-        rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await simpleParser(msg.source), msg.seen ?? folder === "SENT"))
+        rows.push(toRow(userId, folder, s.uidValidity, msg.uid, await parseMail(msg.source), msg.seen ?? folder === "SENT"))
       }
       m.parse += Date.now() - a
       a = Date.now()
@@ -516,7 +519,8 @@ export interface ThreadMessage {
   quoted: string
   html: string | null
   htmlQuoted: string | null
-  attachments: { index: number; filename: string; size: number; contentType: string }[]
+  /** 보여 줄 첨부 — 본문이 부른 이미지(cid) · 같은 파일의 사본은 뺐다 */
+  attachments: StoredAttachment[]
   /** 받은함의 안 읽은 메일(열면 읽음으로 바뀐다) */
   unread: boolean
 }
@@ -527,7 +531,8 @@ export async function getThread(userId: string, threadId: string): Promise<{ sub
   if (!idx) return null
   const ids = idx.msgs.filter((m) => idx.map.get(m.id) === threadId).map((m) => m.id)
   if (!ids.length) return null
-  const rows = await prisma.mailMessage.findMany({ where: { userId, id: { in: ids } }, orderBy: { date: "asc" } })
+  let rows = await prisma.mailMessage.findMany({ where: { userId, id: { in: ids } }, orderBy: { date: "asc" } })
+  if (rows.some((r) => needsReparse(r.attachments as unknown as StoredAttachment[]))) rows = await reparseOld(userId, rows)
   const me = idx.me.toLowerCase()
   return {
     subject: rows[0].subject || "(제목 없음)",
@@ -535,6 +540,12 @@ export async function getThread(userId: string, threadId: string): Promise<{ sub
     messages: rows.map((r) => {
       const t = splitQuotedText(r.text)
       const h = r.html ? splitQuotedHtml(r.html) : null
+      const img = resolveInlineImages(
+        h ? sanitizeMailHtml(h.body) : null,
+        h?.quoted ? sanitizeMailHtml(h.quoted) : null,
+        r.attachments as unknown as StoredAttachment[],
+        (i) => apiUrl(`/api/mail/attachments/${r.id}/${i}?inline=1`),
+      )
       return {
         id: r.id,
         fromMe: r.fromAddress.toLowerCase() === me,
@@ -546,13 +557,43 @@ export async function getThread(userId: string, threadId: string): Promise<{ sub
         subject: r.subject,
         body: t.body,
         quoted: t.quoted,
-        html: h ? sanitizeMailHtml(h.body) : null,
-        htmlQuoted: h?.quoted ? sanitizeMailHtml(h.quoted) : null,
-        attachments: r.attachments as unknown as ThreadMessage["attachments"],
+        html: dropDeadCid(img.html),
+        htmlQuoted: dropDeadCid(img.htmlQuoted),
+        attachments: img.attachments,
         unread: isUnread(r, me),
       }
     }),
   }
+}
+
+/** 한 번에 다시 읽는 예전 줄 수 — 스레드를 여는 데 오래 걸리지 않게. 나머지는 다음에 열 때 */
+const REPARSE_MAX = 6
+
+/**
+ * 예전 형식으로 가져온 메일(첨부에 cid · sum 이 없고, 본문 이미지가 data: 로 들어가 큰 그림이면 HTML 이 잘린 것)을
+ * 원문에서 다시 읽어 고친다. 받지 못하면 그대로 둔다(화면은 예전처럼 그린다)
+ */
+async function reparseOld<R extends { id: string; folder: string; uid: number; attachments: Prisma.JsonValue; html: string | null }>(userId: string, rows: R[]): Promise<R[]> {
+  const creds = await credsOf(userId)
+  if (!creds) return rows
+  const t = await mailTransport()
+  const old = rows.filter((r) => needsReparse(r.attachments as unknown as StoredAttachment[])).slice(0, REPARSE_MAX)
+  const fixed = new Map<string, { html: string | null; attachments: Prisma.JsonValue }>()
+  await Promise.all(
+    old.map(async (r) => {
+      try {
+        const src = await within(t.source(creds, r.folder as Folder, r.uid), 15_000, "원문 다시 받기")
+        if (!src) return
+        const p = await parseMail(src)
+        const data = { html: p.html ? sanitizeMailHtml(p.html).slice(0, 400_000) : null, attachments: attachmentMeta(p.attachments) as unknown as Prisma.InputJsonValue }
+        await prisma.mailMessage.update({ where: { id: r.id }, data })
+        fixed.set(r.id, data as { html: string | null; attachments: Prisma.JsonValue })
+      } catch (e) {
+        console.warn(`[mail:reparse] ${r.folder}/${r.uid} ${(e as Error).message}`)
+      }
+    }),
+  )
+  return rows.map((r) => (fixed.has(r.id) ? { ...r, ...fixed.get(r.id)! } : r))
 }
 
 export interface OutgoingFile {
@@ -638,7 +679,13 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
       } catch {
         return { ok: false, error: "원 메일의 첨부를 받지 못했습니다. 잠시 뒤 다시 시도해 주세요" }
       }
-      const orig = raw ? (await simpleParser(raw)).attachments.map((a, i) => ({ filename: a.filename ?? `첨부 ${i + 1}`, contentType: a.contentType, content: a.content })) : []
+      // 같은 내용의 사본은 한 번만(전달 메일은 원 메일 이미지를 한 벌 더 붙여 오기도 한다)
+      const sums = new Set<string>()
+      const orig = raw
+        ? (await parseMail(raw)).attachments
+            .filter((a) => !a.checksum || (!sums.has(a.checksum) && !!sums.add(a.checksum)))
+            .map((a, i) => ({ filename: a.filename ?? `첨부 ${i + 1}`, contentType: a.contentType, content: a.content }))
+        : []
       files = [...orig, ...input.files]
       if (files.reduce((n, f) => n + f.content.length, 0) > ATTACH_LIMIT) return { ok: false, error: "첨부는 합계 25MB 까지입니다" }
     }
@@ -707,14 +754,34 @@ async function sendOnce(userId: string, senderName: string, input: SendInput, se
   return { ok: true, threadId: input.kind === "reply" ? input.threadId : null }
 }
 
+/**
+ * 한 메일의 첨부 전부 — 원문을 받아 꺼낸 것을 잠깐 들고 있는다. 썸네일 격자는 같은 메일의 그림을 한꺼번에 부르므로
+ * 같은 원문을 여러 번 받지 않게 받는 중인 것도 같이 기다린다
+ */
+const ATTACH_CACHE_MS = 2 * 60_000
+const ATTACH_CACHE_MAX = 6
+const attachCache = new Map<string, { at: number; files: Promise<OutgoingFile[] | null> }>()
+
+async function attachmentsOf(userId: string, messageId: string): Promise<OutgoingFile[] | null> {
+  const key = `${userId}:${messageId}`
+  const hit = attachCache.get(key)
+  if (hit && Date.now() - hit.at < ATTACH_CACHE_MS) return hit.files
+  const files = (async () => {
+    const row = await prisma.mailMessage.findFirst({ where: { id: messageId, userId }, select: { folder: true, uid: true } })
+    if (!row) return null
+    const creds = await credsOf(userId)
+    if (!creds) return null
+    const src = await (await mailTransport()).source(creds, row.folder as Folder, row.uid)
+    if (!src) return null
+    return (await parseMail(src)).attachments.map((a, i) => ({ filename: a.filename ?? `첨부 ${i + 1}`, contentType: a.contentType, content: a.content }))
+  })()
+  attachCache.set(key, { at: Date.now(), files })
+  files.then((f) => f ?? attachCache.delete(key), () => attachCache.delete(key))
+  while (attachCache.size > ATTACH_CACHE_MAX) attachCache.delete(attachCache.keys().next().value!)
+  return files
+}
+
 /** 첨부 하나 — 열 때 IMAP 에서 원문을 받아 그 첨부만 꺼낸다 */
 export async function getAttachment(userId: string, messageId: string, index: number): Promise<OutgoingFile | null> {
-  const row = await prisma.mailMessage.findFirst({ where: { id: messageId, userId }, select: { folder: true, uid: true } })
-  if (!row) return null
-  const creds = await credsOf(userId)
-  if (!creds) return null
-  const src = await (await mailTransport()).source(creds, row.folder as Folder, row.uid)
-  if (!src) return null
-  const a = (await simpleParser(src)).attachments[index]
-  return a ? { filename: a.filename ?? `첨부 ${index + 1}`, contentType: a.contentType, content: a.content } : null
+  return (await attachmentsOf(userId, messageId))?.[index] ?? null
 }
