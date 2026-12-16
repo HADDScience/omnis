@@ -3163,6 +3163,39 @@ model OmnisPromptPref {
   @@id([userId, kind])
 }
 
+// ─── 분류 확인 — 사람 정답 (2026-12-16) — 옴니스 DM 「어느 일 얘기인가요?」 카드의 답 ─────────────────
+// 업무 연결을 바꾸지 않는다. 사람이 고른 답만 쌓는다(정답 세트). 값 목록: lib/schemas/omnis-prompt.ts CLASSIFY_CHOICES
+// 되돌리기: prisma/rollbacks/20261216120000_route_label.down.sql
+
+/// 조각 하나에 대한 사람의 답 한 번. 「나중에」 도 한 줄로 남고, 다시 물어 답하면 새 줄이 생긴다(마지막 줄이 그 사람의 답)
+/// 사람 · 글 · 업무 id 칸에는 외래키를 두지 않는다 — 지워져도 정답 기록은 남는다
+model RouteLabel {
+  id        String   @id @default(uuid())
+  /// 조각 id — 「글 id#b시작-끝」(본문) · 「글 id#m순번-0」(첨부). gold-120 의 key 와 같은 꼴
+  pieceKey  String
+  messageId String
+  /// 물은 사람 = 답한 사람
+  userId    String
+  promptId  String?
+  /// route(dry 기록의 묻기 · 새 업무) | gold(정답 세트에서 넣은 것)
+  source    String
+  /// task | new | not_work | unknown | later
+  choice    String
+  /// choice = task 일 때 고른 업무
+  taskId    String?
+  /// choice = new 일 때 새 일 이름(카드는 한 번 누르면 끝이라 지금은 비어 있다)
+  newName   String?
+  /// 카드에 보인 후보 업무 id(보인 차례대로)
+  shown     Json
+  /// button | tool
+  via       String
+  createdAt DateTime @default(now())
+
+  @@index([pieceKey])
+  @@index([userId, createdAt])
+  @@index([messageId])
+}
+
 // ─── 회의록 (2026-12-09, M1) — omnis-reports/meeting-notes-form-design-261209.md ───
 // 채팅 ＋ 메뉴 「회의록」 시트가 만든다. 겉은 그 방의 글 한 개(사진 · 파일은 그 글의 첨부), 속은 이 표다.
 // 공동 편집은 없다 — 한 사람이 쓰고 다른 사람은 그 글의 스레드 답글로 보충한다.

@@ -1,6 +1,6 @@
 "use client"
 
-// 마이 → 알림 설정 「옴니스가 먼저 묻는 것」 — 종류별 스위치만. 받는 사람에게만 보인다(OMNIS_PROACTIVE on · proactive.users).
+// 마이 → 알림 설정 「옴니스가 먼저 묻는 것」 — 종류별 스위치만. 받는 종류만 보인다(완료 확인: OMNIS_PROACTIVE · proactive.users, 분류 확인: OMNIS_ASK · ask.users).
 // 끄면 그 종류는 보내지 않는다(쌓인 것도 거둔다). 계획: mydocs/plans/2026-12-04-omnis-proactive-pr3.md
 import { useRef, useState } from "react"
 import { toast } from "sonner"

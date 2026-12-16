@@ -55,6 +55,8 @@ const env = {
   WEBSITE_CAREER_UPLOAD_KEY: "ci-only-career-upload-key",
   // 옴니스가 먼저 묻기 — CI 와 같다. 받는 사람이 없으면 아무 일도 없다(tests/feature/omnis-proactive.spec.ts)
   OMNIS_PROACTIVE: "on",
+  // 어느 일 얘기인지 묻기 — CI 와 같다. 받는 사람(ask.users)이 없으면 아무 일도 없다(tests/feature/omnis-ask.spec.ts)
+  OMNIS_ASK: "on",
   CRON_SECRET: "ci-only-cron-secret",
   // 메일 탭 — 목 메일 서버(lib/mail/mock.ts). 실제 웍스에 접속 · 발송하지 않는다(CI 와 같다)
   MAIL_TRANSPORT: "mock",

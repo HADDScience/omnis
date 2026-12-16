@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 
 import { authWithIntern as auth } from "@/lib/auth"
 import { apiError, parseJson } from "@/lib/api"
-import { proactiveOn } from "@/lib/proactive/config"
+import { promptsOn } from "@/lib/proactive/ask"
 import { answerPrompt } from "@/lib/proactive/store"
 import { AnswerBodySchema } from "@/lib/schemas/omnis-prompt"
 
@@ -12,7 +12,7 @@ export const runtime = "nodejs"
 export async function POST(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   const session = await auth()
   if (!session?.user?.id) return apiError(401, "인증 필요")
-  if (!(await proactiveOn())) return apiError(404, "꺼져 있습니다")
+  if (!(await promptsOn())) return apiError(404, "꺼져 있습니다")
   const body = await parseJson(req)
   const parsed = AnswerBodySchema.safeParse(body)
   if (!parsed.success) return apiError(400, "잘못된 답입니다")

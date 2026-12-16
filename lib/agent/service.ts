@@ -1,6 +1,6 @@
 // 에이전트 — 라우트가 부르는 쪽. 묻기(실행 열기) · 확인/취소 · 방 화면 상태 · 스트림 다시 붙기.
 // 계획: mydocs/plans/2026-10-28-omnis-messenger-agent.md 3단계
-import { proactiveOn } from "@/lib/proactive/config"
+import { promptsOn } from "@/lib/proactive/ask"
 import { promptsForMessages } from "@/lib/proactive/store"
 import type { PromptView } from "@/lib/schemas/omnis-prompt"
 import type { ModelMessage } from "ai"
@@ -235,7 +235,7 @@ export async function loadQueueState(roomId: string, userId: string) {
 
 /** 옴니스 방이고 먼저 묻기가 켜져 있을 때만 카드를 읽는다 — 꺼져 있으면 질의도 없다 */
 async function roomPrompts(inboxOfUserId: string | null, userId: string, messages: { id: string }[]): Promise<PromptView[] | null> {
-  if (!inboxOfUserId || inboxOfUserId !== userId || !(await proactiveOn())) return null
+  if (!inboxOfUserId || inboxOfUserId !== userId || !(await promptsOn())) return null
   return promptsForMessages(userId, messages.map((m) => m.id))
 }
 
