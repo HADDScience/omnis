@@ -34,6 +34,12 @@ export const ROUTE = {
   top: 5,
   /** 열린 질문 업무를 몇 개까지 더 넣나 */
   openExtra: 2,
+  /** 이 글쓴이를 부른 질문 · 요청 중 답이 없는 것의 업무 — 같은 방 · openDays 안, 최근 것부터 몇 개를 후보에 반드시 넣나(label-20: 정답 업무가 후보 밖 3/3, 12/16) */
+  askedExtra: 2,
+  /** 같은 방에서 최근 글이 있던 업무를 몇 개 더 넣나 — roomDays 안 마지막 roomLook 개 글의 업무, 최근 것부터 */
+  roomExtra: 2,
+  roomLook: 8,
+  roomDays: 2,
   /** 고른 쪽 확률이 이 이상이면 on 에서 연결한다. 아래면 묻기(설계 §3, 12/3 처리분 오류 0.9%) */
   linkAt: 0.9,
   /** 후보 업무 — 열려 있거나 이만큼 안에 글이 있는 업무 */
@@ -317,6 +323,60 @@ export function stateLine(recent: TaskCard["recent"], at: Date, people: readonly
   return `${kstMd(last.at)} ${last.author} ${actOf(last.content)} · ${ago(at.getTime() - last.at.getTime())}`
 }
 
+export interface AskedMsg {
+  id: string
+  taskId: string | null
+  authorId: string
+  content: string
+  at: Date
+  mentions?: readonly string[]
+}
+
+/**
+ * 이 글쓴이를 부른 질문 · 요청 가운데 아직 답이 없는 것의 업무 — 최근 질문부터, 업무마다 한 번.
+ * qs: 같은 방 그 시점 전 글(어느 순서든). mine: 같은 기간 글쓴이가 쓴 글(업무 · 답장 대상).
+ * 답: 질문 뒤 그 시점 전에 글쓴이가 그 업무에 썼거나 그 질문에 답장했으면.
+ * 짧은 대꾸(「오후에 전화하겠다고 해주세요」)는 임베딩으로 앞 대화에 끌려가기 쉬워, 기다리는 질문을 후보에 따로 세운다(12/16 0ef23e5b)
+ */
+export function askedTasks(author: string, qs: readonly AskedMsg[], mine: readonly { taskId: string | null; replyToId: string | null; at: Date }[], at: Date, book: ReturnType<typeof addressBook>): string[] {
+  const from = at.getTime() - ROUTE.openDays * 86_400_000
+  const out: string[] = []
+  for (const q of [...qs].sort((a, b) => b.at.getTime() - a.at.getTime())) {
+    if (!q.taskId || q.authorId === author || q.at >= at || q.at.getTime() < from || out.includes(q.taskId)) continue
+    const act = actOf(q.content)
+    if (act !== "질문" && act !== "요청") continue
+    if (!addressees(q, book).includes(author)) continue
+    if (mine.some((m) => m.at > q.at && m.at < at && (m.taskId === q.taskId || m.replyToId === q.id))) continue
+    out.push(q.taskId)
+  }
+  return out
+}
+
+export type CandidateVia = "asked" | "room" | "open"
+export interface Candidate {
+  taskId: string
+  score: number | null
+  via?: CandidateVia
+  /** 지난 기록과 같은 뜻 — via open */
+  open?: boolean
+}
+
+/** 후보 합치기 — 임베딩 상위 다음에 기다리는 질문 · 방 최근 업무 · 열린 질문을 겹치지 않게, 후보 풀 안 것만 */
+export function mergeCandidates(ranked: readonly { taskId: string; score: number }[], extra: { via: CandidateVia; ids: readonly string[]; max: number }[], pool: readonly string[]): Candidate[] {
+  const out: Candidate[] = ranked.map((r) => ({ taskId: r.taskId, score: r.score }))
+  const inPool = new Set(pool)
+  for (const e of extra) {
+    let n = 0
+    for (const id of e.ids) {
+      if (n >= e.max) break
+      if (!inPool.has(id) || out.some((c) => c.taskId === id)) continue
+      out.push({ taskId: id, score: null, via: e.via, ...(e.via === "open" ? { open: true } : {}) })
+      n++
+    }
+  }
+  return out
+}
+
 /** 이 글쓴이에게 답을 기다리는 질문 · 요청이 있나 — 기간 안이고, 그 뒤 이 업무에 글쓴이가 쓰지 않았으면 */
 export function openQuestionFor(authorId: string, recent: TaskCard["recent"], at: Date, book: ReturnType<typeof addressBook>): boolean {
   const from = at.getTime() - ROUTE.openDays * 86_400_000
@@ -356,7 +416,7 @@ export interface PieceLog {
   pWork?: number
   pKnow?: number
   task?: {
-    candidates: { taskId: string; score: number | null; open?: boolean }[]
+    candidates: Candidate[]
     choice: string | null
     taskId: string | null
     p: number | null

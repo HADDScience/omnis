@@ -22,9 +22,9 @@ import { classifyConfig } from "./config"
 import { sourceWhere } from "./source"
 import { CLASSIFY_ENTITY, CLASSIFY_RUN_ACTION } from "./source"
 import {
-  addressBook, bodyOf, classOf, kindAsk, KNOW_Q, mediaPieces, needsSplit, openForceOn, openQuestionFor, parsePick, parseSplit, pickAsk, pieceState,
+  addressBook, askedTasks, bodyOf, classOf, kindAsk, mergeCandidates, KNOW_Q, mediaPieces, needsSplit, openForceOn, openQuestionFor, parsePick, parseSplit, pickAsk, pieceState,
   ROUTE, routeMode, routeSplitOn, routeStateMode, routeTitle, splitPrompt, stateLine, stateLineOn, taskAction, WORK_Q,
-  type Line, type Person, type Piece, type PieceLog, type RouteMode, type TaskCard,
+  type AskedMsg, type Line, type Person, type Piece, type PieceLog, type RouteMode, type TaskCard,
 } from "./route-rules"
 
 type Db = PrismaClient | Prisma.TransactionClient
@@ -49,6 +49,8 @@ export interface RouteDeps {
   write?: boolean
   /** on 을 받을 글쓴이 — 기본은 스위치 route.users */
   routePeople?: { ids: string[]; all: boolean }
+  /** 후보 수 바꾸기 — 시험 · 건식 비교용. 기본은 ROUTE */
+  retrieve?: { top?: number; askedExtra?: number; roomExtra?: number }
 }
 
 export interface RouteOut {
@@ -158,9 +160,22 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
 
   const jev = recorded(deps.jev ?? gatewayJevMany(), write ? db : null, cost)
   const stateMode = routeStateMode(env.OMNIS_ROUTE_STATE)
-  const people = stateMode !== "off" ? await loadPeople(db) : []
-  const book = addressBook(people)
+  // 부르는 말(기다리는 질문 찾기 · 상태 한 줄)에 쓴다 — 업무 조각이 있을 때 한 번만
+  let people: Person[] = []
+  let book = addressBook(people)
+  let peopleLoaded = false
+  const loadBook = async () => {
+    if (!peopleLoaded) {
+      people = await loadPeople(db)
+      book = addressBook(people)
+      peopleLoaded = true
+    }
+  }
+  if (stateMode !== "off") await loadBook()
+  const rt = { top: deps.retrieve?.top ?? ROUTE.top, askedExtra: deps.retrieve?.askedExtra ?? ROUTE.askedExtra, roomExtra: deps.retrieve?.roomExtra ?? ROUTE.roomExtra }
   let pool: string[] | null = null
+  // 글마다 한 번 — 이 글쓴이를 기다리는 질문의 업무 · 같은 방 최근 업무
+  let around: { asked: string[]; room: string[] } | null = null
   const logs: PieceLog[] = []
   const links: { taskId: string; primary: boolean; piece: Piece; p: number | null }[] = []
   // record 로 고른 조각 글(첨부 설명 포함) — 값 채우기는 글 본문이 아니라 이것을 읽는다(사진만 있는 글도 record 로 갈 수 있게)
@@ -191,13 +206,22 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
         pool ??= await candidatePool(db, msg.createdAt)
         // 질의는 12/3 실험(rank.json)과 같은 모양 — 직전 글 3개 + 이 조각
         const vec = await (deps.embed ?? geminiEmbed)([...context.map((m) => `(앞 글) ${m.author}: ${m.content.slice(0, 150)}`), `(이 글) ${author}: ${pc.text.slice(0, 400)}`].join("\n"))
-        const ranked = await rankTasks(db, vec, pool, ROUTE.top)
+        const ranked = await rankTasks(db, vec, pool, rt.top)
+        if (!around) {
+          await loadBook()
+          around = await aroundOf(db, msg, book)
+        }
         let open: string[] = []
         if (openForceOn(stateMode)) {
           const recentAll = await recentOf(db, pool, msg.createdAt, ROUTE.openDays)
-          open = pool.filter((id) => !ranked.some((r) => r.taskId === id) && openQuestionFor(msg.authorId, recentAll.get(id) ?? [], msg.createdAt, book)).slice(0, ROUTE.openExtra)
+          open = pool.filter((id) => openQuestionFor(msg.authorId, recentAll.get(id) ?? [], msg.createdAt, book))
         }
-        const ids = [...ranked.map((r) => r.taskId), ...open]
+        const cands = mergeCandidates(ranked, [
+          { via: "asked", ids: around.asked, max: rt.askedExtra },
+          { via: "room", ids: around.room, max: rt.roomExtra },
+          { via: "open", ids: open, max: ROUTE.openExtra },
+        ], pool)
+        const ids = cands.map((c) => c.taskId)
         if (!ids.length) {
           log.task = { candidates: [], choice: "N", taskId: null, p: null, action: "propose_task", state: false }
         } else {
@@ -209,7 +233,7 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
           const p = r.answers.task.probabilities[choice] ?? null
           const action = taskAction(pick, p)
           log.task = {
-            candidates: [...ranked.map((x) => ({ taskId: x.taskId, score: x.score })), ...open.map((id) => ({ taskId: id, score: null, open: true }))],
+            candidates: cands,
             choice,
             taskId: pick?.kind === "task" ? pick.taskId : null,
             p,
@@ -370,6 +394,38 @@ async function candidatePool(db: Db, at: Date): Promise<string[]> {
     select: { id: true },
   })
   return rows.map((r) => r.id)
+}
+
+/**
+ * 글 둘레의 후보 — 이 글쓴이를 부른 질문 · 요청 중 답이 없는 것의 업무(같은 방 · openDays 안)와
+ * 같은 방에서 최근(roomDays 안 마지막 roomLook 개 글) 글이 있던 업무. 둘 다 최근 것부터
+ */
+async function aroundOf(db: Db, msg: { id: string; roomId: string; authorId: string; createdAt: Date }, book: ReturnType<typeof addressBook>): Promise<{ asked: string[]; room: string[] }> {
+  const at = msg.createdAt
+  const since = new Date(at.getTime() - ROUTE.openDays * DAY_MS)
+  const [qs, mine, recent] = await Promise.all([
+    db.chatMessage.findMany({
+      where: { roomId: msg.roomId, createdAt: { gte: since, lt: at }, kind: "NORMAL", deletedAt: null, taskId: { not: null }, authorId: { not: msg.authorId } },
+      orderBy: { createdAt: "desc" },
+      take: 300,
+      select: { id: true, taskId: true, authorId: true, content: true, createdAt: true, mentions: { where: { type: "USER" }, select: { userId: true } } },
+    }),
+    db.chatMessage.findMany({
+      where: { authorId: msg.authorId, createdAt: { gte: since, lt: at }, deletedAt: null, id: { not: msg.id } },
+      select: { taskId: true, replyToId: true, createdAt: true },
+    }),
+    db.chatMessage.findMany({
+      where: { roomId: msg.roomId, createdAt: { gte: new Date(at.getTime() - ROUTE.roomDays * DAY_MS), lt: at }, kind: "NORMAL", deletedAt: null, taskId: { not: null } },
+      orderBy: { createdAt: "desc" },
+      take: ROUTE.roomLook,
+      select: { taskId: true },
+    }),
+  ])
+  const asked: AskedMsg[] = qs.map((q) => ({ id: q.id, taskId: q.taskId, authorId: q.authorId, content: q.content, at: q.createdAt, mentions: q.mentions.map((x) => x.userId!).filter(Boolean) }))
+  return {
+    asked: askedTasks(msg.authorId, asked, mine.map((m) => ({ taskId: m.taskId, replyToId: m.replyToId, at: m.createdAt })), at, book),
+    room: [...new Set(recent.map((m) => m.taskId!))],
+  }
 }
 
 /** 업무 임베딩(EmbeddingChunk TASK)과 질의의 코사인 유사도 상위 n — 업무에 조각이 여럿이면 가장 가까운 것 */

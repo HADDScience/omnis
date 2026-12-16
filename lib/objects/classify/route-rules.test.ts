@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
-  actOf, addressBook, bodyOf, addressees, classOf, kindAsk, mediaPieces, needsSplit, openQuestionFor, parsePick, parseSplit, pickAsk, routeMode, routeSplitOn,
+  actOf, addressBook, askedTasks, bodyOf, mergeCandidates, addressees, classOf, kindAsk, mediaPieces, needsSplit, openQuestionFor, parsePick, parseSplit, pickAsk, routeMode, routeSplitOn,
   routeStateMode, routeTitle, seededOrder, stateLine, taskAction, taskText, ROUTE, type Person, type TaskCard,
 } from "./route-rules"
 import { gatewayJevMany, jevManyBody, JevError, JEV_MODEL, JEV_URL } from "../collect/jev"
@@ -151,6 +151,39 @@ test("열린 질문 — 7일이 지났거나 그 시점 뒤의 글은 보지 않
   const future = [r("me", "정우창", "대표님 이거 될까요?", "2026-12-16T05:00:00Z")]
   assert.equal(openQuestionFor("ceo", future, at("2026-12-15T05:00:00Z"), book), false)
   assert.equal(stateLine(future, at("2026-12-15T05:00:00Z"), people, book), null)
+})
+
+const qm = (id: string, taskId: string | null, authorId: string, content: string, when: string) => ({ id, taskId, authorId, content, at: at(when) })
+
+test("기다리는 질문 — 0ef23e5b 꼴: 전날 대표님께 한 질문은 답이 없으면 대표님 글의 후보에 들어간다, 최근 질문부터", () => {
+  const qs = [
+    qm("q1", "hanyurim", "me", "대표님, 학생이 근무 조건을 알고 싶다고 해서 여쭤봅니다", "2026-12-14T05:18:00Z"),
+    qm("q2", "didimdol", "n", "대표님 회계 방문 언제가 괜찮으실까요?", "2026-12-15T01:30:00Z"),
+    qm("q3", "other", "k", "회의록 올렸습니다", "2026-12-15T01:40:00Z"),
+  ]
+  const now = at("2026-12-15T01:46:00Z")
+  assert.deepEqual(askedTasks("ceo", qs, [], now, book), ["didimdol", "hanyurim"])
+  // 디딤돌에 대표님이 답했으면 한유림 건만 남는다 — 같은 업무에 썼거나 그 질문에 답장했으면 답으로 본다
+  assert.deepEqual(askedTasks("ceo", qs, [{ taskId: "didimdol", replyToId: null, at: at("2026-12-15T01:45:00Z") }], now, book), ["hanyurim"])
+  assert.deepEqual(askedTasks("ceo", qs, [{ taskId: null, replyToId: "q1", at: at("2026-12-14T06:00:00Z") }], now, book), ["didimdol"])
+  // 답이 그 시점 뒤면 아직 답이 없는 것
+  assert.deepEqual(askedTasks("ceo", qs, [{ taskId: "hanyurim", replyToId: null, at: at("2026-12-15T02:00:00Z") }], now, book), ["didimdol", "hanyurim"])
+  // 부른 사람이 아니면 · 업무가 없는 질문 · 7일 지난 질문 · 자기 글은 뺀다
+  assert.deepEqual(askedTasks("k", qs, [], now, book), [])
+  assert.deepEqual(askedTasks("ceo", [qm("x", null, "me", "대표님 될까요?", "2026-12-15T01:00:00Z"), qm("y", "t", "me", "대표님 될까요?", "2026-12-01T01:00:00Z")], [], now, book), [])
+})
+
+test("후보 합치기 — 임베딩 상위 뒤에 기다리는 질문 · 방 최근 업무를 겹치지 않게, 풀 밖은 빼고 몫만큼", () => {
+  const ranked = [{ taskId: "a", score: 0.72 }, { taskId: "b", score: 0.71 }]
+  const out = mergeCandidates(ranked, [
+    { via: "asked", ids: ["b", "x", "c"], max: 2 },
+    { via: "room", ids: ["c", "d", "e"], max: 1 },
+    { via: "open", ids: ["f"], max: 2 },
+  ], ["a", "b", "c", "d", "e", "f"])
+  assert.deepEqual(out.map((c) => [c.taskId, c.via ?? "rank"]), [["a", "rank"], ["b", "rank"], ["c", "asked"], ["d", "room"], ["f", "open"]])
+  assert.equal(out.find((c) => c.taskId === "f")!.open, true)
+  assert.equal(out.find((c) => c.taskId === "c")!.score, null)
+  assert.ok(ROUTE.askedExtra >= 1 && ROUTE.roomExtra >= 0)
 })
 
 test("상태 한 줄이 있으면 후보 설명에 들어가고, 없으면 12/3 모양 그대로", () => {
