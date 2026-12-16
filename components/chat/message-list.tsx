@@ -42,6 +42,7 @@ import { FileCard } from "@/components/chat/file-card"
 import { attachAwareText, visibleBody } from "@/lib/attachment-text"
 import type { MeetingCard } from "@/lib/meeting-card"
 import { MeetingNoteCard } from "@/components/chat/meeting-card"
+import { riseFromComposer } from "@/components/chat/rise-from-composer"
 export interface FileInfo {
   id: string
   name: string
@@ -108,6 +109,9 @@ function findTextRanges(body: HTMLElement, query: string): Range[] {
 }
 
 /** 새 메시지가 아래에서 살짝 떠오른다. 움직임 줄이기 설정이면 멈춘다 */
+/** 보내는 중인 내 글의 투명도 — 세 방(전사 · 업무 · 옴니스)이 같은 값 */
+export const SENDING_DIM = "opacity-70"
+
 export const MESSAGE_ENTER = "animate-in fade-in-0 slide-in-from-bottom-2 duration-(--dur-base) ease-chat motion-reduce:animate-none"
 
 interface TaskRef {
@@ -529,10 +533,12 @@ export function MessageList({
               <SwipeReply key={msg.id} enabled={!!onReply && !selectionMode && !pending && editingId !== msg.id} onReply={reply}>
               <div
                 data-message-id={msg.id}
+                // 막 보낸 내 글은 입력창에서 떠오른다(rise-from-composer.ts) — 아래에서 미끄러지는 MESSAGE_ENTER 대신
+                ref={mine && pending ? riseFromComposer : undefined}
                 {...(msg._album ? { "data-photo-album": msg._album.length } : {})}
                 className={`group/msg relative flex gap-2.5 rounded-lg transition-colors duration-(--dur-slow) in-data-[messenger]:gap-3 max-md:in-data-[messenger]:gap-[8px] motion-reduce:transition-none ${mine ? "flex-row-reverse" : ""} ${
                   row.groupStart ? "mt-3 in-data-[messenger]:mt-5 max-md:in-data-[messenger]:mt-[12px]" : "mt-0.5 in-data-[messenger]:mt-1 max-md:in-data-[messenger]:mt-[6px]"
-                } ${fresh ? MESSAGE_ENTER : ""} ${selectionMode ? "cursor-pointer" : ""} ${isSelected ? "bg-primary/5 ring-1 ring-primary/20 p-1" : ""} ${flashing ? (flashFading ? "transition-[background-color,box-shadow] duration-[1200ms] ease-out" : "bg-amber-200/50 ring-2 ring-amber-400/60 dark:bg-amber-400/15") : ""}`}
+                } ${fresh && !(mine && pending) ? MESSAGE_ENTER : ""} ${selectionMode ? "cursor-pointer" : ""} ${isSelected ? "bg-primary/5 ring-1 ring-primary/20 p-1" : ""} ${flashing ? (flashFading ? "transition-[background-color,box-shadow] duration-[1200ms] ease-out" : "bg-amber-200/50 ring-2 ring-amber-400/60 dark:bg-amber-400/15") : ""}`}
                 onClick={selectionMode ? () => albumIds.forEach((id) => onToggleSelect?.(id)) : undefined}
                 {...longPress.bind(msg.id, !selectionMode && !pending && !msg.deletedAt && editingId !== msg.id)}
               >
@@ -583,7 +589,7 @@ export function MessageList({
                         mine ? "bg-primary text-primary-foreground in-data-[messenger]:rounded-br-lg in-data-[messenger]:bg-primary/10 in-data-[messenger]:text-foreground max-md:in-data-[messenger]:max-w-[calc(var(--app-vw)*0.7)]" : "bg-muted max-md:in-data-[messenger]:max-w-[calc(var(--app-vw)*0.7)]"
                       } ${mine && !row.groupStart ? "rounded-tr-md" : ""} ${!mine && !row.groupStart ? "rounded-tl-md in-data-[messenger]:rounded-tl-lg" : ""} max-md:in-data-[messenger]:rounded-[13px] max-md:in-data-[messenger]:[&_a]:max-w-full max-md:in-data-[messenger]:[&_a:not([data-album-tile])]:rounded-[13px] ${
                         msg.isTaskInstruction ? "ring-2 ring-primary/30" : ""
-                      } ${pending && !split ? "opacity-70" : ""} ${msg.deletedAt ? "bg-muted/50 italic text-muted-foreground" : ""} ${
+                      } ${pending && !split ? SENDING_DIM : ""} ${msg.deletedAt ? "bg-muted/50 italic text-muted-foreground" : ""} ${
                         // 첨부가 든 글 — PC 도 폰처럼 글 말풍선과 카드를 따로 놓는다(한 말풍선에 글 + 파일 목록을 넣지 않는다)
                         split ? `max-md:in-data-[messenger]:max-w-none! md:in-data-[chat-room-chrome]:flex md:in-data-[chat-room-chrome]:flex-col md:in-data-[chat-room-chrome]:gap-[6px] md:in-data-[chat-room-chrome]:bg-transparent! md:in-data-[chat-room-chrome]:p-0 md:in-data-[chat-room-chrome]:ring-0 ${mine ? "md:in-data-[chat-room-chrome]:items-end" : "md:in-data-[chat-room-chrome]:items-start"}` : ""
                       } ${meetingCard ? "max-w-none! bg-transparent! p-0! ring-0!" : ""} transition-opacity duration-(--dur-base)`}

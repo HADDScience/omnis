@@ -69,7 +69,8 @@ async function open(page: Page, url: string) {
 }
 
 test.describe("폰", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+  // 자리는 움직임이 끝난 뒤의 값으로 잰다 — 입력창이 키보드를 따라 미끄러지는 것(glide)은 아래 「움직임」 시험이 본다
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: "reduce" })
 
   test("입력창이 키보드 바로 위에 붙고, 대화방에는 nav 가 없다(네 방 공통)", async ({ page }) => {
     await mockViewport(page)
@@ -192,6 +193,40 @@ test.describe("폰", () => {
     await keyboard(page, KEYBOARD_TOP)
     await expect.poll(() => navOnScreen(page)).toBe(false)
     expect(await docked(page)).toBe(false)
+  })
+})
+
+test.describe("폰 · 움직임", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  // 지키는 것(2026-12-15): 키보드가 뜨면 입력창은 예전 자리에서 키보드 위로 미끄러진다(330ms) — 한 번에 뛰지 않는다. 끝 자리는 그대로
+  test("입력창이 키보드를 따라 미끄러지고, 포커스 동안은 두 줄 카드(아래 줄에 ＋ · 보내기)", async ({ page }) => {
+    await mockViewport(page)
+    await quickLogin(page, "팀장")
+    await open(page, COMPANY)
+    const oneLine = await page.locator(PILL).first().evaluate((el) => el.getBoundingClientRect().height)
+    await box(page).tap()
+    // 포커스만으로 두 줄 카드 — 글 줄이 위, ＋ 와 보내기가 아래 줄
+    await expect(page.locator(`${PILL}[data-expanded]`)).toHaveCount(1)
+    const rows = await page.locator(PILL).first().evaluate((el) => {
+      const text = el.querySelector("textarea")!.getBoundingClientRect()
+      const send = el.querySelector('button[aria-label="보내기"]')!.getBoundingClientRect()
+      const plus = el.querySelector('button[aria-label="추가"]')!.getBoundingClientRect()
+      return { textBottom: text.bottom, sendTop: send.top, plusTop: plus.top, height: el.getBoundingClientRect().height }
+    })
+    expect(rows.sendTop).toBeGreaterThanOrEqual(rows.textBottom - 1)
+    expect(rows.plusTop).toBeGreaterThanOrEqual(rows.textBottom - 1)
+    expect(rows.height).toBeGreaterThan(oneLine)
+
+    await keyboard(page, KEYBOARD_TOP)
+    await expect.poll(() => docked(page)).toBe(true)
+    expect(await page.locator("[data-composer]").first().evaluate((el) => el.getAnimations().length), "미끄러지는 중").toBeGreaterThan(0)
+    await expect.poll(() => page.locator("[data-composer]").first().evaluate((el) => el.getAnimations().length)).toBe(0)
+    expect(KEYBOARD_TOP - (await pillBottom(page))).toBeLessThanOrEqual(6)
+
+    // 포커스를 잃으면 한 줄 알약으로 돌아간다
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+    await expect(page.locator(`${PILL}[data-expanded]`)).toHaveCount(0)
   })
 })
 

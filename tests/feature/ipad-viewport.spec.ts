@@ -92,7 +92,7 @@ for (const [name, viewport, keyboardTop] of [
   ["iPad 세로", { width: 820, height: 1180 }, 860],
 ] as const) {
   test.describe(name, () => {
-    test.use({ viewport, hasTouch: true, isMobile: true })
+    test.use({ viewport, hasTouch: true, isMobile: true, reducedMotion: "reduce" })
 
     test("뱃지가 잘리지 않고 셸이 화면을 채운다", async ({ page }) => {
       await unreadNotifications(page)
@@ -167,7 +167,8 @@ test.describe("iPad 대화 패널", () => {
     await keyboard(page, 420)
     await expect.poll(() => docked(page)).toBe(true)
     await expect.poll(() => panel.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(420)
-    expect(await panel.locator(PILL).first().evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(420)
+    // 입력창은 키보드를 따라 미끄러져 올라온다 — 다 올라온 뒤에 잰다
+    await expect.poll(() => panel.locator(PILL).first().evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(420)
   })
 })
 
