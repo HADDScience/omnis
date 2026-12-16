@@ -29,8 +29,8 @@ const MODE3 = { off: "끔", dry: "기록만", on: "켬" }
 
 export const FLAG_DEFS: readonly FlagDef[] = [
   { key: "OMNIS_PROACTIVE", label: "옴니스가 먼저 묻기", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
-  // 분류 확인 — 옴니스 DM 으로 「어느 일 얘기인가요?」 를 묻고 사람 정답만 쌓는다(2026-12-16). 받는 사람은 ask.users
-  { key: "OMNIS_ASK", label: "어느 일 얘기인지 묻기", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
+  // 「오늘 할 일」 시트 — 아침 두 덱(오늘 할 일 · 대화 확인)과 푸시(2026-12-16). 받는 사람은 today.users
+  { key: "OMNIS_TODAY", label: "오늘 할 일 시트", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
   { key: "OMNIS_CLASSIFY", label: "새벽 분류", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
   {
     key: "OMNIS_CLASSIFY_SOURCES",
@@ -85,8 +85,8 @@ export const FLAG_DEFS: readonly FlagDef[] = [
 
 export const PEOPLE_DEFS: readonly PeopleDef[] = [
   { key: "proactive.users", label: "옴니스가 먼저 묻는 사람", env: null, allowAll: false },
-  // 분류 확인을 받는 사람 — 처음엔 정우창만. 다른 사람은 본인에게 먼저 말한 뒤 따로 승인받아 넣는다(2026-12-16). 전원 불가
-  { key: "ask.users", label: "어느 일 얘기인지 묻는 사람", env: null, allowAll: false },
+  // 오늘 할 일 시트를 받는 사람 — 처음엔 정우창만. 다른 분은 정우창 님이 먼저 말씀드리고 따로 승인(2026-12-16). 전원 불가
+  { key: "today.users", label: "오늘 할 일 시트를 받는 사람", env: null, allowAll: false },
   { key: "ai_survey.users", label: "AI 활용 설문 대상", env: "AI_SURVEY_ALLOW_USER_IDS", allowAll: true },
   // 메일 탭(웍스 메일) — 처음엔 정우창만(운영 env 에 그 id). 전원 공개는 "*"
   { key: "mail.users", label: "메일 탭을 쓰는 사람", env: "MAIL_ALLOW_USER_IDS", allowAll: true },

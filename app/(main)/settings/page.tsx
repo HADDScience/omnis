@@ -16,7 +16,7 @@ import { SurveyEntryCard } from "@/components/settings/survey-entry-card"
 import { PushNotifications } from "@/components/settings/push-notifications"
 import { NotificationKinds } from "@/components/settings/notification-kinds"
 import { PromptKinds } from "@/components/settings/prompt-kinds"
-import { myPromptKinds } from "@/lib/proactive/ask"
+import { receivesProactive } from "@/lib/proactive/config"
 import { promptPrefs } from "@/lib/proactive/store"
 import { GeneralSettings } from "@/components/settings/general-settings"
 import { authWithIntern as auth } from "@/lib/auth"
@@ -60,9 +60,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const updates = appUpdates()
   const survey = user?.id && (await surveyAllowedNow(user.id)) ? await surveyEntryFor(user.id) : null
   // 채용 담당에게만 지원서함 입구 — 담당이 아니면 있다는 것도 보이지 않는다(lib/hr/reviewers.ts)
-  // 옴니스가 먼저 묻는 것 — 꺼져 있으면 DB 를 읽지 않는다(myPromptKinds 가 스위치를 먼저 본다)
-  const myKinds = user?.id ? await myPromptKinds(user.id) : []
-  const promptKinds = user?.id && myKinds.length ? await promptPrefs(user.id, myKinds) : null
+  // 옴니스가 먼저 묻는 것 — 꺼져 있으면 DB 를 읽지 않는다(receivesProactive 가 env 를 먼저 본다)
+  const promptKinds = user?.id && (await receivesProactive(user.id)) ? await promptPrefs(user.id) : null
   const hrNew = (await isHrReviewer(user?.id)) ? await prisma.jobApplication.count({ where: { stage: "RECEIVED", purgedAt: null } }) : null
 
   return (

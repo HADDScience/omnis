@@ -3196,6 +3196,45 @@ model RouteLabel {
   @@index([messageId])
 }
 
+// ─── 「오늘 할 일」 시트 (2026-12-16) — omnis-reports/today-sheet/api.md ───
+// 평일 08:30 크론이 사람마다 하루 한 줄을 만든다. 덱 내용은 만든 때의 그림(JSON)이고, 닫힘은 읽을 때 다시 본다.
+// 되돌리기: prisma/rollbacks/20261216180000_today_sheet.down.sql
+model TodayDeck {
+  id         String    @id @default(uuid())
+  userId     String
+  /// 서울 날짜 YYYY-MM-DD
+  date       String
+  /// 오늘 할 일 카드(lib/today/types.ts TodayTask[] + 안쪽 값)
+  brief      Json
+  /// 대화 확인 카드(ReviewCard[] + 조각 · 출처)
+  review     Json
+  /// 오늘 대화 확인 건수(3~5) — 다음 날 줄이기에 쓴다
+  quota      Int
+  briefDone  DateTime?
+  reviewDone DateTime?
+  pushedAt   DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@unique([userId, date])
+}
+
+/// 오늘 할 일 항목 · 카드에 사람이 한 일 — 닫기와 맞음률 셈. 대화 확인의 답은 RouteLabel 에 남는다
+model TodayMark {
+  id        String   @id @default(uuid())
+  userId    String
+  date      String
+  /// 항목 id(「종류:글 id」) 또는 카드 id
+  ref       String
+  /// answered | resolved | dismiss | later
+  action    String
+  /// answered 일 때 올린 글
+  messageId String?
+  createdAt DateTime @default(now())
+
+  @@index([userId, ref])
+  @@index([userId, date])
+}
+
 // ─── 회의록 (2026-12-09, M1) — omnis-reports/meeting-notes-form-design-261209.md ───
 // 채팅 ＋ 메뉴 「회의록」 시트가 만든다. 겉은 그 방의 글 한 개(사진 · 파일은 그 글의 첨부), 속은 이 표다.
 // 공동 편집은 없다 — 한 사람이 쓰고 다른 사람은 그 글의 스레드 답글로 보충한다.

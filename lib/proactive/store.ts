@@ -41,8 +41,6 @@ export function toView(r: Row): PromptView {
     answer: (r.answer as PromptAnswer | null) ?? null,
     sentAt: r.sentAt?.toISOString() ?? null,
     answeredAt: r.answeredAt?.toISOString() ?? null,
-    piece: payload.piece ?? null,
-    candidates: payload.candidates ?? [],
   }
 }
 
@@ -59,10 +57,10 @@ export async function writePref(userId: string, kind: PromptKind, p: PrefState):
 }
 
 /** 설정 화면 — 지금 보내는 종류별 켜짐 */
-export async function promptPrefs(userId: string, kinds: readonly PromptKind[] = ACTIVE_PROMPT_KINDS): Promise<{ kind: PromptKind; on: boolean }[]> {
-  const rows = await prisma.omnisPromptPref.findMany({ where: { userId, kind: { in: [...kinds] } } })
+export async function promptPrefs(userId: string): Promise<{ kind: PromptKind; on: boolean }[]> {
+  const rows = await prisma.omnisPromptPref.findMany({ where: { userId, kind: { in: [...ACTIVE_PROMPT_KINDS] } } })
   const byKind = new Map(rows.map((r) => [r.kind, r]))
-  return kinds.map((kind) => {
+  return ACTIVE_PROMPT_KINDS.map((kind) => {
     const r = byKind.get(kind)
     return { kind, on: !r || !isTurnedOff({ level: r.level, ignoredStreak: r.ignoredStreak, lastSentAt: r.lastSentAt, mutedUntil: r.mutedUntil }) }
   })
@@ -127,12 +125,12 @@ export async function enqueuePrompt(input: EnqueueInput, now = new Date()): Prom
  * 옴니스 방에 글 한 줄을 남기고 카드를 그 글에 매단 뒤 푸시 한 번. 방이 없으면 만든다.
  * 글은 틀 문장뿐이다(한 건이면 그 질문, 여럿이면 건수) — 옴니스가 지어낸 문장을 보내지 않는다.
  */
-export async function postProactive(userId: string, prompts: Row[], now = new Date(), text?: string): Promise<{ roomId: string; messageId: string } | null> {
+export async function postProactive(userId: string, prompts: Row[], now = new Date()): Promise<{ roomId: string; messageId: string } | null> {
   if (prompts.length === 0) return null
   const roomId = await ensureOmnisInbox(userId)
   const systemId = await getSystemUserId()
   const questions = prompts.map((p) => toView(p).question)
-  const content = text ?? batchText(questions)
+  const content = batchText(questions)
   const batchId = randomUUID()
   const [message] = await prisma.$transaction([
     prisma.chatMessage.create({ data: { roomId, authorId: systemId, content, createdAt: now }, select: { id: true } }),
@@ -185,12 +183,6 @@ export async function answerPrompt(
     return { ok: true, alreadyAnswered: true, prompt: toView(cur ?? row) }
   }
 
-  // 분류 확인 — 사람 정답 한 줄(「나중에」 도 남긴다). 업무 연결은 바꾸지 않는다
-  if (row.kind === "classify_check") {
-    const { saveClassifyAnswer } = await import("./ask")
-    await saveClassifyAnswer(row, answer, via, now)
-  }
-
   let note: string | undefined
   if (row.kind === "confirm_done" && row.refType === "notification") {
     // 기존 완료 확인 알림과 같은 길 — 벨 · MCP respond_notification 과 결과가 같다
@@ -230,9 +222,7 @@ export async function promptsForMessages(userId: string, messageIds: string[]): 
 
 /** 도구 · 답 글 — 「질문 → 답」 한 줄 */
 export function promptLine(p: PromptView): string {
-  const answered = p.answer ? ` → ${p.options.find((o) => o.key === p.answer)?.label ?? PROMPT_ANSWER_LABEL[p.answer] ?? p.answer}` : ""
+  const answered = p.answer ? ` → ${PROMPT_ANSWER_LABEL[p.answer] ?? p.answer}` : ""
   const options = p.status === "sent" || p.status === "snoozed" ? ` [${p.options.map((o) => `${o.key}=${o.label}`).join(" · ")}]` : ""
-  // 분류 확인은 어느 글인지가 물음이다 — 인용(글쓴이 · 조각)을 앞에
-  const head = p.kind === "classify_check" && p.quote ? `${p.quote.author ?? ""} 「${p.quote.text.replace(/\s+/g, " ").slice(0, 80)}」 ` : ""
-  return `- ${head}${p.question}${answered}${options} (prompt=${p.id}${p.sentAt ? ` · ${p.sentAt.slice(0, 10)}` : ""})`
+  return `- ${p.question}${answered}${options} (prompt=${p.id}${p.sentAt ? ` · ${p.sentAt.slice(0, 10)}` : ""})`
 }
