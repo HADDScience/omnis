@@ -2,7 +2,7 @@
  * 「오늘 할 일」 시트 API — 아침 크론이 사람마다 두 덱(오늘 할 일 · 대화 확인)을 만들고, 답하기 · 고르기 · 대화 보기 · 완료가 계약대로 돈다.
  * 계약: omnis-reports/today-sheet/api.md. 화면은 따로(omnis-chat-ui) — 여기서는 API 만 본다.
  *
- *   pnpm run test:e2e:local tests/feature/today-sheet.spec.ts
+ *   pnpm run test:e2e:local tests/feature/today-sheet-api.spec.ts
  *
  * 서버는 OMNIS_TODAY=on · OMNIS_TODAY_MODEL=off · CRON_SECRET 시험 자리값으로 돈다(scripts/e2e-local.mjs · CI).
  * 받는 사람(today.users — 가짜 Global Config)은 이 시험이 관리자 API 로 넣고 지운다.
@@ -16,7 +16,7 @@ const CRON = process.env.CRON_SECRET ?? ""
 
 test.describe.configure({ mode: "serial" })
 
-test.describe("오늘 할 일 시트 @chat", () => {
+test.describe("오늘 할 일 시트 API @chat", () => {
   test.skip(!LOCAL_DB || !CRON, "DB 에 직접 넣고 크론을 부른다")
   const prisma = new PrismaClient()
   const stamp = Date.now()

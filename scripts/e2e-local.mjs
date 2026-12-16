@@ -55,7 +55,7 @@ const env = {
   WEBSITE_CAREER_UPLOAD_KEY: "ci-only-career-upload-key",
   // 옴니스가 먼저 묻기 — CI 와 같다. 받는 사람이 없으면 아무 일도 없다(tests/feature/omnis-proactive.spec.ts)
   OMNIS_PROACTIVE: "on",
-  // 오늘 할 일 시트 — CI 와 같다. 받는 사람(today.users)이 없으면 아무 일도 없다. 모델 단계는 끈다(tests/feature/today-sheet.spec.ts)
+  // 오늘 할 일 시트 — CI 와 같다. 받는 사람(today.users)이 없으면 아무 일도 없다. 모델 단계는 끈다(tests/feature/today-sheet-api.spec.ts)
   OMNIS_TODAY: "on",
   OMNIS_TODAY_MODEL: "off",
   CRON_SECRET: "ci-only-cron-secret",
