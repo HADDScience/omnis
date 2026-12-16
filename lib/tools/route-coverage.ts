@@ -250,8 +250,14 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "omnis/prompt-prefs GET": ["list_prompts"],
   "omnis/prompt-prefs PATCH": ["set_prompt_prefs"],
   "omnis/prompts/[id]/answer POST": ["answer_prompt"],
-  // 분류 확인 카드의 앞뒤 대화 — 같은 글은 list_chat(방 · 시각)으로 읽는다
-  "omnis/prompts/[id]/context GET": ["list_chat"],
+  // 「오늘 할 일」 시트(2026-12-16) — 답하기는 post_message 와 같은 길(postChatMessage), 대화 보기는 list_chat 과 같은 방 권한
+  "today-sheet GET": system("오늘 할 일 시트 — 아침에 만든 덱 그림. 같은 데이터(업무 · 채팅)는 home_suggestions · get_task · list_chat 이 읽는다"),
+  "today-sheet/answer POST": ["post_message"],
+  "today-sheet/item POST": system("시트 항목 닫기 표시 — 화면 상태 · 맞음률 셈"),
+  "today-sheet/review POST": system("사람 정답(RouteLabel) — AI 가 사람 대신 고르지 않는다"),
+  "today-sheet/later POST": system("시트 카드 미루기 — 화면 상태"),
+  "today-sheet/done POST": system("시트 완료 표시 — 화면 상태"),
+  "today-sheet/conversation GET": ["list_chat"],
   "omnis/recent-views GET": system(UI),
   "omnis GET": ["list_omnis_cards", "get_omnis_card"],
   "omnis POST": ["manage_omnis_category"],

@@ -174,7 +174,6 @@ const KIND_ORDER: Record<PromptKind, number> = {
   new_task_ask: 4,
   proposal: 5,
   route_attached: 6,
-  classify_check: 7,
 }
 const PROPOSALS_PER_BATCH = 3
 

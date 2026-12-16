@@ -14,8 +14,8 @@ const TOKEN = "e2e"
 const initial = () =>
   new Map([
     ["maintenance", { mode: "off", message: "", updatedAt: null }],
-    ["flags", { OMNIS_PROACTIVE: null, OMNIS_ASK: null, OMNIS_CLASSIFY: null, OMNIS_CLASSIFY_SOURCES: null, OMNIS_COLLECT: null, OMNIS_COLLECT_RELATE: null, CARD_AUTO_APPLY: null }],
-    ["flag_people", { "proactive.users": null, "ask.users": null, "ai_survey.users": null }],
+    ["flags", { OMNIS_PROACTIVE: null, OMNIS_TODAY: null, OMNIS_CLASSIFY: null, OMNIS_CLASSIFY_SOURCES: null, OMNIS_COLLECT: null, OMNIS_COLLECT_RELATE: null, CARD_AUTO_APPLY: null }],
+    ["flag_people", { "proactive.users": null, "today.users": null, "ai_survey.users": null }],
   ])
 let items = initial()
 let version = 0
