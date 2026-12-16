@@ -250,6 +250,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "omnis/prompt-prefs GET": ["list_prompts"],
   "omnis/prompt-prefs PATCH": ["set_prompt_prefs"],
   "omnis/prompts/[id]/answer POST": ["answer_prompt"],
+  // 분류 확인 카드의 앞뒤 대화 — 같은 글은 list_chat(방 · 시각)으로 읽는다
+  "omnis/prompts/[id]/context GET": ["list_chat"],
   "omnis/recent-views GET": system(UI),
   "omnis GET": ["list_omnis_cards", "get_omnis_card"],
   "omnis POST": ["manage_omnis_category"],

@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { apiUrl } from "@/lib/base-path"
 import { cn } from "@/lib/utils"
 import { PROMPT_ANSWER_LABEL, type PromptAnswer, type PromptView } from "@/lib/schemas/omnis-prompt"
+import { ClassifyStack } from "./classify-card"
 
 /** 묶음에서 펴 보이는 카드 수 — 나머지는 「N건 더」 로 접는다(lib/proactive/rules.ts DEFAULT_LIMITS.batchOpen) */
 const OPEN_CARDS = 3
@@ -22,14 +23,18 @@ const STATE: Partial<Record<PromptView["status"], { label: string; tone: string 
 }
 
 /** 한 글에 매단 카드 묶음 */
-export function PromptStack({ prompts, onChange }: { prompts: PromptView[]; onChange: (p: PromptView) => void }) {
+export function PromptStack({ prompts: all, onChange }: { prompts: PromptView[]; onChange: (p: PromptView) => void }) {
   const [more, setMore] = useState(false)
   const refs = useRef<(HTMLElement | null)[]>([])
-  if (prompts.length === 0) return null
+  if (all.length === 0) return null
+  // 분류 확인은 한 장씩 차례로(./classify-card.tsx), 나머지 종류는 펴서 보인다
+  const classify = all.filter((p) => p.kind === "classify_check")
+  const prompts = all.filter((p) => p.kind !== "classify_check")
   const shown = more ? prompts : prompts.slice(0, OPEN_CARDS)
   const hidden = prompts.length - shown.length
   return (
     <div data-prompt-stack className="mt-2 ml-[38px] flex flex-col gap-2 in-data-[messenger]:mt-3 in-data-[messenger]:ml-[50px] in-data-[messenger]:gap-2.5 max-md:in-data-[messenger]:ml-0">
+      {classify.length > 0 && <ClassifyStack prompts={classify} onChange={onChange} />}
       {shown.map((p, i) => (
         <PromptCard
           key={p.id}

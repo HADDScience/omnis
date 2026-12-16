@@ -66,6 +66,7 @@ export const INTERN_API: readonly Rule[] = [
   { path: "omnis/ask" },
   { path: "omnis/prompt-prefs" },
   { path: "omnis/prompts/*/answer" },
+  { path: "omnis/prompts/*/context", methods: ["GET"] },
   { path: "omnis/recent-views" },
   { path: "omnis/source-messages" },
   { path: "push/**" },
