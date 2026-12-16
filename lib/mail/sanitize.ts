@@ -11,15 +11,18 @@ export function sanitizeMailHtml(html: string): string {
     ],
     allowedAttributes: {
       a: ["href", "title", "target", "rel"],
-      img: ["src", "alt", "width", "height"],
+      img: ["src", "alt", "width", "height", "loading", "decoding"],
       td: ["colspan", "rowspan"],
       th: ["colspan", "rowspan"],
     },
     allowedSchemes: ["http", "https", "mailto", "tel"],
-    allowedSchemesByTag: { img: ["https", "data"] },
+    // cid: — 본문 안 이미지. 스레드를 열 때 첨부 주소로 바꾼다(lib/mail/inline-images.ts)
+    allowedSchemesByTag: { img: ["https", "data", "cid"] },
     allowProtocolRelative: false,
     transformTags: {
       a: (tagName, attribs) => ({ tagName, attribs: { ...attribs, target: "_blank", rel: "noopener noreferrer nofollow" } }),
+      // 그림은 화면에 들어올 때 받는다
+      img: (tagName, attribs) => ({ tagName, attribs: { ...attribs, loading: "lazy", decoding: "async" } }),
     },
     // 걷는 태그의 글자도 버린다(스크립트 · 스타일 본문이 글로 남지 않게)
     nonTextTags: ["style", "script", "textarea", "option", "noscript", "title", "head"],

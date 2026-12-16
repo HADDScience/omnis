@@ -25,6 +25,8 @@ import type { Addr } from "@/lib/mail/compose"
 import { draftFrom } from "@/lib/mail/compose-draft"
 import { reloadsAfterSend } from "@/lib/mail/send-client"
 import { MAIL_SENT_EVENT, openDraft } from "./compose-store"
+import { MailImageGrid } from "./mail-image-grid"
+import { isImageAttachment } from "@/lib/mail/inline-images"
 import type { ThreadMessage } from "@/lib/mail/service"
 
 export interface ThreadData {
@@ -176,7 +178,7 @@ function MessageItem({ m, me, open, onToggle, onAction, onMarkUnread }: ItemProp
 
       <div className="mt-3 text-[14.5px] leading-relaxed">
         {m.html ? (
-          <div className="mail-html break-words [&_a]:text-primary [&_a]:underline [&_img]:max-w-full [&_table]:max-w-full [&_table]:text-[13px]" dangerouslySetInnerHTML={{ __html: m.html }} />
+          <div className="mail-html break-words [&_a]:text-primary [&_a]:underline [&_img]:h-auto [&_img]:max-w-full [&_table]:max-w-full [&_table]:text-[13px]" dangerouslySetInnerHTML={{ __html: m.html }} />
         ) : (
           <div className="break-words whitespace-pre-wrap">{m.body || " "}</div>
         )}
@@ -204,9 +206,14 @@ function MessageItem({ m, me, open, onToggle, onAction, onMarkUnread }: ItemProp
         )}
       </div>
 
-      {m.attachments.length > 0 && (
+      {m.attachments.some(isImageAttachment) && (
+        <div className="mt-3">
+          <MailImageGrid messageId={m.id} images={m.attachments.filter(isImageAttachment)} />
+        </div>
+      )}
+      {m.attachments.some((a) => !isImageAttachment(a)) && (
         <div data-mail-attachments className="mt-3 flex flex-wrap gap-2">
-          {m.attachments.map((a) => (
+          {m.attachments.filter((a) => !isImageAttachment(a)).map((a) => (
             <a
               key={a.index}
               data-mail-attachment
