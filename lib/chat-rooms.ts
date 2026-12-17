@@ -31,6 +31,15 @@ export const COMPANY_ROOM_ID = "default-room"
 export const PUBLIC_MESSAGE_WHERE = { room: { kind: "COMPANY" } } satisfies Prisma.ChatMessageWhereInput
 
 /**
+ * 방 화면 한 칸이 보여 주는 글 — 업무방(taskId)이면 그 업무 글 전부, 아니면 업무방에서 처음 쓴 글(threadOnly)을 뺀다.
+ * 업무방 글은 전사방(default-room)에 함께 저장된다. 전사방에서 쓴 뒤 업무에 이어진 글은 threadOnly 가 아니라 전사방에 남는다.
+ * 사람 방 · 옴니스 방 글은 threadOnly 가 늘 false 라 붙여도 달라지지 않는다. AI 근거 · 색인은 이 조건을 쓰지 않는다
+ */
+export function roomViewWhere(taskId?: string | null) {
+  return taskId ? { taskId } : { threadOnly: false }
+}
+
+/**
  * 이 사람이 읽을 수 있는 글 — roomAccess 와 같은 규칙을 Prisma where 로(전사방이거나 지금 참여자인 방).
  * 업무 카드는 전원이 보지만 카드에 연결된 글은 방 권한을 따른다. 카톡 이식이 참여자 전용 방 글을 카드에 잇는다.
  */
@@ -233,6 +242,7 @@ async function unreadCounts(userId: string, roomIds: string[], taskIds: string[]
             LEFT JOIN "ChatRoomPref" p ON p."userId" = ${userId} AND p."roomKey" = 'room:' || m."roomId"
            WHERE m."roomId" = ANY(${roomIds}::text[]) AND m."deletedAt" IS NULL AND m."authorId" <> ${userId}
              AND (m."authorId" <> ${SYSTEM_USER_ID} OR r.kind = 'OMNIS_DM')
+             AND NOT m."threadOnly"
              AND m."createdAt" > COALESCE(p."lastReadAt", ${baseline})
            GROUP BY m."roomId"`,
     taskIds.length === 0
@@ -317,7 +327,8 @@ export async function listRooms(userId: string, opts: { q?: string } = {}): Prom
       select: {
         id: true, name: true, createdAt: true,
         messages: {
-          where: { deletedAt: null },
+          // 업무방에서 처음 쓴 글은 전사방 마지막 글로 띄우지 않는다(roomViewWhere)
+          where: { deletedAt: null, threadOnly: false },
           orderBy: { createdAt: "desc" },
           take: 1,
           select: { content: true, kind: true, sourceId: true, createdAt: true, authorId: true, author: { select: { name: true } }, files: { select: { mimeType: true }, take: 20 } },
