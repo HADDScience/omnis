@@ -75,6 +75,10 @@ const nextConfig = {
   outputFileTracingIncludes: {
     // 앱 AI 의 read_file(옴니스 방 단계)도 한글을 연다 — rhwp wasm 을 함께 싣는다(lib/hwp.ts)
     "/.well-known/workflow/**": ["./generated/prisma/**/*.node", "./generated/prisma/schema.prisma", ...RHWP_WASM],
+    // proxy.ts(빌드 entry 이름 proxy, 끝나면 middleware.js 로 바뀐다) — 인턴 판정(authProxy)의 jwt 콜백이 계정을 DB 에서 읽는다(#364).
+    // proxy 번들도 추적이 엔진을 따라가지 못해, 운영(2026-12-14~17)에서 화면 요청마다 「Query Engine for runtime
+    // "rhel-openssl-3.0.x"」 로 프로세스가 죽었다(exit 128). 키는 app 경로가 아니라 entry 이름 그대로다
+    proxy: ["./generated/prisma/**/*.node", "./generated/prisma/schema.prisma"],
     // 면접자료 PDF(lib/hr/interview-pack-server.ts)가 읽는 글꼴 — fs 로 읽어 파일 추적이 따라가지 못한다
     "/api/hr/**": ["./assets/fonts/*.ttf"],
     // 회의록 PDF(lib/meeting-note-pdf.ts)도 같은 글꼴을 넣는다
