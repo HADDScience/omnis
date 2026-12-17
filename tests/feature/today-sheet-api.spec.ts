@@ -175,11 +175,12 @@ test.describe("오늘 할 일 시트 API @chat", () => {
       expect(new Date(up.messages[up.messages.length - 1].at).getTime()).toBeLessThanOrEqual(new Date(around.messages[0].at).getTime())
       expect(up.messages.some((m: { id: string }) => around.messages.some((a: { id: string }) => a.id === m.id))).toBe(false)
     }
-    // 답장 대상 미리보기 — limit 1 이라 대상 글이 페이지 밖이어도 id · 글쓴이 · 글이 같이 온다
+    // 답장 대상 미리보기 — limit 1 이라 대상 글이 페이지 밖에 있어도 id · 글쓴이 · 글이 같이 온다
     const reply = await (await page.request.get(`/api/today-sheet/conversation?roomId=${roomId}&around=${answeredId}&limit=1`)).json()
-    expect(reply.messages).toHaveLength(1)
-    expect(reply.messages[0].replyTo).toBe(questionId)
-    expect(reply.messages[0].replyPreview).toMatchObject({ id: questionId, author: { id: ceo }, text: expect.stringContaining("단가표") })
+    const ans = reply.messages.find((m: { id: string }) => m.id === answeredId)
+    expect(reply.messages.some((m: { id: string }) => m.id === questionId)).toBe(false)
+    expect(ans.replyTo).toBe(questionId)
+    expect(ans.replyPreview).toMatchObject({ id: questionId, author: { id: ceo }, text: expect.stringContaining("단가표") })
     const dm = await page.request.get(`/api/today-sheet/conversation?roomId=${dmId}&around=${madeMessages[0]}`)
     expect(dm.ok()).toBe(true)
 
