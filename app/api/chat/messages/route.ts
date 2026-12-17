@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db"
 import { authWithIntern as auth } from "@/lib/auth"
 import { postChatMessage, runTaskRebuild } from "@/lib/chat-post"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
-import { roomAccess } from "@/lib/chat-rooms"
+import { roomAccess, roomViewWhere } from "@/lib/chat-rooms"
 import { MESSAGE_INCLUDE, shapeMessages, type MessageRow } from "@/lib/chat-message-shape"
 import { scrubReplies } from "@/lib/access/where"
 import { loadPeopleRoom, postPeopleMessage } from "@/lib/chat-people"
@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
   const takeParam = Number(searchParams.get("take"))
 
   if (around || at) {
-    const scope = { roomId, ...(taskId ? { taskId } : {}) }
+    const scope = { roomId, ...roomViewWhere(taskId) }
     let target: MessageRow | null = null
     if (around) {
       target = await prisma.chatMessage.findFirst({ where: { id: around, ...scope }, include: MESSAGE_INCLUDE })
@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
     }
     if (!target) return NextResponse.json({ error: "메시지를 찾을 수 없습니다" }, { status: 404 })
     // 카톡 이식분은 초 단위라 같은 시각이 흔하다 — 시각이 같으면 id 로 앞뒤를 가른다
-    const base = { roomId, ...(taskId ? { taskId } : {}) }
+    const base = { roomId, ...roomViewWhere(taskId) }
     const t = target.createdAt
     const [older, newer] = await Promise.all([
       prisma.chatMessage.findMany({
@@ -125,7 +125,7 @@ export async function GET(req: NextRequest) {
   const messages = await prisma.chatMessage.findMany({
     where: {
       roomId,
-      ...(taskId ? { taskId } : {}),
+      ...roomViewWhere(taskId),
       // take 를 준 것은 검색 결과 보기의 다음 페이지다 — 겹쳐 읽지 않고 딱 이어 붙인다
       ...(afterCursor ? (takeGiven ? newerThan(afterCursor) : pollSince(afterCursor)) : {}),
       ...(beforeCursor ? olderThan(beforeCursor) : {}),
@@ -148,7 +148,7 @@ export async function GET(req: NextRequest) {
     const since =
       sinceParsed && !Number.isNaN(sinceParsed.getTime()) ? sinceParsed : new Date(checkedAt.getTime() - FIRST_CHANGE_LOOKBACK_MS)
     const changed = await prisma.chatMessage.findMany({
-      where: { roomId, ...(taskId ? { taskId } : {}), ...changedSince(since) },
+      where: { roomId, ...roomViewWhere(taskId), ...changedSince(since) },
       orderBy: { changedAt: "asc" },
       take: 200,
       include: MESSAGE_INCLUDE,
@@ -264,6 +264,8 @@ export async function POST(req: NextRequest) {
         fileIds,
         replyToId,
         clientId,
+        // taskId 를 준 글은 업무방 입력창에서 쓴 글이다(전사방 입력창은 taskId 를 보내지 않는다) — 전사방 화면에서 뺀다
+        threadOnly: typeof taskId === "string" && taskId.length > 0,
       },
       // 글은 바로 돌려주고 AI 재구성은 응답 뒤에 — 화면은 GET /api/tasks/[taskId]/rebuild-status 로 끝을 안다
       { deferRebuild: true },

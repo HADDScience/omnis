@@ -347,6 +347,9 @@ model ChatMessage {
   /// 사람 방에 남긴 옴니스 세션 안내(시작 · 완료 줄)가 가리키는 세션 방(OMNIS_DM) id. 누르면 그 세션으로 간다.
   /// 관계를 두지 않는다 — ChatMessage ↔ ChatRoom 에 관계가 둘이 되면 기존 관계에도 이름을 붙여야 한다
   sessionRoomId     String?
+  /// 업무방(업무 스레드)에서 처음 쓴 글 — 전사방(default-room)에 저장되지만 전사방 화면(목록 · 검색 · 미리보기 · 안 읽음)에는 보이지 않는다(2026-12-17).
+  /// 전사방에서 쓴 뒤 업무에 이어진 글(#슬러그 · 업무 만들기 · 카톡 이식 · 분류)은 false 로 남는다. 업무방 · AI 검색 근거는 이 값을 보지 않는다
+  threadOnly        Boolean          @default(false)
 
   files       File[]
   mentions    ChatMention[]

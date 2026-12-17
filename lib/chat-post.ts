@@ -38,6 +38,11 @@ export interface PostMessageInput {
   replyToId?: string | null
   /** 화면이 만든 id — 다시 보내기 중복 막기(ChatMessage.clientId). 화면 밖에서는 비운다 */
   clientId?: string | null
+  /**
+   * 업무방(업무 스레드) 입력창에서 쓴 글 — 전사방 화면에서 뺀다(ChatMessage.threadOnly).
+   * 화면 라우트만 켠다. MCP 의 task 는 화면의 #슬러그 글과 같은 전사방 글이라 켜지 않는다
+   */
+  threadOnly?: boolean
   /** 푸시 미리보기 글 — 비우면 본문. 회의록처럼 본문이 긴 글은 짧은 제목을 준다(lib/meeting-card.ts meetingPushText) */
   pushText?: string
 }
@@ -62,6 +67,8 @@ export interface RebuildJob {
   messageCreatedAt: Date
   taskId: string
   restText: string
+  /** 업무방에서 쓴 글의 재구성이면 그 결과 글(🤖)도 전사방에서 뺀다 */
+  threadOnly?: boolean
 }
 
 /** 재구성이 끝났다는 활동 기록 — GET /api/tasks/[taskId]/rebuild-status 가 읽는다 */
@@ -107,6 +114,8 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
       taskId: linkedTaskId,
       replyToId: input.replyToId ?? null,
       clientId: input.clientId ?? null,
+      // 업무를 함께 준 글만 — taskId 없이 업무방 표시만 남는 글은 없다
+      threadOnly: !!(input.threadOnly && linkedTaskId),
     },
     include: {
       author: { select: { id: true, name: true } },
@@ -175,6 +184,7 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
           messageCreatedAt: message.createdAt,
           taskId: task.id,
           restText,
+          threadOnly: !!(input.threadOnly && threadTask),
         }
       }
     } else if (task) {
@@ -435,6 +445,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
           content: `🤖 ${taskUpdate.summary || taskUpdate.statusLabel || "업무 업데이트"}`,
           taskId: job.taskId,
           kind: taskUpdate.kind ?? "NORMAL",
+          threadOnly: !!job.threadOnly,
         },
       })
     }
@@ -455,6 +466,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
             ? "🤖 업무 갱신에 실패했습니다 — 설정 문제라 다시 적어도 해결되지 않습니다. 관리자에게 알렸습니다"
             : "🤖 업무 갱신에 실패했습니다 — 잠시 뒤 다시 한 번 적어 주세요",
           taskId: job.taskId,
+          threadOnly: !!job.threadOnly,
         },
       })
       .catch(() => {})

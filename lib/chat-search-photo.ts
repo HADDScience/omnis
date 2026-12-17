@@ -29,7 +29,7 @@ export async function messageIdsMatchingTextOrPhoto(input: {
   const rows = await prisma.$queryRaw<{ id: string }[]>`
     SELECT m.id FROM "ChatMessage" m
     WHERE m."roomId" = ${roomId}
-      AND m.kind = 'NORMAL' AND m."deletedAt" IS NULL
+      AND m.kind = 'NORMAL' AND m."deletedAt" IS NULL AND NOT m."threadOnly"
       AND (${authorId}::text IS NULL OR m."authorId" = ${authorId})
       AND (${before}::timestamp IS NULL OR m."createdAt" < ${before})
       AND (
@@ -52,7 +52,7 @@ export async function countMatchingTextOrPhoto(input: { roomId: string; pattern:
   const rows = await prisma.$queryRaw<{ n: bigint }[]>`
     SELECT count(*) AS n FROM "ChatMessage" m
     WHERE m."roomId" = ${roomId}
-      AND m.kind = 'NORMAL' AND m."deletedAt" IS NULL
+      AND m.kind = 'NORMAL' AND m."deletedAt" IS NULL AND NOT m."threadOnly"
       AND left(m.content, 2) <> '__' AND left(m.content, 1) <> '🤖'
       AND (${authorId}::text IS NULL OR m."authorId" = ${authorId})
       AND (

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { prisma } from "@/lib/db"
 import { authWithIntern as auth } from "@/lib/auth"
-import { roomAccess } from "@/lib/chat-rooms"
+import { roomAccess, roomViewWhere } from "@/lib/chat-rooms"
 import { displayAuthor, EXTERNAL_SPEAKER_SELECT } from "@/lib/external-speaker"
 import { recordServerUiEventLater } from "@/lib/ui-metrics/server-later"
 import { countMatchingTextOrPhoto, matchedPhotos, messageIdsMatchingTextOrPhoto, photoSearchText } from "@/lib/chat-search-photo"
@@ -57,7 +57,8 @@ export async function GET(req: NextRequest) {
   const rows = await prisma.chatMessage.findMany({
     where: photoMatchIds ? { id: { in: photoMatchIds } } : {
       roomId,
-      ...(taskId ? { taskId } : {}),
+      // 전사방 검색은 업무방에서 처음 쓴 글을 뺀다 — 화면 목록과 같은 조건(lib/chat-rooms.ts roomViewWhere)
+      ...roomViewWhere(taskId),
       ...(before ? { createdAt: { lt: new Date(before) } } : {}),
       kind: "NORMAL",
       deletedAt: null,
@@ -92,6 +93,7 @@ export async function GET(req: NextRequest) {
               AND kind = 'NORMAL' AND "deletedAt" IS NULL
               AND left(content, 2) <> '__' AND left(content, 1) <> '🤖'
               AND (${taskId}::text IS NULL OR "taskId" = ${taskId})
+              AND (${taskId}::text IS NOT NULL OR NOT "threadOnly")
               AND (${authorId}::text IS NULL OR "authorId" = ${authorId})
               AND (${pattern}::text IS NULL OR content ILIKE ${pattern})`
         )[0]?.n ?? 0,
