@@ -497,6 +497,16 @@ const PAGE_SELECT = {
   content: true,
   createdAt: true,
   replyToId: true,
+  replyTo: {
+    select: {
+      id: true,
+      roomId: true,
+      content: true,
+      deletedAt: true,
+      author: { select: { id: true, name: true } },
+      externalSpeaker: { select: { name: true } },
+    },
+  },
   author: { select: { id: true, name: true } },
   externalSpeaker: { select: { name: true } },
   files: { select: { id: true, name: true, mimeType: true } },
@@ -615,6 +625,18 @@ export async function conversationPage(
         mime: f.mimeType ?? null,
       })),
       replyTo: m.replyToId,
+      // 답장 대상이 이 페이지 밖이어도 인용을 그리게 — 같은 방 · 지우지 않은 글만(다른 방 글은 새지 않게)
+      replyPreview:
+        m.replyTo && m.replyTo.roomId === q.roomId && !m.replyTo.deletedAt
+          ? {
+              id: m.replyTo.id,
+              author: {
+                id: m.replyTo.author.id,
+                name: m.replyTo.externalSpeaker?.name ?? m.replyTo.author.name,
+              },
+              text: bodyOf(m.replyTo.content).trim().slice(0, 120),
+            }
+          : null,
     })),
     before: moreUp && rows.length ? rows[0].id : null,
     after: moreDown && rows.length ? rows[rows.length - 1].id : null,

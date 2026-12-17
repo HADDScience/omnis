@@ -30,6 +30,7 @@ test.describe("오늘 할 일 시트 API @chat", () => {
   let dmId = ""
   let questionId = ""
   let routedId = ""
+  let answeredId = ""
   let taskIds: string[] = []
   const madeMessages: string[] = []
 
@@ -143,6 +144,7 @@ test.describe("오늘 할 일 시트 API @chat", () => {
     const answered = await page.request.post("/api/today-sheet/answer", { data: { itemId: item.id, text: `A안으로 하겠습니다 ${stamp}` } })
     expect(answered.ok()).toBe(true)
     const { messageId } = await answered.json()
+    answeredId = messageId
     const posted = await prisma.chatMessage.findUniqueOrThrow({ where: { id: messageId } })
     expect([posted.authorId, posted.taskId, posted.replyToId, posted.roomId]).toEqual([me, taskIds[0], questionId, roomId])
     expect((await page.request.post("/api/today-sheet/answer", { data: { itemId: item.id, text: "다시" } })).status()).toBe(409)
@@ -173,6 +175,12 @@ test.describe("오늘 할 일 시트 API @chat", () => {
       expect(new Date(up.messages[up.messages.length - 1].at).getTime()).toBeLessThanOrEqual(new Date(around.messages[0].at).getTime())
       expect(up.messages.some((m: { id: string }) => around.messages.some((a: { id: string }) => a.id === m.id))).toBe(false)
     }
+    // 답장 대상 미리보기 — limit 1 이라 대상 글이 페이지 밖에 있어도 id · 글쓴이 · 글이 같이 온다
+    const reply = await (await page.request.get(`/api/today-sheet/conversation?roomId=${roomId}&around=${answeredId}&limit=1`)).json()
+    const ans = reply.messages.find((m: { id: string }) => m.id === answeredId)
+    expect(reply.messages.some((m: { id: string }) => m.id === questionId)).toBe(false)
+    expect(ans.replyTo).toBe(questionId)
+    expect(ans.replyPreview).toMatchObject({ id: questionId, author: { id: ceo }, text: expect.stringContaining("단가표") })
     const dm = await page.request.get(`/api/today-sheet/conversation?roomId=${dmId}&around=${madeMessages[0]}`)
     expect(dm.ok()).toBe(true)
 

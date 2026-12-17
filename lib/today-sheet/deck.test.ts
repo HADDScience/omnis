@@ -131,9 +131,9 @@ test("날짜 표시", () => {
 // 지키는 것: 대화 보기 글을 말풍선 모양으로 — 시각 · 본문 · 첨부 모양을 옮기고, 답장 인용은 같은 쪽에 있으면 붙이고 없으면 비운다
 test("대화 모양 바꾸기", () => {
   const out = toListMessages([
-    { id: "a", author: P("x"), at: "2026-12-16T00:00:00Z", text: "원글", files: [{ id: "f", name: "a.pdf", mime: null }], replyTo: null },
-    { id: "b", author: P("y"), at: "2026-12-16T00:01:00Z", text: "답", files: [], replyTo: "a" },
-    { id: "c", author: P("y"), at: "2026-12-16T00:02:00Z", text: "멀리 답", files: [], replyTo: "zz" },
+    { id: "a", author: P("x"), at: "2026-12-16T00:00:00Z", text: "원글", files: [{ id: "f", name: "a.pdf", mime: null }], replyTo: null, replyPreview: null },
+    { id: "b", author: P("y"), at: "2026-12-16T00:01:00Z", text: "답", files: [], replyTo: "a", replyPreview: null },
+    { id: "c", author: P("y"), at: "2026-12-16T00:02:00Z", text: "멀리 답", files: [], replyTo: "zz", replyPreview: null },
   ])
   assert.equal(out[0].createdAt, "2026-12-16T00:00:00Z")
   assert.deepEqual(out[0].files, [{ id: "f", name: "a.pdf", path: "/api/files/f/raw", mimeType: "application/octet-stream", size: 0 }])
