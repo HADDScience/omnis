@@ -160,6 +160,8 @@ interface MessageListProps {
   collectLine?: (messageId: string) => React.ReactNode
   /** 스켈레톤 자리에서 처음 그린다 — 같은 자리에서 120ms 에 걸쳐 나타난다(틀은 그대로, 글 칸만 바뀐다) */
   fadeIn?: boolean
+  /** 「오늘」 날짜 줄 바로 아래에 끼울 것(메신저 방의 오늘 아침 입구). 없으면 날짜 줄만 */
+  afterToday?: React.ReactNode
 }
 
 export function MessageList({
@@ -188,6 +190,7 @@ export function MessageList({
   collectMark,
   collectLine,
   fadeIn = false,
+  afterToday,
 }: MessageListProps) {
   const scrollRef = useRef<HTMLDivElement>(null)
   // 수집 점은 한 자리에만 그린다 — 폰 메신저는 말풍선 옆 칸, 그 밖은 시각 줄. 두 곳에 그리면 카드가 둘 열린다
@@ -458,7 +461,16 @@ export function MessageList({
               nextTaskId: all[i + 1]?.task?.id ?? null,
             })),
           ).map((row) => {
-            if (row.type === "day") return <DayDivider key={row.key} label={row.label} pillOnPhone />
+            if (row.type === "day") {
+              if (afterToday && row.label === "오늘")
+                return (
+                  <div key={row.key}>
+                    <DayDivider label={row.label} pillOnPhone />
+                    {afterToday}
+                  </div>
+                )
+              return <DayDivider key={row.key} label={row.label} pillOnPhone />
+            }
             const msg = row.message
             const isMe = msg.author.id === currentUserId || msg.author.id === "me"
             // 사진 묶음 — 연달아 보낸 사진 글 여럿을 한 말풍선으로(lib/photo-album.ts). 고르기 · 지우기 · 찾아가기는 묶인 글 전부

@@ -39,6 +39,8 @@ const AREAS = [
   [/^app\/\(auth\)\/|^app\/(sso)\/|^app\/api\/(auth|sso|users|account)\//, ["@auth"]],
   [/^components\/onboarding\/|^app\/api\/onboarding\//, ["@onboarding"]],
   [/^app\/api\/search\//, ["@chat"]],
+  // 오늘 아침 시트(입구 카드는 채팅 목록 · 방 대화에 끼인다)
+  [/^(components|lib)\/today-sheet\/|^app\/api\/today-sheet\//, ["@chat"]],
   // 채용 지원서함(HR 1단계)
   [/^app\/\(main\)\/hr\/|^components\/hr\/|^app\/api\/(hr|website\/applications)\/|^lib\/hr\//, ["@hr"]],
 ]

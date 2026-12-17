@@ -14,6 +14,7 @@ import { UnreadElsewhereProvider } from "./room-back-link"
 import { rememberedRoom } from "@/lib/chat-entry"
 import { isFastRoom } from "@/lib/room-snapshot"
 import type { RoomListItem } from "@/lib/chat-rooms"
+import { TodaySheetProvider } from "@/components/today-sheet/today-sheet-context"
 
 export { useChatUserId, useRoomListReload, useRoomSurfaceReady, useStartRoomEntry } from "./messenger-context"
 
@@ -33,7 +34,7 @@ export { useChatUserId, useRoomListReload, useRoomSurfaceReady, useStartRoomEntr
  * 폰의 제목 줄(「채팅」)은 목록(RoomList)이 그린다(2026-11-05). PC 는 제목줄을 두지 않는다(2026-10-29 작업지시자). 다만 PC 의 떠 있는 nav 는 화면 위 가운데에 겹쳐 뜨므로
  * (--nav-offset-top 이 PC 에서 0) 그 높이만큼은 위를 비운다 — 안 비우면 nav 가 목록 칩 줄과 대화 머리를 덮는다.
  */
-export function MessengerShell({ children, userId, mail = false }: { children: ReactNode; userId: string; mail?: boolean }) {
+export function MessengerShell({ children, userId, mail = false, today = false }: { children: ReactNode; userId: string; mail?: boolean; today?: boolean }) {
   const pathname = usePathname()
   const [version, setVersion] = useState(0)
   const reload = useCallback(() => setVersion((v) => v + 1), [])
@@ -77,6 +78,7 @@ export function MessengerShell({ children, userId, mail = false }: { children: R
     <RoomSurfaceReady.Provider value={surfaceReady}>
     <OpenClientRoom.Provider value={openClientRoom}>
     <UnreadElsewhereProvider>
+    <TodaySheetProvider enabled={today} me={userId}>
       <div data-messenger data-chat-at-list={atList ? "" : undefined} data-chat-in-room={atList ? undefined : ""} className="flex h-full min-h-0 flex-col md:pt-12">
         <div className="flex min-h-0 flex-1">
           <aside
@@ -106,6 +108,7 @@ export function MessengerShell({ children, userId, mail = false }: { children: R
           </section>
         </div>
       </div>
+    </TodaySheetProvider>
     </UnreadElsewhereProvider>
     </OpenClientRoom.Provider>
     </RoomSurfaceReady.Provider>

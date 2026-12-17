@@ -97,6 +97,7 @@ import { SwipeRow, type SwipeSide } from "./swipe-row"
 import { AuthorAvatar } from "@/components/chat/message-parts"
 import { useOpenClientRoom, usePanelNav, useStartRoomEntry } from "./messenger-context"
 import { roomHref } from "@/lib/panel-chat-rules"
+import { TodayEntry } from "@/components/today-sheet/today-entry"
 import { isFastRoom, syncSnapshots } from "@/lib/room-snapshot"
 import { noteRoomTap } from "@/lib/ui-metrics/client"
 
@@ -526,6 +527,8 @@ export function RoomList({ version, userId, mailSwitch = false }: { version: num
             </p>
           )}
 
+          {/* 오늘 아침 입구 — 찾는 중에는 숨긴다. 스위치가 꺼져 있으면 아무것도 그리지 않는다 */}
+          {!searching && <TodayEntry where="list" />}
           <div className="flex flex-col gap-0.5">
             {loading ? (
               <RowSkeletons count={6} />
