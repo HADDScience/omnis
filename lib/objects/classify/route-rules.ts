@@ -5,6 +5,8 @@
 //       업무 조각은 Jev 업무 고르기(임베딩 후보 5 + 새 업무 N + 업무 아님 X) · 지식 조각은 Jev 유형 고르기.
 // 고르기는 모두 Jev(생성형은 없는 값을 지어낼 수 있다). Gemini 는 나누기에만 쓰고, 나눈 결과는 코드가 원문과 대조한다.
 
+import { dateLine } from "./route-date"
+
 export type RouteMode = "off" | "dry" | "on"
 
 /** OMNIS_ROUTE — off(기본) · dry(기록만) · on(연결 · 제안). 모르는 값은 off */
@@ -53,6 +55,16 @@ export const ROUTE = {
   openDays: 7,
   /** 업무 상태 한 줄을 만들 때 보는 마지막 글 수 */
   stateLook: 5,
+  /**
+   * 새 업무 제안 줄이기(12/17) — 새 업무로 가기 전에 질의와 가장 가까운 것의 코사인 유사도를 본다.
+   * 같은 사람 · 같은 날(KST) 제안이 sameDayAt 이상이면 그 제안에 합치고, 실제 업무가 dupTaskAt · 다른 제안이 dupProposalAt 이상이면 묻기로 돌린다.
+   * 값은 434글 시뮬레이션 점수 분포로 정했다(date-and-proposals.md 4절)
+   */
+  sameDayAt: 0.7,
+  dupTaskAt: 0.7,
+  dupProposalAt: 0.7,
+  /** 받아들이지 않은 제안을 몇 일 동안 비교 대상으로 두나 */
+  proposalDays: 7,
 } as const
 
 // ─── 0) 조각 나누기 ───
@@ -150,7 +162,7 @@ export interface JevAsk {
 /** 실험(exp.py) 문구 그대로. 선택지 키는 Y · N — 숫자 "0" 은 JS 객체에서 맨 앞으로 정렬되는 함정이 있다(#373) */
 export const WORK_Q: JevAsk = {
   instructions:
-    "The state holds one piece of a message from a Korean company's internal team chat ('piece'), the earlier messages in the same room ('context') and, if the message was split, the rest of the same message ('same_message'). Judge only the piece; use the rest as context. Pick exactly one option.",
+    "The state holds one piece of a message from a Korean company's internal team chat ('piece'), the earlier messages in the same room ('context'), when it was posted with relative day words resolved to dates ('date', Korea time) and, if the message was split, the rest of the same message ('same_message'). Judge only the piece; use the rest as context. Pick exactly one option.",
   criteria: {
     Y: "Yes: the piece is about the company's work — a task, request, report, schedule, document, customer, product, experiment, application, payment or other job matter. A short reply or confirmation counts if, read with the context, it is about such work.",
     N: "No: small talk, greetings, thanks, congratulations, meals, commuting, jokes, emoji-like reactions or personal matters, with no work content.",
@@ -172,8 +184,10 @@ export interface Line {
 const lineOf = (m: Line, max = 300) => `${m.author}: ${m.content.replace(/\s+/g, " ").slice(0, max)}`
 
 /** 조각 판정 state — context(같은 방 직전 글) · piece · same_message(나눈 경우 같은 글의 다른 조각) */
-export function pieceState(author: string, pieces: readonly Piece[], k: number, context: readonly Line[]): Record<string, string> {
-  const st: Record<string, string> = { context: context.length ? context.map((m) => lineOf(m, 150)).join("\n") : "(없음)", piece: `${author}: ${pieces[k].from === "media" ? `[첨부 ${pieces[k].mediaKind ?? ""}] ` : ""}${pieces[k].text}` }
+export function pieceState(author: string, pieces: readonly Piece[], k: number, context: readonly Line[], at?: Date): Record<string, string> {
+  const st: Record<string, string> = {
+    // 글 시각(KST) · 조각 안 상대 날짜를 푼 것 — 「내일 저녁」 이 어느 날인지(저녁 사례 9-3, 12/17)
+    ...(at ? { date: dateLine(at, pieces[k].text) } : {}), context: context.length ? context.map((m) => lineOf(m, 150)).join("\n") : "(없음)", piece: `${author}: ${pieces[k].from === "media" ? `[첨부 ${pieces[k].mediaKind ?? ""}] ` : ""}${pieces[k].text}` }
   if (pieces.length > 1) st.same_message = pieces.filter((_, j) => j !== k).map((p) => p.text.replace(/\s+/g, " ").slice(0, 200)).join(" / ")
   return st
 }
@@ -183,6 +197,11 @@ export const classOf = (work: string | null, know: string | null): PieceClass =>
   work === "Y" && know === "Y" ? "both" : work === "Y" ? "work" : know === "Y" ? "knowledge" : "chat"
 
 // ─── 2-1) 업무 고르기 ───
+
+/** 후보 검색 질의 — 12/3 실험(rank.json) 모양(직전 글 3개 + 이 조각) 앞에 글 시각 · 풀어 쓴 상대 날짜 한 줄 */
+export function retrieveQuery(author: string, piece: string, context: readonly Line[], at: Date): string {
+  return [`(글 시각) ${dateLine(at, piece)}`, ...context.map((m) => `(앞 글) ${m.author}: ${m.content.slice(0, 150)}`), `(이 글) ${author}: ${piece.slice(0, 400)}`].join("\n")
+}
 
 export interface TaskCard {
   id: string
@@ -207,7 +226,7 @@ export function taskText(t: TaskCard): string {
 }
 
 export const PICK_INSTRUCTIONS =
-  "The state holds one piece of a message from a Korean company's internal team chat that is about work ('piece'), with earlier messages in the same room ('context'). Decide which candidate work task the piece is about. Choose N only if the piece is about work that none of the candidates covers (a new task); choose X if, read with the context, the piece is not about work after all."
+  "The state holds one piece of a message from a Korean company's internal team chat that is about work ('piece'), with earlier messages in the same room ('context') and when it was posted with relative day words resolved to dates ('date', Korea time). Decide which candidate work task the piece is about. Choose N only if the piece is about work that none of the candidates covers (a new task); choose X if, read with the context, the piece is not about work after all."
 export const NEW_TASK = "A new task: the piece is about work, but none of the candidate tasks covers it."
 export const NOT_WORK = "Not about work: small talk, greetings, thanks, meals, commuting or personal matters."
 
@@ -244,11 +263,63 @@ export function parsePick(choice: string, order: readonly string[]): Pick | null
 }
 
 /** 판정 → 행동(설계 §3). on 이어도 확률이 문턱 아래면 묻기 */
-export type TaskAction = "link" | "ask" | "propose_task" | "none"
+export type TaskAction = "link" | "ask" | "propose_task" | "join_proposal" | "none"
 export function taskAction(pick: Pick | null, p: number | null): TaskAction {
   if (!pick || pick.kind === "none") return "none"
   if (pick.kind === "new") return "propose_task"
   return (p ?? 0) >= ROUTE.linkAt ? "link" : "ask"
+}
+
+// ─── 새 업무 제안 줄이기 (12/17) ───
+
+/** 새 업무로 가기 전 가장 가까운 것 — task(실제 업무) · proposal(다른 사람이나 다른 날의 받아들이지 않은 제안) · same(같은 사람 · 같은 날 제안) */
+export interface DupHit {
+  kind: "task" | "proposal" | "same"
+  id: string
+  score: number
+}
+export interface DupNear {
+  task: DupHit | null
+  proposal: DupHit | null
+  same: DupHit | null
+}
+export interface DupAt {
+  sameDayAt: number
+  dupTaskAt: number
+  dupProposalAt: number
+}
+
+/**
+ * 가장 가까운 셋을 고른다 — 실제 업무 점수(임베딩 상위, 제안 id 는 뺀 것)와 제안마다 점수. 같은 날은 KST 날짜로 본다
+ */
+export function nearest(
+  tasks: readonly { taskId: string; score: number }[],
+  proposals: readonly { ref: string; authorId: string; day: string; score: number }[],
+  me: { authorId: string; day: string },
+): DupNear {
+  const top = <T extends { score: number }>(xs: readonly T[]) => xs.reduce<T | null>((a, b) => (!a || b.score > a.score ? b : a), null)
+  const t = top(tasks)
+  const same = top(proposals.filter((p) => p.authorId === me.authorId && p.day === me.day))
+  const other = top(proposals.filter((p) => !(p.authorId === me.authorId && p.day === me.day)))
+  return {
+    task: t ? { kind: "task", id: t.taskId, score: t.score } : null,
+    proposal: other ? { kind: "proposal", id: other.ref, score: other.score } : null,
+    same: same ? { kind: "same", id: same.ref, score: same.score } : null,
+  }
+}
+
+/** 새 업무 대신 무엇으로 — 같은 날 제안에 합치기가 먼저, 그다음 실제 업무 · 다른 제안 중 문턱을 넘은 더 가까운 쪽으로 묻기. 없으면 null(새 업무 제안 그대로) */
+export function dedupNew(near: DupNear, at: DupAt = ROUTE): { action: "join_proposal" | "ask"; hit: DupHit } | null {
+  if (near.same && near.same.score >= at.sameDayAt) return { action: "join_proposal", hit: near.same }
+  const over = [near.task && near.task.score >= at.dupTaskAt ? near.task : null, near.proposal && near.proposal.score >= at.dupProposalAt ? near.proposal : null].filter((x): x is DupHit => !!x)
+  if (!over.length) return null
+  return { action: "ask", hit: over.reduce((a, b) => (b.score > a.score ? b : a)) }
+}
+
+/** 받아들이지 않은 제안의 색인 문서 — 가상 업무와 같은 꼴(이름 「(새 업무 제안) 앞 40자」 · 할 일 · 첫 글 300자) */
+export function proposalDoc(author: string, text: string): string {
+  const flat = text.replace(/\s+/g, " ").trim()
+  return `[업무] (새 업무 제안) ${flat.slice(0, 40)}\n상태: 할 일\n첫 글: ${author}: ${flat.slice(0, 300)}`
 }
 
 // ─── 업무 상태 한 줄 · 열린 질문 (규칙만, 생성형 요약 없음) ───
@@ -423,6 +494,9 @@ export interface PieceLog {
     action: TaskAction
     /** 상태 한 줄을 넣었나 */
     state: boolean
+    /** 새 업무로 가기 전 가장 가까운 것(실제 업무 · 다른 제안 · 같은 날 제안)과, 그래서 바꾼 행동의 근거 */
+    near?: DupNear
+    dup?: DupHit
   }
   kind?: { choice: string | null; p: number | null; outcome?: string }
   error?: string

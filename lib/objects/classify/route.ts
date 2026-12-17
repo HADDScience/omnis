@@ -20,11 +20,12 @@ import { OBJECT_TYPES } from "@/lib/objects"
 import { gatewayJevMany, JevError, JEV_MODEL, type JevManyCall } from "../collect/jev"
 import { classifyConfig } from "./config"
 import { sourceWhere } from "./source"
+import { kstDate } from "./route-date"
 import { CLASSIFY_ENTITY, CLASSIFY_RUN_ACTION } from "./source"
 import {
   addressBook, askedTasks, bodyOf, classOf, kindAsk, mergeCandidates, KNOW_Q, mediaPieces, needsSplit, openForceOn, openQuestionFor, parsePick, parseSplit, pickAsk, pieceState,
-  ROUTE, routeMode, routeSplitOn, routeStateMode, routeTitle, splitPrompt, stateLine, stateLineOn, taskAction, WORK_Q,
-  type AskedMsg, type Line, type Person, type Piece, type PieceLog, type RouteMode, type TaskCard,
+  retrieveQuery, ROUTE, dedupNew, nearest, proposalDoc, routeMode, routeSplitOn, routeStateMode, routeTitle, splitPrompt, stateLine, stateLineOn, taskAction, WORK_Q,
+  type AskedMsg, type DupAt, type Line, type Person, type Piece, type PieceLog, type RouteMode, type TaskCard,
 } from "./route-rules"
 
 type Db = PrismaClient | Prisma.TransactionClient
@@ -51,6 +52,20 @@ export interface RouteDeps {
   routePeople?: { ids: string[]; all: boolean }
   /** 후보 수 바꾸기 — 시험 · 건식 비교용. 기본은 ROUTE */
   retrieve?: { top?: number; askedExtra?: number; roomExtra?: number }
+  /** 받아들이지 않은 새 업무 제안(그 시점 앞 proposalDays 안) — 기본은 route 실행 기록에서 읽는다. 시험 · 시뮬레이션이 바꾼다 */
+  proposals?: (at: Date) => Promise<PendingProposal[]>
+  /** 새 업무 제안 줄이기 문턱 — 건식 비교용. 기본은 ROUTE */
+  dedup?: Partial<DupAt>
+  /** 제안 색인 문서 임베딩 */
+  embedDocs?: (texts: string[]) => Promise<number[][]>
+}
+
+/** 받아들이지 않은 새 업무 제안 하나 — ref 는 「글 id:조각 시작」 */
+export interface PendingProposal {
+  ref: string
+  authorId: string
+  at: Date
+  vec: number[]
 }
 
 export interface RouteOut {
@@ -89,6 +104,18 @@ const geminiSplit =
   }
 
 const geminiEmbed = async (text: string) => (await embedTexts([text], "RETRIEVAL_QUERY"))[0]
+const geminiEmbedDocs = (texts: string[]) => embedTexts(texts, "RETRIEVAL_DOCUMENT")
+const cosine = (a: readonly number[], b: readonly number[]) => {
+  let s = 0
+  let x = 0
+  let y = 0
+  for (let i = 0; i < a.length; i++) {
+    s += a[i] * b[i]
+    x += a[i] * a[i]
+    y += b[i] * b[i]
+  }
+  return x && y ? Math.round((s / Math.sqrt(x * y)) * 10000) / 10000 : 0
+}
 
 /** 글 하나 분류 — 오류를 던지지 않게 부르는 쪽이 catch 한다(입구 A). 같은 글은 한 번만(실행 기록 id 가 잠금) */
 export async function routeMessage(messageId: string, deps: RouteDeps = {}): Promise<RouteOut> {
@@ -178,6 +205,10 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
   let around: { asked: string[]; room: string[] } | null = null
   const logs: PieceLog[] = []
   const links: { taskId: string; primary: boolean; piece: Piece; p: number | null }[] = []
+  const dupAt: DupAt = { sameDayAt: deps.dedup?.sameDayAt ?? ROUTE.sameDayAt, dupTaskAt: deps.dedup?.dupTaskAt ?? ROUTE.dupTaskAt, dupProposalAt: deps.dedup?.dupProposalAt ?? ROUTE.dupProposalAt }
+  // 받아들이지 않은 제안 — 새 업무로 갈 조각이 처음 나올 때 한 번 읽고, 이 글에서 새로 낸 제안을 뒤에 더한다
+  let pending: PendingProposal[] | null = null
+  const myDay = kstDate(msg.createdAt)
   // record 로 고른 조각 글(첨부 설명 포함) — 값 채우기는 글 본문이 아니라 이것을 읽는다(사진만 있는 글도 record 로 갈 수 있게)
   const recordTexts: string[] = []
 
@@ -185,7 +216,7 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
     const pc = pieces[k]
     const log: PieceLog = { from: pc.from, start: pc.start, end: pc.end, class: "error" }
     logs.push(log)
-    const state = pieceState(author, pieces, k, context)
+    const state = pieceState(author, pieces, k, context, msg.createdAt)
     // ─── 1) 업무 · 지식 ───
     let a
     try {
@@ -204,8 +235,7 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
     if (log.class === "work" || log.class === "both") {
       try {
         pool ??= await candidatePool(db, msg.createdAt)
-        // 질의는 12/3 실험(rank.json)과 같은 모양 — 직전 글 3개 + 이 조각
-        const vec = await (deps.embed ?? geminiEmbed)([...context.map((m) => `(앞 글) ${m.author}: ${m.content.slice(0, 150)}`), `(이 글) ${author}: ${pc.text.slice(0, 400)}`].join("\n"))
+        const vec = await (deps.embed ?? geminiEmbed)(retrieveQuery(author, pc.text, context, msg.createdAt))
         const ranked = await rankTasks(db, vec, pool, rt.top)
         if (!around) {
           await loadBook()
@@ -227,7 +257,7 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
         } else {
           const cards = await taskCards(db, ids, msg.createdAt, stateLineOn(stateMode) ? { people, book } : null)
           const { ask, order } = pickAsk(cards, msg.id)
-          const r = await jev({ state: { context: state.context, piece: state.piece }, questions: { task: ask } })
+          const r = await jev({ state: { date: state.date, context: state.context, piece: state.piece }, questions: { task: ask } })
           const choice = r.answers.task.choice
           const pick = parsePick(choice, order)
           const p = r.answers.task.probabilities[choice] ?? null
@@ -243,6 +273,26 @@ export async function routeMessage(messageId: string, deps: RouteDeps = {}): Pro
           if (action === "link" && pick?.kind === "task") links.push({ taskId: pick.taskId, primary: false, piece: pc, p })
           // 고른 업무 쪽 확률이 낮은데 업무가 아니라고 본 것(X)은 잡담처럼 둔다
           if (pick?.kind === "none") log.class = log.class === "both" ? "knowledge" : "chat"
+        }
+        // ─── 2-1b) 새 업무 제안 줄이기 — 실제 업무 · 받아들이지 않은 제안과 견준다 ───
+        if (log.task?.action === "propose_task") {
+          pending ??= await (deps.proposals ?? ((at: Date) => pendingProposals(db, at, deps.embedDocs ?? geminiEmbedDocs)))(msg.createdAt)
+          const refs = new Set(pending.map((p) => p.ref))
+          const near = nearest(
+            ranked.filter((r) => !refs.has(r.taskId)),
+            pending.map((p) => ({ ref: p.ref, authorId: p.authorId, day: kstDate(p.at), score: cosine(vec, p.vec) })),
+            { authorId: msg.authorId, day: myDay },
+          )
+          log.task.near = near
+          const d = dedupNew(near, dupAt)
+          if (d) {
+            log.task.action = d.action
+            log.task.dup = d.hit
+          } else {
+            // 이 글의 뒤 조각이 같은 제안에 합쳐질 수 있게
+            const [pv] = await (deps.embedDocs ?? geminiEmbedDocs)([proposalDoc(author, pc.text)])
+            if (pv) pending.push({ ref: `${msg.id}:${pc.start ?? "m"}`, authorId: msg.authorId, at: msg.createdAt, vec: pv })
+          }
         }
       } catch (err) {
         log.error = err instanceof JevError ? err.message : `업무 고르기 실패: ${err instanceof Error ? err.message.slice(0, 80) : "오류"}`
@@ -426,6 +476,43 @@ async function aroundOf(db: Db, msg: { id: string; roomId: string; authorId: str
     asked: askedTasks(msg.authorId, asked, mine.map((m) => ({ taskId: m.taskId, replyToId: m.replyToId, at: m.createdAt })), at, book),
     room: [...new Set(recent.map((m) => m.taskId!))],
   }
+}
+
+/** 제안 색인 벡터 — 프로세스 안에서만 기억한다(같은 제안을 글마다 다시 임베딩하지 않게) */
+const proposalVecs = new Map<string, number[]>()
+
+/**
+ * 받아들이지 않은 새 업무 제안 — route 실행 기록(그 시점 앞 proposalDays 안 글)에서 propose_task 로 끝난 조각.
+ * 그 글에 이미 업무가 붙었으면(사람이 업무를 만들었거나 이었다) 받아들인 것으로 보고 뺀다
+ */
+async function pendingProposals(db: Db, at: Date, embedDocs: (texts: string[]) => Promise<number[][]>): Promise<PendingProposal[]> {
+  const since = new Date(at.getTime() - ROUTE.proposalDays * DAY_MS)
+  const logs = await db.activityLog.findMany({
+    where: { action: CLASSIFY_RUN_ACTION, entity: CLASSIFY_ENTITY, id: { startsWith: "route-" }, createdAt: { gte: since } },
+    select: { metadata: true },
+    take: 2000,
+  })
+  const wanted = new Map<string, { start: number | null; end: number | null }[]>()
+  for (const l of logs) {
+    const md = l.metadata as { messageId?: string; pieces?: PieceLog[] } | null
+    const ps = (md?.pieces ?? []).filter((p) => p.task?.action === "propose_task" && p.from === "body")
+    if (md?.messageId && ps.length) wanted.set(md.messageId, ps.map((p) => ({ start: p.start, end: p.end })))
+  }
+  if (!wanted.size) return []
+  const msgs = await db.chatMessage.findMany({
+    where: { id: { in: [...wanted.keys()] }, createdAt: { gte: since, lt: at }, deletedAt: null, taskId: null, taskLinks: { none: { removedAt: null } } },
+    select: { id: true, authorId: true, createdAt: true, content: true, author: { select: { name: true } }, externalSpeaker: { select: { name: true } } },
+  })
+  const items = msgs.flatMap((m) =>
+    wanted.get(m.id)!.map((p) => ({ ref: `${m.id}:${p.start ?? "m"}`, authorId: m.authorId, at: m.createdAt, doc: proposalDoc(m.externalSpeaker?.name ?? m.author.name, bodyOf(m.content).slice(p.start ?? 0, p.end ?? undefined)) })),
+  )
+  const miss = items.filter((i) => !proposalVecs.has(i.ref))
+  for (let i = 0; i < miss.length; i += 50) {
+    const chunk = miss.slice(i, i + 50)
+    const vecs = await embedDocs(chunk.map((c) => c.doc))
+    chunk.forEach((c, j) => vecs[j] && proposalVecs.set(c.ref, vecs[j]))
+  }
+  return items.flatMap((i) => (proposalVecs.has(i.ref) ? [{ ref: i.ref, authorId: i.authorId, at: i.at, vec: proposalVecs.get(i.ref)! }] : []))
 }
 
 /** 업무 임베딩(EmbeddingChunk TASK)과 질의의 코사인 유사도 상위 n — 업무에 조각이 여럿이면 가장 가까운 것 */

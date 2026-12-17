@@ -5,6 +5,7 @@ import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { embedTexts } from "@/lib/ai"
 import { migrateContent, type Section } from "@/lib/omnis-types"
 import { TASK_STATUS_LABELS } from "@/lib/constants"
+import { flag } from "@/lib/flags"
 import { caseKey, listCases, listProgressFor, parseCaseKey } from "@/lib/ip-data"
 
 // ─── 임베딩 동기화 & 벡터 검색 ───────────────────────────
@@ -124,6 +125,10 @@ async function buildTaskChunks(taskId: string): Promise<RawChunk[] | null> {
   if (task.checklists.length > 0) {
     parts.push(`체크리스트: ${task.checklists.map((c) => c.name).join(", ")}`)
   }
+  if ((await flag("TASK_EMBED_FIRST").catch(() => "off")) === "on") {
+    const first = await firstMessageOf(taskId)
+    if (first) parts.push(taskFirstLine(first.author, first.content))
+  }
 
   return [
     {
@@ -131,6 +136,30 @@ async function buildTaskChunks(taskId: string): Promise<RawChunk[] | null> {
       content: `[업무] ${task.name}\n${parts.join("\n")}`,
     },
   ]
+}
+
+/** 업무 색인의 첫 글 줄 — 글자 수 */
+export const TASK_FIRST_CHARS = 300
+const SYSTEM_LIKE = /^__/
+
+/** 「첫 글: 이름: 본문 앞 300자」 — 건식 시뮬레이션도 같은 꼴을 쓴다 */
+export function taskFirstLine(author: string, content: string): string {
+  return `첫 글: ${author}: ${content.replace(/\s+/g, " ").trim().slice(0, TASK_FIRST_CHARS)}`
+}
+
+/**
+ * 그 업무의 첫 글 — 전사방 글만(업무 색인은 전원이 검색한다. 단톡 · 1:1 글이 새지 않게), 지우지 않은 보통 글 · 시스템 표식 빼고.
+ * 주 연결(taskId)과 route 연결(ChatMessageTask) 둘 다 본다
+ */
+async function firstMessageOf(taskId: string): Promise<{ author: string; content: string } | null> {
+  const rows = await prisma.chatMessage.findMany({
+    where: { ...PUBLIC_MESSAGE_WHERE, kind: "NORMAL", deletedAt: null, OR: [{ taskId }, { taskLinks: { some: { taskId, removedAt: null } } }] },
+    orderBy: { createdAt: "asc" },
+    take: 5,
+    select: { content: true, author: { select: { name: true } }, externalSpeaker: { select: { name: true } } },
+  })
+  const m = rows.find((r) => r.content.trim() && !SYSTEM_LIKE.test(r.content.trim()))
+  return m ? { author: m.externalSpeaker?.name ?? m.author.name, content: m.content } : null
 }
 
 async function buildWeeklyReportChunks(
