@@ -16,6 +16,14 @@ export function albumRows(n: number): number[] {
   return [...Array(left / 3).fill(3), ...rows]
 }
 
+/** 묶음 격자에 그리는 칸 수 상한 — 넘치면 마지막 칸에 「+N」(남은 장수). 뷰어로는 전부 넘겨 본다 */
+export const ALBUM_TILES_MAX = 9
+
+/** n 장 묶음 — 그릴 칸 수와 마지막 칸에 겹칠 남은 장수 */
+export function albumTiles(n: number, max = ALBUM_TILES_MAX): { shown: number; more: number } {
+  return n > max ? { shown: max, more: n - max } : { shown: Math.max(0, n), more: 0 }
+}
+
 /** 각주 토큰 — [1] · [1, 2] · [7-9]. components/omnis/omnis-ask.tsx 의 CITE_TOKEN 과 같은 모양 */
 const CITE = /\[(\d+(?:\s*[,，~–-]\s*\d+)*)\]/g
 
@@ -52,10 +60,14 @@ export function albumPhotos<T extends { source: string }>(answer: string, source
 
 // ─── 채팅 사진 묶음 ───
 import { safeInlineType } from "./file-serving"
-import { isLargeUpload } from "./large-upload/rules"
+import { THUMB_MAX_INPUT_BYTES } from "./thumb"
 
-/** 말풍선에서 사진으로 그리는 첨부 — 그 자리에서 열리는 이미지 형식이고 큰 첨부가 아닌 것(큰 사진은 파일 카드). components/chat/message-list.tsx 와 뷰어가 같이 쓴다 */
-export const isChatAlbumImage = (f: AlbumFile) => !!safeInlineType(f.mimeType)?.startsWith("image/") && !isLargeUpload(f.size)
+/**
+ * 말풍선에서 사진으로 그리는 첨부 — 그 자리에서 열리는 이미지 형식이고 미리보기를 만들 수 있는 크기(20MB)까지.
+ * 4MB 넘는 사진은 R2 로 바로 올라가지만 미리보기는 서버가 같은 문(/thumb)으로 만든다 — 예전에는 큰 첨부라 파일 카드로 보였다(2026-12-17).
+ * 더 큰 사진은 원본을 말풍선에 부르지 않게 파일 카드. components/chat/message-list.tsx 와 뷰어가 같이 쓴다
+ */
+export const isChatAlbumImage = (f: AlbumFile) => !!safeInlineType(f.mimeType)?.startsWith("image/") && f.size <= THUMB_MAX_INPUT_BYTES
 
 // 채팅방은 고른 사진을 한 장씩 따로 보낸다(올리기 · 다시 보내기가 사진마다 따로 돈다, components/chat/chat-panel.tsx sendFilesNow).
 // 화면에서는 같은 사람이 짧은 간격으로 연달아 보낸 「사진만 있는 글」 을 카톡 「묶어 보내기」 처럼 한 덩어리 격자로 보인다.

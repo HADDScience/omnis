@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { ATTACH_MAX } from "@/lib/file-access"
+import { ALBUM_MAX, ATTACH_MAX } from "@/lib/file-access"
 
 // 채팅방 — 메신저 목록 · 옴니스 방 API 가 같은 규칙을 쓴다(브라우저에서도 불러온다, prisma 없음).
 // 계획: mydocs/plans/2026-10-28-omnis-messenger-agent.md
@@ -30,6 +30,12 @@ export const ChatClientIdSchema = z.string().uuid("잘못된 clientId 입니다"
 export const AttachFileIdsSchema = z
   .array(z.string().uuid("잘못된 파일 id 입니다"))
   .max(ATTACH_MAX, `파일은 한 번에 ${ATTACH_MAX}개까지 붙일 수 있어요`)
+  .refine((ids) => new Set(ids).size === ids.length, "같은 파일을 두 번 붙였어요")
+
+/** 사람 방 글의 첨부 — 사진 묶음이면 ALBUM_MAX 까지. 사진인지 · 몇 개까지인지는 서버가 DB 로 다시 본다(checkAttachable) */
+export const MessageFileIdsSchema = z
+  .array(z.string().uuid("잘못된 파일 id 입니다"))
+  .max(ALBUM_MAX, `사진은 한 번에 ${ALBUM_MAX}장까지 보낼 수 있어요`)
   .refine((ids) => new Set(ids).size === ids.length, "같은 파일을 두 번 붙였어요")
 
 /** 새 대화 — 첫 글과 함께 옴니스 1:1 방을 만든다(빈 방을 미리 만들지 않는다) */

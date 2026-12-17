@@ -250,7 +250,7 @@ export async function postPeopleMessage(
   const content = input.content.trim()
   const fileIds = input.fileIds ?? []
   if (fileIds.length) {
-    const found = await prisma.file.findMany({ where: { id: { in: fileIds } }, select: { id: true, privateToUserId: true, messageId: true, taskId: true } })
+    const found = await prisma.file.findMany({ where: { id: { in: fileIds } }, select: { id: true, privateToUserId: true, messageId: true, taskId: true, mimeType: true } })
     const check = checkAttachable(fileIds, found, me.id)
     if (!check.ok) return check
   }

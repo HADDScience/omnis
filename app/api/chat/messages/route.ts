@@ -10,7 +10,7 @@ import { scrubReplies } from "@/lib/access/where"
 import { loadPeopleRoom, postPeopleMessage } from "@/lib/chat-people"
 import { PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
 import { callOmnisFromRoom } from "@/lib/omnis-mention"
-import { AttachFileIdsSchema, ChatClientIdSchema } from "@/lib/schemas/chat-room"
+import { ChatClientIdSchema, MessageFileIdsSchema } from "@/lib/schemas/chat-room"
 import { decideClientId, isUniqueViolation } from "@/lib/chat-client-id"
 import { changedSince, FIRST_CHANGE_LOOKBACK_MS, newerThan, olderThan, parseCursor, pollSince } from "@/lib/chat-cursor"
 
@@ -210,7 +210,7 @@ export async function POST(req: NextRequest) {
     const room = await loadPeopleRoom(roomId, session.user.id)
     if (!room) return NextResponse.json({ error: "방을 찾을 수 없습니다" }, { status: 404 })
     // 첨부 — scope=private 로 올린 내 파일만(lib/file-access.ts). 붙은 뒤에는 이 방 참여자만 목록 · 내려받기로 본다
-    const files = AttachFileIdsSchema.optional().safeParse(fileIds ?? undefined)
+    const files = MessageFileIdsSchema.optional().safeParse(fileIds ?? undefined)
     if (!files.success) return NextResponse.json({ error: files.error.issues[0]?.message ?? "잘못된 첨부입니다" }, { status: 400 })
     if (typeof content !== "string" || content.trim().length > PEOPLE_MESSAGE_MAX) {
       return NextResponse.json({ error: `${PEOPLE_MESSAGE_MAX}자 이내로 입력해 주세요` }, { status: 400 })

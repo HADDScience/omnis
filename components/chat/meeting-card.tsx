@@ -4,8 +4,7 @@ import { useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Attachment01Icon, ClipboardPenIcon, Download04Icon } from "@hugeicons/core-free-icons"
 import { apiUrl } from "@/lib/base-path"
-import { safeInlineType } from "@/lib/file-serving"
-import { isLargeUpload } from "@/lib/large-upload/rules"
+import { isChatAlbumImage } from "@/lib/photo-album"
 import { MEETING_CARD_AGENDA_PREVIEW, type MeetingCard } from "@/lib/meeting-card"
 import { thumbSrcSet, thumbUrl } from "@/lib/thumb"
 import { usePhotoViewer } from "@/components/photo-viewer/context"
@@ -30,7 +29,7 @@ export function MeetingNoteCard({ meeting, files, messageId }: { meeting: Meetin
   const viewer = usePhotoViewer()
   const hidden = meeting.agenda.length - MEETING_CARD_AGENDA_PREVIEW
   const agenda = open || hidden <= 0 ? meeting.agenda : meeting.agenda.slice(0, MEETING_CARD_AGENDA_PREVIEW)
-  const isImage = (f: CardFile) => !!safeInlineType(f.mimeType)?.startsWith("image/") && !isLargeUpload(f.size)
+  const isImage = isChatAlbumImage
 
   return (
     <div
