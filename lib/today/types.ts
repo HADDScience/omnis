@@ -92,6 +92,8 @@ export type ConversationPage = {
     text: string
     files: { id: string; name: string; mime: string | null }[]
     replyTo: string | null
+    /** 답장 대상 미리보기(같은 방 · 지우지 않은 글, 글은 120자까지). 없거나 보일 수 없으면 null */
+    replyPreview: { id: string; author: Person; text: string } | null
   }[]
   before: string | null
   after: string | null
