@@ -58,11 +58,12 @@ export const ROUTE = {
   /**
    * 새 업무 제안 줄이기(12/17) — 새 업무로 가기 전에 질의와 가장 가까운 것의 코사인 유사도를 본다.
    * 같은 사람 · 같은 날(KST) 제안이 sameDayAt 이상이면 그 제안에 합치고, 실제 업무가 dupTaskAt · 다른 제안이 dupProposalAt 이상이면 묻기로 돌린다.
-   * 값은 434글 시뮬레이션 점수 분포로 정했다(date-and-proposals.md 4절)
+   * 값은 434글 시뮬레이션(12/17) 점수 분포와 구간별 짝을 읽어 정했다(date-and-proposals.md 4절). 0.74~0.77 은 다른 일인 짝이 대부분이었다.
+   * 업무 쪽은 묻기라 틀려도 사람이 고르므로 낮게, 제안끼리(같은 사람 · 같은 날 글쓴이 · 날짜 줄이 점수를 올린다)는 높게
    */
-  sameDayAt: 0.7,
-  dupTaskAt: 0.7,
-  dupProposalAt: 0.7,
+  sameDayAt: 0.8,
+  dupTaskAt: 0.775,
+  dupProposalAt: 0.8,
   /** 받아들이지 않은 제안을 몇 일 동안 비교 대상으로 두나 */
   proposalDays: 7,
 } as const
