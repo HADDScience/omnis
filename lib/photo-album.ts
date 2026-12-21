@@ -113,10 +113,13 @@ export function albumRuns<F extends AlbumFile, M extends AlbumMessage<F>>(
   for (const m of messages) {
     const run = runs.at(-1)
     const prev = run?.at(-1)
+    // 한 장짜리 글만 잇는다 — 여러 장을 한 글로 보낸 묶음(2026-12-17~)은 이미 한 덩어리라 앞뒤 글과 합치지 않는다
     const joins =
       !!prev &&
       isPhotoOnly(prev, isImage) &&
       isPhotoOnly(m, isImage) &&
+      prev.files!.length === 1 &&
+      m.files!.length === 1 &&
       authorKey(prev) === authorKey(m) &&
       (prev.task?.id ?? null) === (m.task?.id ?? null) &&
       sameLocalDay(prev.createdAt, m.createdAt) &&

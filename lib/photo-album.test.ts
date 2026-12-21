@@ -108,3 +108,9 @@ test("묶음 칸 — 9칸까지 그리고 넘치면 마지막 칸에 +N", () => 
   assert.deepEqual(albumTiles(12), { shown: 9, more: 3 })
   assert.deepEqual(albumRows(6), [3, 3])
 })
+
+test("한 글로 보낸 묶음은 앞뒤 사진 글과 합치지 않는다 — 한 장짜리 글끼리만 잇는다", () => {
+  const two = (id: string, sec: number) => ({ ...msg(id, "u1", sec), files: [jpg(`${id}1`), jpg(`${id}2`)] })
+  const list = [msg("a", "u1", 0), two("b", 5), msg("c", "u1", 10), msg("d", "u1", 12)]
+  assert.deepEqual(ids(albumRuns(list, isChatAlbumImage)), [["a"], ["b"], ["c", "d"]])
+})
