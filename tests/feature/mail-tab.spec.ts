@@ -616,6 +616,7 @@ test("PC 대체 경로 — 안내 창(Document PiP)이 없는 브라우저(Safar
   await page.goto("/mail")
   await page.waitForURL(/\/login\?callbackUrl=%2Fmail/, { timeout: 30_000 })
   await page.getByRole("textbox", { name: "이름" }).fill("팀장")
+  await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
   await page.getByRole("textbox", { name: "비밀번호" }).fill(DEMO_PASSWORD)
   await page.getByRole("button", { name: "로그인", exact: true }).click()
   await page.waitForURL(/\/mail$/, { timeout: 30_000 })

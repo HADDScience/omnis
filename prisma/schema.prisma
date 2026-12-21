@@ -33,6 +33,8 @@ model User {
   isTestAccount         Boolean   @default(false)
   /// 끝나는 날 — 이 시각부터 로그인 · 기존 세션 · MCP 토큰이 막힌다(기록은 남는다). 인턴 초대가 채운다. 비면 기한 없음
   accessUntil           DateTime?
+  /// 세션 세대 — 「다른 기기 모두 로그아웃」 이 1 올린다. 세션(JWT)의 세대가 이 값과 다르면 다음 요청에서 끊긴다(lib/session-epoch.ts)
+  sessionEpoch          Int       @default(0)
   createdAt             DateTime  @default(now())
 
   assignedTasks         TaskAssignee[]

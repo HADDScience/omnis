@@ -1,12 +1,13 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { signIn } from "next-auth/react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowRight02Icon,
+  Mail01Icon,
   MailAtSign01Icon,
   ShieldKeyIcon,
   WorkflowSquare08Icon,
@@ -17,9 +18,9 @@ import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/ui/password-input"
 import { Spinner } from "@/components/ui/spinner"
 import { DemoAccountsCard } from "@/components/layout/demo-accounts-card"
-import { SocialSignInButton, type SocialProvider } from "@/components/auth/social-buttons"
+import { SOCIAL_LABEL, SocialMark, SocialSignInButton, type SocialProvider } from "@/components/auth/social-buttons"
 import { apiUrl } from "@/lib/base-path"
-import { RETURN_PARAM, safeReturnPath } from "@/lib/login-return"
+import { RETURN_PARAM, passwordSetupPath, safeReturnPath } from "@/lib/login-return"
 import { loginFailMessage } from "@/lib/login-attempts"
 
 /**
@@ -52,51 +53,63 @@ function safeCallbackUrl(): string | null {
  *
  * 그러니 여기에 Omnis 로고나 Omnis 전용 문구를 다시 넣지 말 것. 제품 소개는 랜딩(/)의
  * 몫이다. 나중에 accounts 서브도메인이 생기면 이 화면이 그 주소로 간다.
+ *
+ * 주 경로는 회사(웍스) 메일 코드다(2026-12-21) — 이름 → 「회사 메일로 코드 받기」 → 6자리 → 로그인.
+ * 가끔 들어오는 사람은 아이디 · 비밀번호를 잊는다. 메일은 늘 보니 코드가 가장 덜 막힌다.
+ * 카카오 · 구글은 같은 화면에 두고, 비밀번호는 작은 「비밀번호로 로그인」 뒤로 뺐다.
+ *
+ * `?link=kakao|google` 은 연결 안 된 소셜로 들어온 길이다(lib/auth.ts signIn 콜백) — 「처음이시네요」.
+ * 같은 코드 경로로 본인을 확인하고, 맞으면 서버가 그 소셜을 이 계정에 잇는다(서명 쿠키, lib/social-link-pending.ts).
+ * 화면은 소셜 이름만 안다 — 소셜 이메일 · id 는 주소에도 화면에도 없다.
  */
 export default function LoginPage() {
   const router = useRouter()
+  // 주 경로는 코드, 비밀번호는 보조 — 주소는 바꾸지 않는다(새로고침하면 코드 화면)
+  const [mode, setMode] = useState<"code" | "password">("code")
   const [name, setName] = useState("")
   const [password, setPassword] = useState("")
   const [error, setError] = useState("")
   const [loading, setLoading] = useState(false)
   const [socials, setSocials] = useState<SocialProvider[]>([])
   const [social, setSocial] = useState<SocialProvider | null>(null)
-  // 로그인 코드(처음 로그인 · 비밀번호를 잊었을 때) — 웍스 메일로 받은 6자리로 들어와 새 비밀번호를 만든다(lib/login-code.ts)
-  const [codeOpen, setCodeOpen] = useState(false)
-  const [codeId, setCodeId] = useState("")
+  // 연결 안 된 소셜로 들어온 경우의 제공자(「처음이시네요」)
+  const [linking, setLinking] = useState<SocialProvider | null>(null)
   const [codeSent, setCodeSent] = useState("")
   const [code, setCode] = useState("")
-  const [codeError, setCodeError] = useState("")
   const [codeLoading, setCodeLoading] = useState(false)
+  const codeRef = useRef<HTMLInputElement>(null)
 
   async function requestCode() {
-    setCodeError("")
-    if (!codeId.trim()) return setCodeError("이름 또는 웍스 메일을 입력하세요.")
+    setError("")
+    if (!name.trim()) return setError("이름 또는 회사 이메일을 입력하세요.")
     setCodeLoading(true)
     const res = await fetch(apiUrl("/api/account/login-code"), {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ identifier: codeId }),
+      body: JSON.stringify({ identifier: name }),
     }).catch(() => null)
     setCodeLoading(false)
     const body = (await res?.json().catch(() => null)) as { message?: string; error?: string } | null
-    if (!res?.ok) return setCodeError(body?.error ?? "코드를 보내지 못했습니다. 잠시 뒤 다시 시도하세요.")
+    if (!res?.ok) return setError(body?.error ?? "코드를 보내지 못했습니다. 잠시 뒤 다시 시도하세요.")
+    setMode("code")
     setCodeSent(body?.message ?? "등록된 계정이면 웍스 메일로 코드를 보냈습니다")
+    setCode("")
+    window.setTimeout(() => codeRef.current?.focus(), 0)
   }
 
   async function loginWithCode(e: React.FormEvent) {
     e.preventDefault()
-    setCodeError("")
+    setError("")
     setCodeLoading(true)
-    const result = await signIn("login-code", { identifier: codeId, code, redirect: false })
+    const result = await signIn("login-code", { identifier: name, code, link: linking ? "1" : "", redirect: false })
     if (result?.error) {
       setCodeLoading(false)
-      return setCodeError(
+      return setError(
         result.code?.startsWith("locked") ? loginFailMessage(result.code) : "코드가 올바르지 않거나 만료됐습니다. 새 코드를 받아 다시 시도하세요."
       )
     }
-    // 새 비밀번호부터 만든다 — 건너뛸 수 없다
-    window.location.assign(apiUrl("/account/password"))
+    // 본인 비밀번호가 없는 사람만 비밀번호를 만들고, 있으면 그 화면이 곧바로 돌아갈 곳으로 넘긴다
+    window.location.assign(apiUrl(passwordSetupPath(safeCallbackUrl(), true)))
   }
 
   // 어떤 소셜이 켜져 있는지는 서버 설정이 정한다. 화면에 고정해 두면
@@ -110,14 +123,14 @@ export default function LoginPage() {
       .catch(() => setSocials([]))
   }, [])
 
-  // 연결되지 않은 소셜로 들어온 경우. 소셜만으로는 계정이 만들어지지 않는다.
+  // 연결되지 않은 소셜로 들어온 경우 — 「처음이시네요」(link=…). 서명 키가 없을 때만 예전처럼 notlinked 로 온다.
   // useSearchParams 를 쓰면 이 페이지가 정적 프리렌더를 못 하므로 효과 안에서 직접 읽는다.
   useEffect(() => {
     const url = new URL(window.location.href)
+    const link = url.searchParams.get("link")
+    if (link === "kakao" || link === "google") setLinking(link)
     if (url.searchParams.get("error") === "notlinked") {
-      setError(
-        "아직 이 계정에 연결되지 않은 소셜 로그인입니다. 이름·비밀번호로 로그인한 뒤 설정 → 소셜 로그인 연결에서 연결해 주세요."
-      )
+      setError("아직 옴니스 계정에 연결되지 않은 소셜 로그인입니다. 회사 메일 코드로 로그인해 주세요.")
       // 오류는 한 번만 보여준다. 주소에 남겨 두면 새로고침하거나
       // 자격 증명 로그인을 다시 시도할 때 소셜 로그인 오류가 되살아난다.
       url.searchParams.delete("error")
@@ -137,7 +150,7 @@ export default function LoginPage() {
     })
 
     if (result?.error) {
-      // 남은 횟수 · 잠금 시각은 서버가 code 에 싣는다(lib/login-attempts.ts)
+      // 남은 횟수 · 잠금 시각은 서버가 code 에 싣는다(lib/login-attempts.ts). 5번 잠금은 그대로다
       setError(loginFailMessage(result.code))
       setLoading(false)
       return
@@ -155,6 +168,9 @@ export default function LoginPage() {
     router.push("/chat")
     router.refresh()
   }
+
+  const LinkMark = linking ? SocialMark[linking] : null
+  const pwFailed = mode === "password" && !!error
 
   return (
     <main className="grid h-dvh min-h-0 overflow-y-auto bg-background text-foreground lg:grid-cols-[minmax(0,1.05fr)_minmax(420px,0.95fr)]">
@@ -204,8 +220,11 @@ export default function LoginPage() {
         </div>
       </aside>
 
-      <section className="flex min-h-full items-center justify-center bg-[linear-gradient(180deg,#ffffff_0%,#f8fafc_100%)] px-5 py-10 dark:bg-[linear-gradient(180deg,var(--background)_0%,#111111_100%)] sm:px-8">
-        <div className="w-full max-w-[420px]">
+      <section className="relative flex min-h-full items-center justify-center overflow-hidden bg-[linear-gradient(180deg,#f8fafc_0%,#eef2ff_100%)] px-5 py-10 dark:bg-[linear-gradient(180deg,var(--background)_0%,#111111_100%)] sm:px-8">
+        {/* 유리 카드 뒤에 비치는 빛 — 왼쪽 판(남색 · 보라)과 같은 색 */}
+        <div aria-hidden className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-indigo-400/25 blur-3xl dark:bg-indigo-500/15" />
+        <div aria-hidden className="pointer-events-none absolute -bottom-28 -left-20 h-80 w-80 rounded-full bg-cyan-300/25 blur-3xl dark:bg-cyan-400/10" />
+        <div className="relative w-full max-w-[420px]">
           <div className="mb-9 flex items-center justify-between">
             <Link href="/" className="flex items-center gap-2.5">
               <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-primary text-primary-foreground shadow-lg shadow-primary/20">
@@ -224,167 +243,223 @@ export default function LoginPage() {
             </Link>
           </div>
 
-          <div>
-            <p className="text-[12px] font-semibold uppercase text-primary">Welcome back</p>
-            <h1 className="mt-2 text-[30px] font-semibold leading-tight tracking-normal text-foreground">
-              HADD 계정으로 로그인
-            </h1>
-            <p className="mt-2 text-[13.5px] leading-6 text-muted-foreground">
-              사내 도구는 이 계정 하나를 함께 씁니다.
-            </p>
-          </div>
-
-          <form onSubmit={handleSubmit} className="mt-8 flex flex-col gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="name" className="text-[12.5px] font-semibold text-foreground">
-                이메일
-              </Label>
-              <div className="relative">
-                <HugeiconsIcon
-                  icon={MailAtSign01Icon}
-                  size={17}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
-                />
-                <Input
-                  id="name"
-                  type="text"
-                  aria-label="이름"
-                  autoComplete="username"
-                  placeholder="사내 이름 또는 회사 이메일"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                  className="h-12 rounded-lg border-border bg-white pl-10 pr-3 text-[14px] shadow-sm placeholder:text-muted-foreground/70 dark:bg-input/30"
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <Label htmlFor="password" className="text-[12.5px] font-semibold text-foreground">
-                  비밀번호
-                </Label>
-
-              </div>
-              <PasswordInput
-                id="password"
-                lockIcon
-                autoComplete="current-password"
-                placeholder="비밀번호"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                required
-                className="h-12 rounded-lg border-border bg-white text-[14px] shadow-sm placeholder:text-muted-foreground/70 dark:bg-input/30"
-              />
-            </div>
-
-            {error && (
-              <p
-                role="alert"
-                className="rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive"
-              >
-                {error}
-              </p>
-            )}
-
-            <Button
-              type="submit"
-              aria-label="로그인"
-              disabled={loading}
-              className="mt-1 h-12 w-full rounded-lg text-[14px] font-semibold shadow-lg shadow-primary/20"
-            >
-              {loading ? <Spinner className="h-4 w-4" /> : null}
-              <span>{loading ? "Signing in..." : "Sign in"}</span>
-              {!loading ? <HugeiconsIcon icon={ArrowRight02Icon} size={16} /> : null}
-            </Button>
-          </form>
-
-          <div className="mt-4">
-            <button
-              type="button"
-              aria-expanded={codeOpen}
-              onClick={() => {
-                setCodeOpen((v) => !v)
-                if (!codeId) setCodeId(name)
-              }}
-              className="touch-target text-[12.5px] font-medium text-primary underline-offset-4 hover:underline"
-            >
-              처음 로그인하시나요? · 비밀번호를 잊으셨나요?
-            </button>
-            {codeOpen && (
-              <form onSubmit={loginWithCode} aria-label="로그인 코드" className="mt-3 flex flex-col gap-3 rounded-lg border border-border bg-muted/30 p-4">
-                <p className="text-[12.5px] leading-5 text-muted-foreground">
-                  웍스 메일로 6자리 로그인 코드를 보내 드립니다. 코드로 들어오면 바로 새 비밀번호를 만듭니다.
+          <div className="rounded-2xl border border-white/70 bg-white/65 p-6 shadow-[0_24px_60px_-28px_rgba(30,41,99,0.35)] backdrop-blur-xl dark:border-white/10 dark:bg-white/[0.04] sm:p-7">
+            {linking && LinkMark ? (
+              <div>
+                <div className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-white/70 px-3 py-1.5 text-[11.5px] font-medium text-muted-foreground backdrop-blur dark:bg-white/5">
+                  <LinkMark className="size-[14px]" />
+                  {SOCIAL_LABEL[linking]}
+                </div>
+                <h1 className="mt-3 text-[28px] font-semibold leading-tight tracking-normal text-foreground">처음이시네요</h1>
+                <p className="mt-2 text-[13.5px] leading-6 text-muted-foreground">
+                  {SOCIAL_LABEL[linking]} 계정을 옴니스 계정에 연결합니다.
                 </p>
-                <Label htmlFor="code-identifier" className="text-[12.5px] font-semibold text-foreground">이름 또는 웍스 메일</Label>
-                <Input
-                  id="code-identifier"
-                  type="text"
-                  autoComplete="username"
-                  value={codeId}
-                  onChange={(e) => setCodeId(e.target.value)}
-                  className="h-11 rounded-lg bg-white text-[14px] dark:bg-input/30"
-                />
-                <Button type="button" variant="outline" disabled={codeLoading} onClick={requestCode} className="h-11 rounded-lg">
-                  {codeLoading && !codeSent ? <Spinner className="h-4 w-4" /> : null}
-                  {codeSent ? "코드 다시 받기" : "로그인 코드 받기"}
-                </Button>
-                {codeSent && (
-                  <>
-                    <p role="status" className="text-[12.5px] text-foreground">{codeSent}. 10분 동안 쓸 수 있습니다.</p>
-                    <Label htmlFor="login-code" className="text-[12.5px] font-semibold text-foreground">로그인 코드</Label>
-                    <Input
-                      id="login-code"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      maxLength={6}
-                      placeholder="6자리"
-                      value={code}
-                      onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                      className="h-11 rounded-lg bg-white text-center font-mono text-[18px] tracking-[0.4em] dark:bg-input/30"
-                    />
-                    <Button type="submit" disabled={codeLoading || code.length !== 6} className="h-11 rounded-lg">
-                      {codeLoading ? <Spinner className="h-4 w-4" /> : null}
-                      코드로 로그인
-                    </Button>
-                  </>
-                )}
-                {codeError && (
-                  <p role="alert" className="rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive">
-                    {codeError}
-                  </p>
-                )}
-              </form>
+              </div>
+            ) : (
+              <div>
+                <h1 className="text-[28px] font-semibold leading-tight tracking-normal text-foreground">
+                  HADD 계정으로 로그인
+                </h1>
+                <p className="mt-2 text-[13.5px] leading-6 text-muted-foreground">
+                  사내 도구는 이 계정 하나를 함께 씁니다.
+                </p>
+              </div>
             )}
-          </div>
 
-          <div className="my-7 flex items-center gap-3">
-            <div className="h-px flex-1 bg-border" />
-            <span className="text-[11px] font-medium uppercase text-muted-foreground">
-              or continue with
-            </span>
-            <div className="h-px flex-1 bg-border" />
-          </div>
+            <form
+              onSubmit={mode === "password" ? handleSubmit : codeSent ? loginWithCode : (e) => { e.preventDefault(); void requestCode() }}
+              aria-label={mode === "password" ? "비밀번호 로그인" : "회사 메일 코드 로그인"}
+              className="mt-6 flex flex-col gap-4"
+            >
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="name" className="text-[12.5px] font-semibold text-foreground">
+                  이름 또는 회사 이메일
+                </Label>
+                <div className="relative">
+                  <HugeiconsIcon
+                    icon={MailAtSign01Icon}
+                    size={17}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    id="name"
+                    type="text"
+                    aria-label="이름"
+                    autoComplete="username"
+                    placeholder="홍길동 · name@haddscience.com"
+                    value={name}
+                    onChange={(e) => {
+                      setName(e.target.value)
+                      if (codeSent) setCodeSent("")
+                    }}
+                    required
+                    className="h-12 rounded-lg border-border bg-white/90 pl-10 pr-3 text-[14px] shadow-sm placeholder:text-muted-foreground/60 dark:bg-input/30"
+                  />
+                </div>
+              </div>
 
-          <div className="flex flex-col gap-2.5">
-            {socials.map((provider) => (
-              <SocialSignInButton
-                key={provider}
-                provider={provider}
-                disabled={social !== null}
-                pending={social === provider}
-                onClick={() => {
-                  setSocial(provider)
-                  signIn(provider, {
-                    callbackUrl: safeCallbackUrl() ?? apiUrl("/chat"),
-                  })
-                }}
-              />
-            ))}
-            {socials.length === 0 && (
-              <p className="text-center text-[12.5px] text-muted-foreground">
-                소셜 로그인은 아직 설정되지 않았습니다.
-              </p>
+              {mode === "password" ? (
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="password" className="text-[12.5px] font-semibold text-foreground">
+                    비밀번호
+                  </Label>
+                  <PasswordInput
+                    id="password"
+                    lockIcon
+                    autoComplete="current-password"
+                    placeholder="비밀번호"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    required
+                    autoFocus
+                    className="h-12 rounded-lg border-border bg-white/90 text-[14px] shadow-sm placeholder:text-muted-foreground/70 dark:bg-input/30"
+                  />
+                </div>
+              ) : codeSent ? (
+                <div className="flex flex-col gap-2">
+                  <p role="status" className="text-[12.5px] text-foreground">{codeSent}. 10분 동안 쓸 수 있습니다.</p>
+                  <Label htmlFor="login-code" className="text-[12.5px] font-semibold text-foreground">로그인 코드</Label>
+                  <Input
+                    id="login-code"
+                    ref={codeRef}
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="6자리"
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    className="h-12 rounded-lg bg-white/90 text-center font-mono text-[20px] tracking-[0.4em] dark:bg-input/30"
+                  />
+                </div>
+              ) : null}
+
+              {error && (
+                <div className="flex flex-col gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive">
+                  {/* alert 에는 오류 문장만 — 화면 읽기 · 잠금 시험(password-guard.spec)이 이 글자를 그대로 본다 */}
+                  <p role="alert">{error}</p>
+                  {/* 비밀번호가 틀리면 바로 다른 길을 권한다 — 잠금(5번)은 그대로 */}
+                  {pwFailed && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-foreground">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPassword("")
+                          void requestCode()
+                        }}
+                        className="touch-target inline-flex items-center gap-1.5 rounded-md border border-border bg-white/90 px-2.5 py-1 text-[12px] font-semibold hover:bg-white dark:bg-white/10"
+                      >
+                        <HugeiconsIcon icon={Mail01Icon} size={14} aria-hidden />
+                        회사 메일로 코드 받기
+                      </button>
+                      {socials.map((p) => {
+                        const Mark = SocialMark[p]
+                        return (
+                          <button
+                            key={p}
+                            type="button"
+                            disabled={social !== null}
+                            onClick={() => {
+                              setSocial(p)
+                              signIn(p, { callbackUrl: safeCallbackUrl() ?? apiUrl("/chat") })
+                            }}
+                            className="touch-target inline-flex items-center gap-1.5 rounded-md border border-border bg-white/90 px-2.5 py-1 text-[12px] font-semibold hover:bg-white disabled:opacity-60 dark:bg-white/10"
+                          >
+                            <Mark className="size-[14px]" />
+                            {SOCIAL_LABEL[p]}로 로그인
+                          </button>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {mode === "password" ? (
+                <Button
+                  type="submit"
+                  aria-label="로그인"
+                  disabled={loading}
+                  className="mt-1 h-12 w-full rounded-lg text-[14px] font-semibold shadow-lg shadow-primary/20"
+                >
+                  {loading ? <Spinner className="h-4 w-4" /> : null}
+                  <span>{loading ? "로그인 중…" : "로그인"}</span>
+                  {!loading ? <HugeiconsIcon icon={ArrowRight02Icon} size={16} /> : null}
+                </Button>
+              ) : codeSent ? (
+                <div className="flex flex-col gap-2">
+                  <Button type="submit" disabled={codeLoading || code.length !== 6} className="h-12 rounded-lg text-[14px] font-semibold shadow-lg shadow-primary/20">
+                    {codeLoading ? <Spinner className="h-4 w-4" /> : null}
+                    {linking ? "연결하고 로그인" : "코드로 로그인"}
+                  </Button>
+                  <button
+                    type="button"
+                    disabled={codeLoading}
+                    onClick={() => void requestCode()}
+                    className="touch-target self-center text-[12.5px] font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    코드 다시 받기
+                  </button>
+                </div>
+              ) : (
+                <Button type="submit" disabled={codeLoading} className="mt-1 h-12 w-full rounded-lg text-[14px] font-semibold shadow-lg shadow-primary/20">
+                  {codeLoading ? <Spinner className="h-4 w-4" /> : <HugeiconsIcon icon={Mail01Icon} size={16} aria-hidden />}
+                  회사 메일로 코드 받기
+                </Button>
+              )}
+            </form>
+
+            {!linking && (
+              <>
+                {socials.length > 0 && (
+                  <div className="my-6 flex items-center gap-3">
+                    <div className="h-px flex-1 bg-border" />
+                    <span className="text-[11px] font-medium text-muted-foreground">또는</span>
+                    <div className="h-px flex-1 bg-border" />
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-2.5">
+                  {socials.map((provider) => (
+                    <SocialSignInButton
+                      key={provider}
+                      provider={provider}
+                      disabled={social !== null}
+                      pending={social === provider}
+                      onClick={() => {
+                        setSocial(provider)
+                        signIn(provider, {
+                          callbackUrl: safeCallbackUrl() ?? apiUrl("/chat"),
+                        })
+                      }}
+                    />
+                  ))}
+                </div>
+
+                <div className="mt-5 text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError("")
+                      setMode((m) => (m === "code" ? "password" : "code"))
+                    }}
+                    className="touch-target text-[12.5px] font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                  >
+                    {mode === "code" ? "비밀번호로 로그인" : "회사 메일 코드로 로그인"}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {linking && (
+              <div className="mt-5 text-center">
+                <Link
+                  href="/login"
+                  onClick={() => setLinking(null)}
+                  className="touch-target text-[12.5px] font-medium text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+                >
+                  연결하지 않고 돌아가기
+                </Link>
+              </div>
             )}
           </div>
 

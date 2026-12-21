@@ -312,7 +312,7 @@ test("로그아웃 · 계정 변경 뒤 앞 사람 저장본이 없다", async (
 
   // 로그아웃 단추
   await page.goto("/settings")
-  await page.getByRole("button", { name: /로그아웃/ }).first().click({ timeout: 30_000 })
+  await page.getByRole("button", { name: /^로그아웃$/ }).first().click({ timeout: 30_000 })
   await page.waitForURL((u) => !u.pathname.startsWith("/settings"), { timeout: 20_000 })
   expect(await storeKeys(page)).toEqual([])
 })

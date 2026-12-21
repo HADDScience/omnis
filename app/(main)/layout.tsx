@@ -3,7 +3,7 @@ import { mailAllowed } from "@/lib/mail/access-server"
 import { authWithIntern } from "@/lib/auth"
 import { headers } from "next/headers"
 import { BASE_PATH } from "@/lib/base-path"
-import { RETURN_HEADER } from "@/lib/login-return"
+import { RETURN_HEADER, passwordSetupPath } from "@/lib/login-return"
 import { INTERN_HOME, internPageAllowed } from "@/lib/access/intern-policy"
 import { prisma } from "@/lib/db"
 import { FloatingNav } from "@/components/layout/floating-nav"
@@ -76,8 +76,8 @@ async function MainShell({
   const password = await passwordNoticeFor(session.user.id as string)
   // 메일 탭 대상(mail.users) — 아니면 nav 의 「채팅」 칸이 메일로 바뀌지 않는다
   const mail = await mailAllowed(session.user.id as string)
-  // 로그인 코드로 들어왔으면 새 비밀번호부터 — 건너뛰기 없음(lib/login-code.ts)
-  if (password.mustSet) redirect("/account/password")
+  // 본인 비밀번호가 없는 사람이 로그인 코드로 들어왔으면 비밀번호부터 — 만든 뒤 원래 주소로 돌아온다(lib/password-notice.ts)
+  if (password.mustSet) redirect(passwordSetupPath((await headers()).get(RETURN_HEADER)))
 
   return (
     // 사이드바 대신 떠 있는 nav(mydocs/plans/2026-10-28-floating-nav.md). 셸은 화면 높이 그대로 한 칸이다

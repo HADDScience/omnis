@@ -72,8 +72,9 @@ test.describe("로그인", () => {
   test("잘못된 비밀번호 → 에러 메시지", async ({ page }) => {
     await page.goto("/login")
     await page.getByRole("textbox", { name: "이름" }).fill("정우창")
+    await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
     await page.getByRole("textbox", { name: "비밀번호" }).fill("wrong")
-    await page.getByRole("button", { name: "로그인" }).click()
+    await page.getByRole("button", { name: "로그인", exact: true }).click()
     await expect(page.locator("text=올바르지 않습니다")).toBeVisible({ timeout: 5_000 })
   })
 })
