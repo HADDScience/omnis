@@ -1,8 +1,8 @@
 /**
  * 채팅 사진 묶음(2026-12-14) — 카톡 「묶어 보내기」 처럼 여러 장이 정사각 격자 한 덩어리로 보인다.
- * 채팅방은 고른 사진을 한 장씩 따로 보내므로(chat-panel sendFilesNow), 같은 사람이 짧은 간격으로 연달아 보낸 사진만 글을 화면에서 합친다(lib/photo-album.ts).
+ * 예전 글(사진 한 장씩 따로 보낸 글)은 같은 사람이 짧은 간격으로 연달아 보낸 것을 화면에서 합친다(lib/photo-album.ts). 2026-12-17 부터 여러 장을 고르면 한 글의 사진 묶음으로 보낸다(chat-panel sendFilesNow).
  * PC · 폰, 사람 방 · 업무 스레드에서 본다. 누르면 기존 뷰어로 묶음 전체를 넘겨 본다.
- * 사진 실물은 쓰지 않는다: /raw · /thumb 를 이 자리에서 만든 PNG 로 대신 받는다. 올리는 중 칸은 가짜 NAS 가 있을 때만(E2E_FAKE_NAS_URL).
+ * 사진 실물은 쓰지 않는다: /raw · /thumb 를 이 자리에서 만든 PNG 로 대신 받고, 올리기(/api/files POST)도 이 자리에서 파일 행만 만든다.
  */
 import "dotenv/config"
 import { randomUUID } from "node:crypto"
@@ -50,6 +50,19 @@ test.beforeAll(async () => {
   const task = await prisma.task.create({ data: { name: `${tag} 업무`, slug: `${tag}-task`.toLowerCase(), instructorId: me.id, assignees: { create: [{ userId: a.id }] } } })
   taskId = task.id
   ids.task = [await photoMessage("default-room", a.id, "업무1.png", at(40), task.id), await photoMessage("default-room", a.id, "업무2.png", at(41), task.id)]
+  // 4MB 넘는 사진(R2 로 바로 올라간 것, 2026-12-17 IMG_2206 4.8MB) — 파일 카드가 아니라 사진으로 보인다
+  await prisma.chatMessage.create({ data: { roomId, authorId: a.id, content: `${tag} 큰 사진 앞`, createdAt: at(50), changedAt: at(50) } })
+  ids.big = [await photoMessage(roomId, a.id, "IMG_2206.jpeg", at(52))]
+  await prisma.file.updateMany({ where: { messageId: ids.big[0] }, data: { size: 5_069_386, mimeType: "image/jpeg" } })
+  // 한 글에 열두 장(묶어 보내기) — 아홉 칸 + 「+3」
+  await prisma.chatMessage.create({ data: { roomId, authorId: me.id, content: `${tag} 열두 장 앞`, createdAt: at(60), changedAt: at(60) } })
+  const many = randomUUID()
+  await prisma.chatMessage.create({ data: { id: many, roomId, authorId: me.id, content: "", createdAt: at(62), changedAt: at(62) } })
+  for (let i = 0; i < 12; i++) {
+    const fileId = randomUUID()
+    await prisma.file.create({ data: { id: fileId, name: `열두${i + 1}.png`, path: `/api/files/${fileId}/raw`, size: 2000, mimeType: "image/png", messageId: many, createdAt: new Date(at(62).getTime() + i) } })
+  }
+  ids.many = [many]
 })
 
 test.afterAll(async () => {
@@ -132,28 +145,98 @@ for (const [name, use] of [
   })
 }
 
-test.describe("올리는 중", () => {
-  test.skip(!process.env.E2E_FAKE_NAS_URL, "가짜 NAS 가 없다(E2E_FAKE_NAS_URL)")
-  test.use({ viewport: { width: 1440, height: 900 } })
+for (const [name, use] of [
+  ["PC", { viewport: { width: 1440, height: 900 } }],
+  ["폰", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
+] as const) {
+  test.describe(`${name} — 큰 사진 · 열두 장`, () => {
+    test.use(use)
 
-  test("여러 장을 고르면 올리는 동안에도 한 덩어리 격자 안에서 칸마다 「업로드 중」, 다 올라가도 그대로 한 덩어리", async ({ page }) => {
-    await page.route("**/api/files", async (route) => {
-      if (route.request().method() !== "POST") return route.fallback()
-      await new Promise((r) => setTimeout(r, 2500))
-      await route.continue().catch(() => {})
+    test("4MB 넘는 사진도 미리보기, 열두 장 한 글은 아홉 칸 + 「+3」 이고 뷰어로 열두 장을 넘겨 본다", async ({ page }) => {
+      await open(page, `/chat/${roomId}`)
+      const big = page.locator(`[data-message-id="${ids.big[0]}"]`).filter({ visible: true })
+      await expect(big.locator("[data-attachment-image]")).toHaveCount(1, { timeout: 30_000 })
+      await expect(big.locator("[data-file-card], [data-file-share]")).toHaveCount(0)
+      const grid = album(page, ids.many[0])
+      await expect(grid).toHaveAttribute("aria-label", "사진 12장")
+      expectSquareRows(await tilesOf(page, ids.many[0]), [3, 3, 3])
+      await expect(grid.locator("[data-album-more]")).toHaveText("+3")
+      await grid.locator("[data-attachment-image]").last().click()
+      const v = page.getByRole("dialog", { name: "사진 보기" })
+      await expect(v).toContainText("12장 중 9번")
+      await page.keyboard.press("ArrowRight")
+      await expect(v).toContainText("12장 중 10번")
+      await page.keyboard.press("Escape")
+      await expect(v).toHaveCount(0)
     })
-    await open(page, `/chat/${roomId}`)
-    await page.locator("[data-message-id]").getByText(`${tag} 사진 보내 주세요`, { exact: true }).waitFor({ timeout: 30_000 })
-    const names = ["올림1.png", "올림2.png", "올림3.png"].map((n) => `${tag}-${n}`)
-    await page.locator("[data-composer-photo-input]").first().setInputFiles(names.map((name) => ({ name, mimeType: "image/png", buffer: png })))
-    const uploading = page.locator("[data-attachment-grid]").filter({ hasText: "업로드 중" }).last()
-    await expect(uploading).toBeVisible()
-    expect(await uploading.getAttribute("aria-label")).toBe("사진 3장")
-    await expect(uploading.locator("[data-attachment-image]")).toHaveCount(3)
-    // 다 올라가면 글 세 개 — 화면에서는 여전히 한 덩어리
-    await expect.poll(() => prisma.chatMessage.count({ where: { roomId, files: { some: { name: { in: names } } } } }), { timeout: 30_000 }).toBe(3)
-    const done = page.locator('[data-attachment-grid][aria-label="사진 3장"]').last()
-    await expect(done).not.toContainText("업로드 중", { timeout: 15_000 })
-    await expect(done.locator("[data-attachment-image]")).toHaveCount(3)
   })
-})
+}
+
+/** 올리기(/api/files POST)를 이 자리에서 받는다 — 가짜 NAS 없이 파일 행만 만든다. gate 가 풀릴 때까지 응답을 미룬다 */
+async function fakeUploads(page: Page, gate: () => Promise<void>) {
+  const me = await prisma.user.findFirstOrThrow({ where: { name: "팀장" } })
+  await page.route("**/api/files", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback()
+    const body = route.request().postDataBuffer()?.toString("latin1") ?? ""
+    const name = Buffer.from(/filename="([^"]+)"/.exec(body)?.[1] ?? "x.png", "latin1").toString("utf8")
+    const mimeType = name.endsWith(".pdf") ? "application/pdf" : "image/png"
+    await gate()
+    const id = randomUUID()
+    const row = await prisma.file.create({ data: { id, name, path: `/api/files/${id}/raw`, size: png.length, mimeType, privateToUserId: me.id } })
+    await route.fulfill({ status: 201, contentType: "application/json", body: JSON.stringify(row) }).catch(() => {})
+  })
+}
+
+for (const [name, use] of [
+  ["PC", { viewport: { width: 1440, height: 900 } }],
+  ["폰", { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
+] as const) {
+  test.describe(`${name} — 묶어 보내기`, () => {
+    test.use(use)
+
+    test("사진 넷 + PDF 하나를 고르면 사진은 한 글의 격자(가운데 X · 「n / 4」), PDF 는 따로. 다 올라가면 글 하나에 네 장", async ({ page }) => {
+      let release!: () => void
+      const opened = new Promise<void>((r) => (release = r))
+      await fakeUploads(page, () => opened)
+      await open(page, `/chat/${roomId}`)
+      await page.locator("[data-message-id]").getByText(`${tag} 열두 장 앞`, { exact: true }).first().waitFor({ timeout: 30_000 })
+      const names = [1, 2, 3, 4].map((n) => `${tag}-${name}-묶음${n}.png`)
+      const pdf = `${tag}-${name}-문서.pdf`
+      await page.locator("[data-composer-file-input]").first().setInputFiles([
+        ...names.map((n) => ({ name: n, mimeType: "image/png", buffer: png })),
+        { name: pdf, mimeType: "application/pdf", buffer: Buffer.from("%PDF-1.4\n%%EOF\n") },
+      ])
+      const sending = page.locator('[data-attachment-grid][data-album-uploading]').filter({ visible: true }).last()
+      await expect(sending).toHaveAttribute("aria-label", "사진 4장")
+      expectSquareRows(await sending.locator("[data-attachment-image]").evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), Math.round(r.top)] })), [2, 2])
+      await expect(sending.locator("[data-album-count]")).toHaveText("0 / 4")
+      const cancel = sending.locator("[data-album-cancel]")
+      const box = await cancel.boundingBox()
+      expect(box!.width).toBeGreaterThanOrEqual(44)
+      // 격자 한가운데
+      const g = await sending.boundingBox()
+      expect(Math.abs(box!.x + box!.width / 2 - (g!.x + g!.width / 2))).toBeLessThanOrEqual(2)
+      // PDF 는 격자 밖 파일 카드
+      await expect(sending.getByText(pdf)).toHaveCount(0)
+      release()
+      await expect.poll(() => prisma.chatMessage.findMany({ where: { roomId, files: { some: { name: { in: names } } } }, select: { _count: { select: { files: true } } } }), { timeout: 30_000 }).toEqual([{ _count: { files: 4 } }])
+      await expect.poll(() => prisma.chatMessage.count({ where: { roomId, files: { some: { name: pdf } } } }), { timeout: 30_000 }).toBe(1)
+      const done = page.locator('[data-attachment-grid][aria-label="사진 4장"]').filter({ visible: true }).last()
+      await expect(done.locator("[data-album-progress]")).toHaveCount(0, { timeout: 15_000 })
+      await expect(done.locator("[data-attachment-image]")).toHaveCount(4)
+    })
+
+    test("올리는 중 가운데 X — 묶음 전체를 멈추고 말풍선을 거두며 글은 남지 않는다", async ({ page }) => {
+      await fakeUploads(page, () => new Promise(() => {}))
+      await open(page, `/chat/${roomId}`)
+      await page.locator("[data-message-id]").getByText(`${tag} 열두 장 앞`, { exact: true }).first().waitFor({ timeout: 30_000 })
+      const names = [1, 2, 3].map((n) => `${tag}-${name}-취소${n}.png`)
+      await page.locator("[data-composer-photo-input]").first().setInputFiles(names.map((n) => ({ name: n, mimeType: "image/png", buffer: png })))
+      const sending = page.locator('[data-attachment-grid][data-album-uploading]').filter({ visible: true }).last()
+      await expect(sending.locator("[data-album-count]")).toHaveText("0 / 3")
+      await sending.locator("[data-album-cancel]").click()
+      await expect(page.locator('[data-attachment-grid][data-album-uploading]')).toHaveCount(0)
+      expect(await prisma.chatMessage.count({ where: { roomId, files: { some: { name: { in: names } } } } })).toBe(0)
+    })
+  })
+}

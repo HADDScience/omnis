@@ -43,6 +43,12 @@ export const PUBLIC_FILE_WHERE = { privateToUserId: null } as const
 
 /** 한 글에 붙일 수 있는 파일 수 */
 export const ATTACH_MAX = 5
+/** 사진만 붙은 글(사진 묶음, 카톡 「묶어 보내기」)은 이만큼까지 */
+export const ALBUM_MAX = 30
+
+/** 한 글에 붙일 수 있는 수 — 전부 사진이면 묶음 상한, 아니면 첨부 상한 */
+export const attachLimitFor = (rows: { mimeType?: string | null }[]) =>
+  rows.length > 0 && rows.every((r) => !!r.mimeType?.startsWith("image/")) ? ALBUM_MAX : ATTACH_MAX
 
 export type AttachCheck = { ok: true } | { ok: false; status: number; error: string }
 
@@ -52,10 +58,11 @@ export type AttachCheck = { ok: true } | { ok: false; status: number; error: str
  */
 export function checkAttachable(
   ids: string[],
-  rows: { id: string; privateToUserId: string | null; messageId: string | null; taskId: string | null }[],
+  rows: { id: string; privateToUserId: string | null; messageId: string | null; taskId: string | null; mimeType?: string | null }[],
   userId: string,
 ): AttachCheck {
-  if (ids.length > ATTACH_MAX) return { ok: false, status: 400, error: `파일은 한 번에 ${ATTACH_MAX}개까지 붙일 수 있어요` }
+  const max = ids.length > ATTACH_MAX ? attachLimitFor(ids.map((id) => rows.find((r) => r.id === id) ?? {})) : ATTACH_MAX
+  if (ids.length > max) return { ok: false, status: 400, error: `파일은 한 번에 ${max}개까지 붙일 수 있어요` }
   for (const id of ids) {
     const row = rows.find((r) => r.id === id)
     if (!row || row.privateToUserId !== userId) return { ok: false, status: 404, error: "첨부 파일을 찾을 수 없습니다 — 다시 올려 주세요" }

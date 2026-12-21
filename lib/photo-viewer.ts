@@ -1,6 +1,6 @@
 // 사진 뷰어의 계산 — 화면과 시험이 같이 쓴다. 손가락 처리 · 그리기는 components/photo-viewer/photo-viewer.tsx
 import { safeInlineType } from "@/lib/file-serving"
-import { isLargeUpload } from "@/lib/large-upload/rules"
+import { THUMB_MAX_INPUT_BYTES } from "@/lib/thumb"
 
 export interface ViewerPhoto {
   fileId: string
@@ -74,7 +74,7 @@ export function viewerTime(iso: string): string {
 
 /** 말풍선이 미리보기로 그리는 사진만 뷰어에 — message-list 의 MessageFiles 와 같은 규칙 */
 export function isViewerImage(f: { mimeType: string; size: number; name?: string }): boolean {
-  return !!safeInlineType(f.mimeType, f.name)?.startsWith("image/") && !isLargeUpload(f.size)
+  return !!safeInlineType(f.mimeType, f.name)?.startsWith("image/") && f.size <= THUMB_MAX_INPUT_BYTES
 }
 
 /** 주소의 ?photo= — 새로고침해도 같은 사진으로 다시 연다 */

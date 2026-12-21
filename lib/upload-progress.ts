@@ -100,3 +100,39 @@ export function uploadSmallFile<T>(key: string, file: File, form: FormData): Pro
     xhr.send(form)
   })
 }
+
+/** 여러 장(사진 묶음)의 올리기 — 다 올라간 장수 · 전체 바이트 비율. 진행이 아직 없는 장은 0 으로 센다 */
+export function uploadsSummary(keys: string[], sizes: number[]): { done: number; ratio: number } {
+  let done = 0
+  let loaded = 0
+  let total = 0
+  keys.forEach((key, i) => {
+    const p = progress.get(key)
+    const size = p?.total || sizes[i] || 0
+    total += size
+    if (p && (p.sent || p.loaded >= p.total)) {
+      done++
+      loaded += size
+    } else loaded += Math.min(p?.loaded ?? 0, size)
+  })
+  return { done, ratio: total ? loaded / total : 0 }
+}
+
+/** 묶음 진행 — 화면이 「1 / 6」 과 원형 진행을 그린다. 값이 같으면 다시 그리지 않게 문자열로 비교한다 */
+export function useUploadsSummary(keys: string[], sizes: number[]): { done: number; ratio: number } {
+  const snap = useSyncExternalStore(
+    (l) => {
+      listeners.add(l)
+      return () => {
+        listeners.delete(l)
+      }
+    },
+    () => {
+      const s = uploadsSummary(keys, sizes)
+      return `${s.done}:${Math.round(s.ratio * 100)}`
+    },
+    () => "0:0",
+  )
+  const [done, pct] = snap.split(":").map(Number)
+  return { done, ratio: pct / 100 }
+}

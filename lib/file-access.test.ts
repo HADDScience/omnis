@@ -3,7 +3,7 @@
  */
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { ATTACH_MAX, canSeeFile, checkAttachable, PUBLIC_FILE_WHERE, visibleFileWhere } from "./file-access"
+import { ALBUM_MAX, ATTACH_MAX, canSeeFile, checkAttachable, PUBLIC_FILE_WHERE, visibleFileWhere } from "./file-access"
 
 const publicFile = { privateToUserId: null, messageId: "m1", roomMemberIds: [] }
 
@@ -81,5 +81,16 @@ test("붙이기 거부 — 이미 다른 글 · 업무에 붙은 파일은 409",
 test(`붙이기 거부 — 한 글에 ${ATTACH_MAX}개 넘게`, () => {
   const ids = Array.from({ length: ATTACH_MAX + 1 }, (_, i) => `f${i}`)
   const r = checkAttachable(ids, ids.map((id) => row(id, "a")), "a")
+  assert.equal(r.ok || r.status, 400)
+})
+
+test(`사진 묶음 — 전부 사진이면 ${ALBUM_MAX}장까지, 하나라도 파일이면 ${ATTACH_MAX}개`, () => {
+  const photo = (id: string) => ({ ...row(id, "a"), mimeType: "image/jpeg" })
+  const ids = Array.from({ length: ATTACH_MAX + 3 }, (_, i) => `p${i}`)
+  assert.deepEqual(checkAttachable(ids, ids.map(photo), "a"), { ok: true })
+  const mixed = ids.map((id, i) => (i === 0 ? { ...row(id, "a"), mimeType: "application/pdf" } : photo(id)))
+  assert.equal(checkAttachable(ids, mixed, "a").ok, false)
+  const over = Array.from({ length: ALBUM_MAX + 1 }, (_, i) => `q${i}`)
+  const r = checkAttachable(over, over.map(photo), "a")
   assert.equal(r.ok || r.status, 400)
 })

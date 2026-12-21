@@ -18,6 +18,8 @@ import { reportIncident } from "@/lib/report-client-error"
 import { UploadCancelled, cancelLargeUpload, largeUploadId, largeUploadSnapshot, startLargeUpload, subscribeLargeUploads, type UploadedFile } from "@/lib/large-upload/client"
 import { UploadAborted, cancelAllUploads, clearUpload, onCancelUpload, setUploadProgress as setCardProgress, uploadSmallFile } from "@/lib/upload-progress"
 import { isLargeUpload, largeUploadClientEnabled } from "@/lib/large-upload/rules"
+import { isChatAlbumImage } from "@/lib/photo-album"
+import { ALBUM_MAX } from "@/lib/file-access"
 import { noteRoomFirstMessage, noteAttachAttempt, noteUiSend, trackUi } from "@/lib/ui-metrics/client"
 import { ChatSearch } from "@/components/chat/chat-search"
 import { ChatPhotoViewer, type DrawerControl } from "@/components/photo-viewer/chat-photo-viewer"
@@ -112,6 +114,9 @@ type SendPayload = {
 class SendStopped extends Error {}
 
 let tempSeq = 0
+/** 고른 파일 중 사진 묶음에 들어갈 것 — 말풍선이 사진으로 그리는 것과 같은 규칙(lib/photo-album.ts) */
+const isAlbumPick = (f: File) => isChatAlbumImage({ mimeType: f.type, size: f.size })
+
 /** 글 API 폴링 한 번의 상한(app/api/chat/messages/route.ts) */
 const POLL_LIMIT = 200
 
@@ -619,8 +624,35 @@ export function ChatPanel({
     return () => cancelAllUploads([...live])
   }, [])
 
+  /** 파일 한 장을 올린다 — 진행은 key 로 lib/upload-progress 에, 큰 파일은 R2 조각 업로드 진행을 옮겨 적는다. 멈추면 UploadAborted · UploadCancelled 를 던진다 */
+  const uploadOne = useCallback(
+    async (key: string, file: File): Promise<UploadedFile> => {
+      if (isLargeUpload(file.size)) {
+        const opts = people ? ({ scope: "private" } as const) : {}
+        const jobId = largeUploadId(file, opts)
+        setCardProgress(key, { loaded: 0, total: file.size })
+        const off = subscribeLargeUploads(() => {
+          const v = largeUploadSnapshot().find((j) => j.id === jobId)
+          if (v) setCardProgress(key, { loaded: v.loaded, total: v.size })
+        })
+        onCancelUpload(key, () => cancelLargeUpload(jobId))
+        try {
+          return await startLargeUpload(file, opts)
+        } finally {
+          off()
+        }
+      }
+      const form = new FormData()
+      form.append("file", file)
+      // 사람끼리 방 — 참여자만 보는 파일로 올린다(lib/file-access.ts)
+      if (people) form.append("scope", "private")
+      return uploadSmallFile<UploadedFile>(key, file, form)
+    },
+    [people],
+  )
+
   /**
-   * 파일 하나를 올리고 보낸다 — 말풍선(파일 카드)은 이미 떠 있다. 진행은 lib/upload-progress 에, 큰 파일은 R2 조각 업로드 진행을 옮겨 적는다.
+   * 파일 하나를 올리고 보낸다 — 말풍선(파일 카드)은 이미 떠 있다.
    * X 로 멈추면 말풍선을 거두고, 실패하면 카드에 「다시 보내기」 를 남긴다
    */
   const runFileUpload = useCallback(
@@ -630,27 +662,7 @@ export function ChatPanel({
       setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, _failed: undefined } : m)))
       let uploaded: UploadedFile
       try {
-        if (isLargeUpload(file.size)) {
-          const opts = people ? ({ scope: "private" } as const) : {}
-          const jobId = largeUploadId(file, opts)
-          setCardProgress(key, { loaded: 0, total: file.size })
-          const off = subscribeLargeUploads(() => {
-            const v = largeUploadSnapshot().find((j) => j.id === jobId)
-            if (v) setCardProgress(key, { loaded: v.loaded, total: v.size })
-          })
-          onCancelUpload(key, () => cancelLargeUpload(jobId))
-          try {
-            uploaded = await startLargeUpload(file, opts)
-          } finally {
-            off()
-          }
-        } else {
-          const form = new FormData()
-          form.append("file", file)
-          // 사람끼리 방 — 참여자만 보는 파일로 올린다(lib/file-access.ts)
-          if (people) form.append("scope", "private")
-          uploaded = await uploadSmallFile<UploadedFile>(key, file, form)
-        }
+        uploaded = await uploadOne(key, file)
       } catch (err) {
         liveUploads.current.delete(key)
         clearUpload(key)
@@ -679,10 +691,85 @@ export function ChatPanel({
         clearUpload(key)
       }
     },
-    [people, roomId, filterTaskId, deliver],
+    [roomId, filterTaskId, deliver, uploadOne],
   )
 
-  /** 고른 파일을 확인 없이 바로 — 파일마다 카드 한 장(카톡처럼). 답장 대상은 첫 카드에만 */
+  // 보내지 못한 사진 묶음 — 다시 보내기는 이미 올라간 장은 건너뛰고 나머지만 올린다
+  const failedAlbums = useRef(new Map<string, { files: File[]; clientId: string; replyToId?: string; uploaded: (UploadedFile | undefined)[] }>())
+
+  /**
+   * 사진 여러 장을 한 글(사진 묶음)로 — 카톡 「묶어 보내기」. 말풍선(격자)은 이미 떠 있고, 칸마다 키 `up-{tempId}-{i}` 로 진행을 적는다.
+   * 세 장씩 나눠 올리고, 다 올라가면 글 하나로 보낸다. 격자 가운데 X 는 남은 장을 모두 멈추고 말풍선을 거둔다
+   */
+  const runAlbumUpload = useCallback(
+    async (tempId: string, files: File[], clientId: string, replyToId?: string) => {
+      const keys = files.map((_, i) => `up-${tempId}-${i}`)
+      const prior = failedAlbums.current.get(tempId)
+      const uploaded: (UploadedFile | undefined)[] = prior?.uploaded ?? files.map(() => undefined)
+      failedAlbums.current.delete(tempId)
+      let stopped = false
+      // 아직 차례가 오지 않은 장도 X 에 멈추게 — 올리기를 시작하면 그 장의 멈추기로 바뀐다
+      keys.forEach((key, i) => {
+        liveUploads.current.add(key)
+        if (uploaded[i]) setCardProgress(key, { loaded: files[i].size, total: files[i].size })
+        else onCancelUpload(key, () => { stopped = true })
+      })
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, _failed: undefined } : m)))
+      const finish = () => keys.forEach((key) => { liveUploads.current.delete(key); clearUpload(key) })
+      let failure: unknown = null
+      let next = 0
+      const worker = async () => {
+        while (!stopped && failure === null && next < files.length) {
+          const i = next++
+          if (uploaded[i]) continue
+          try {
+            uploaded[i] = await uploadOne(keys[i], files[i])
+            setCardProgress(keys[i], { loaded: files[i].size, total: files[i].size })
+          } catch (err) {
+            if (err instanceof UploadAborted || err instanceof UploadCancelled) stopped = true
+            else failure = err
+          }
+        }
+      }
+      await Promise.all(Array.from({ length: Math.min(3, files.length) }, worker))
+      if (stopped) {
+        // 한 장을 멈추면 묶음 전체를 거둔다 — 나머지 올리던 것도 멈춘다
+        cancelAllUploads(keys)
+        finish()
+        setMessages((prev) => prev.filter((m) => m.id !== tempId))
+        return
+      }
+      if (failure !== null) {
+        const err = failure as { message?: string; status?: number }
+        const bad = files[uploaded.findIndex((u) => !u)]
+        reportIncident({ kind: "upload_failed", message: err.message ?? "사진 업로드 실패", status: err.status, size: bad?.size, fileName: bad?.name })
+        failedAlbums.current.set(tempId, { files, clientId, replyToId, uploaded })
+        finish()
+        setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, _failed: err.message ?? "사진을 올리지 못했습니다" } : m)))
+        return
+      }
+      keys.forEach((key, i) => {
+        setCardProgress(key, { loaded: files[i].size, total: files[i].size, sent: true })
+        onCancelUpload(key, () => {})
+      })
+      const done = uploaded as UploadedFile[]
+      sendsInFlight.current++
+      try {
+        await sendQueue.current.run(() =>
+          deliver(tempId, { roomId, content: "", taskId: filterTaskId ?? undefined, fileIds: done.map((u) => u.id), fileNames: done.map((u) => u.name), replyToId, clientId }, false),
+        )
+      } finally {
+        sendsInFlight.current--
+        finish()
+      }
+    },
+    [roomId, filterTaskId, deliver, uploadOne],
+  )
+
+  /**
+   * 고른 파일을 확인 없이 바로(카톡처럼). 사진이 두 장 넘으면 한 글의 사진 묶음으로, 나머지 파일은 한 장씩 카드로.
+   * 답장 대상은 첫 글에만
+   */
   const sendFilesNow = useCallback(
     (files: File[]) => {
       noteUiSend()
@@ -695,9 +782,41 @@ export function ChatPanel({
         setMessages([])
         setHasMoreOlder(true)
       }
-      const reply = replyTo
+      let reply = replyTo?.id
       setReplyTo(null)
-      files.forEach((file, i) => {
+      const takeReply = () => {
+        const r = reply
+        reply = undefined
+        return r
+      }
+      const photos = files.filter(isAlbumPick)
+      const albums: File[][] = []
+      if (photos.length >= 2) for (let i = 0; i < photos.length; i += ALBUM_MAX) albums.push(photos.slice(i, i + ALBUM_MAX))
+      const singles = albums.length ? files.filter((f) => !isAlbumPick(f)) : files
+      for (const group of albums) {
+        // 묶음이 한 장만 남으면(31장 등) 그 장은 따로
+        if (group.length === 1) {
+          singles.unshift(group[0])
+          continue
+        }
+        const tempId = `temp-${Date.now()}-${++tempSeq}`
+        const clientId = crypto.randomUUID()
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: tempId,
+            content: "",
+            createdAt: new Date().toISOString(),
+            isTaskInstruction: false,
+            author: { id: "me", name: "" },
+            task: null,
+            files: group.map((file, i) => ({ id: `up-${tempId}-${i}`, name: file.name, path: URL.createObjectURL(file), size: file.size, mimeType: file.type, _uploading: true })),
+            _clientId: clientId,
+          },
+        ])
+        void runAlbumUpload(tempId, group, clientId, takeReply())
+      }
+      for (const file of singles) {
         const tempId = `temp-${Date.now()}-${++tempSeq}`
         const clientId = crypto.randomUUID()
         const tempMsg = {
@@ -707,14 +826,14 @@ export function ChatPanel({
           isTaskInstruction: false,
           author: { id: "me", name: "" },
           task: null,
-          files: [{ id: `up-${tempId}`, name: file.name, path: file.type.startsWith("image/") && !isLargeUpload(file.size) ? URL.createObjectURL(file) : "", size: file.size, mimeType: file.type, _uploading: true }],
+          files: [{ id: `up-${tempId}`, name: file.name, path: isAlbumPick(file) ? URL.createObjectURL(file) : "", size: file.size, mimeType: file.type, _uploading: true }],
           _clientId: clientId,
         }
         setMessages((prev) => [...prev, tempMsg])
-        void runFileUpload(tempId, file, clientId, i === 0 ? reply?.id : undefined)
-      })
+        void runFileUpload(tempId, file, clientId, takeReply())
+      }
     },
-    [replyTo, endJump, runFileUpload],
+    [replyTo, endJump, runFileUpload, runAlbumUpload],
   )
 
   /** 보내지 못한 글을 같은 clientId 로 다시 보낸다 */
@@ -723,6 +842,11 @@ export function ChatPanel({
       const upload = failedUploads.current.get(tempId)
       if (upload) {
         void runFileUpload(tempId, upload.file, upload.clientId, upload.replyToId)
+        return
+      }
+      const album = failedAlbums.current.get(tempId)
+      if (album) {
+        void runAlbumUpload(tempId, album.files, album.clientId, album.replyToId)
         return
       }
       const payload = failedPayloads.current.get(tempId)
@@ -735,13 +859,14 @@ export function ChatPanel({
         sendsInFlight.current--
       }
     },
-    [deliver, runFileUpload],
+    [deliver, runFileUpload, runAlbumUpload],
   )
 
   /** 보내지 못한 글을 거둔다 — 서버에 닿았던 글이면 폴링이 진짜 글로 다시 들여온다 */
   const discardFailed = useCallback((tempId: string) => {
     failedPayloads.current.delete(tempId)
     failedUploads.current.delete(tempId)
+    failedAlbums.current.delete(tempId)
     setMessages((prev) => prev.filter((m) => m.id !== tempId))
   }, [])
 
@@ -769,7 +894,7 @@ export function ChatPanel({
       const tempFiles = (files || []).map((f, i) => ({
         id: `uploading-${i}`,
         name: f.name,
-        path: f.type.startsWith("image/") && !isLargeUpload(f.size) ? URL.createObjectURL(f) : "",
+        path: isAlbumPick(f) ? URL.createObjectURL(f) : "",
         size: f.size,
         mimeType: f.type,
         _uploading: true,

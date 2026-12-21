@@ -2,7 +2,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 
-import { ALBUM_GAP_MS, albumPhotos, albumRows, albumRunOf, albumRuns, citedNumbers, isChatAlbumImage, isPhotoOnly, mergeAlbumRuns } from "./photo-album"
+import { ALBUM_GAP_MS, albumPhotos, albumRows, albumTiles, albumRunOf, albumRuns, citedNumbers, isChatAlbumImage, isPhotoOnly, mergeAlbumRuns } from "./photo-album"
 
 test("줄 나누기 — 3장 줄을 기본으로, 1장만 남는 줄은 만들지 않는다", () => {
   assert.deepEqual(albumRows(0), [])
@@ -93,4 +93,24 @@ test("묶음 찾기 — 뷰어는 누른 사진이 든 묶음 전체를 넘겨 �
   assert.deepEqual(albumRunOf(list, "b", isChatAlbumImage)?.map((m) => m.id), ["a", "b"])
   assert.deepEqual(albumRunOf(list, "c", isChatAlbumImage)?.map((m) => m.id), ["c"])
   assert.equal(albumRunOf(list, "z", isChatAlbumImage), null)
+})
+
+test("큰 사진도 미리보기 — 20MB 까지는 사진, 넘으면 파일 카드(2026-12-17 IMG_2206 4.8MB)", () => {
+  assert.equal(isChatAlbumImage({ mimeType: "image/jpeg", size: 5_069_386 }), true)
+  assert.equal(isChatAlbumImage({ mimeType: "image/jpeg", size: 20 * 1024 * 1024 }), true)
+  assert.equal(isChatAlbumImage({ mimeType: "image/jpeg", size: 20 * 1024 * 1024 + 1 }), false)
+  assert.equal(isChatAlbumImage({ mimeType: "image/svg+xml", size: 1000 }), false)
+})
+
+test("묶음 칸 — 9칸까지 그리고 넘치면 마지막 칸에 +N", () => {
+  assert.deepEqual(albumTiles(4), { shown: 4, more: 0 })
+  assert.deepEqual(albumTiles(9), { shown: 9, more: 0 })
+  assert.deepEqual(albumTiles(12), { shown: 9, more: 3 })
+  assert.deepEqual(albumRows(6), [3, 3])
+})
+
+test("한 글로 보낸 묶음은 앞뒤 사진 글과 합치지 않는다 — 한 장짜리 글끼리만 잇는다", () => {
+  const two = (id: string, sec: number) => ({ ...msg(id, "u1", sec), files: [jpg(`${id}1`), jpg(`${id}2`)] })
+  const list = [msg("a", "u1", 0), two("b", 5), msg("c", "u1", 10), msg("d", "u1", 12)]
+  assert.deepEqual(ids(albumRuns(list, isChatAlbumImage)), [["a"], ["b"], ["c", "d"]])
 })

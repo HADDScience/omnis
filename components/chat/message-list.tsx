@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useLayoutEffect, useRef, useState, useCallback } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useCallback } from "react"
 import Link from "next/link"
 import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -10,6 +10,7 @@ import { format } from "date-fns"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowTurnBackwardIcon,
+  Cancel01Icon,
   Delete02Icon,
   Download04Icon,
   PencilEdit01Icon,
@@ -17,7 +18,8 @@ import {
 } from "@hugeicons/core-free-icons"
 import { TASK_STATUS_LABELS, TASK_STATUS_COLORS, PRIORITY_LABELS } from "@/lib/constants"
 import { layoutMessages, tidyBody } from "@/lib/chat-layout"
-import { albumRows, isChatAlbumImage, mergeAlbumRuns } from "@/lib/photo-album"
+import { albumRows, albumTiles, isChatAlbumImage, mergeAlbumRuns } from "@/lib/photo-album"
+import { cancelAllUploads, useUploadsSummary } from "@/lib/upload-progress"
 import { arrivals, followOnAppend } from "@/lib/chat-follow"
 import { ScrollToBottom } from "./scroll-to-bottom"
 import { isStuckToBottom } from "@/lib/agent/scroll-follow"
@@ -884,7 +886,7 @@ const IMAGE_CSS_WIDTH = 280
  * 메시지에 붙은 사진 한 장. 폰의 전사 · 사람 방은 말풍선 없는 카드(화면 폭 70% · 모서리 13)이고 이름을 감춘다.
  * 비율은 받은 뒤 맞추고 높이 상한을 넘으면 잘라 보인다(찌그러지지 않는다). 묶음(tile)은 어느 화면에서나 정사각 칸이다.
  */
-function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: boolean; onOpen?: () => void }) {
+function ImageAttachment({ file: f, tile, onOpen, more = 0 }: { file: FileInfo; tile: boolean; onOpen?: () => void; more?: number }) {
   const uploading = f._uploading
   const [ratio, setRatio] = useState(() => imageRatios.get(f.id) ?? 0.75)
   // WebP 미리보기 → 못 받으면 원본 → 그것도 안 되면 「불러오지 못했어요」. 올리는 중에는 아직 미리보기가 없다
@@ -919,7 +921,7 @@ function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: bool
           ? // 묶음 칸 — 줄(flex) 안에서 같은 폭 · 정사각. 모서리는 묶음 바깥 틀이 둥글린다
             "relative block aspect-square min-w-0 flex-1 overflow-hidden bg-muted"
           : `relative block rounded-md overflow-hidden max-w-[200px] in-data-[messenger]:max-w-[260px] border max-md:in-data-[chat-room-chrome]:rounded-[13px] max-md:in-data-[chat-room-chrome]:border-0 max-md:in-data-[chat-room-chrome]:bg-muted max-md:in-data-[chat-room-chrome]:aspect-(--img-ratio) max-md:in-data-[chat-room-chrome]:max-h-[420px] max-md:in-data-[chat-room-chrome]:min-h-[90px] max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:max-w-none`
-      } ${uploading ? "opacity-60" : "hover:opacity-90"} transition-opacity`}
+      } ${uploading ? (tile ? "" : "opacity-60") : "hover:opacity-90"} transition-opacity`}
       onClick={(e) => {
         e.stopPropagation()
         // 채팅방은 뷰어로 연다. ⌘ · Ctrl · 가운데 단추는 예전처럼 새 탭
@@ -948,11 +950,16 @@ function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: bool
           사진을 불러오지 못했어요
         </span>
       )}
+      {more > 0 && (
+        <span data-album-more className="absolute inset-0 flex items-center justify-center bg-black/45 text-[20px] font-semibold text-white">
+          +{more}
+        </span>
+      )}
       {/* 이름 줄 — 묶음 칸은 이름을 감추고, 올리는 중에만 칸 아래에 「업로드 중」 을 겹쳐 둔다 */}
       <div
         className={`relative px-1.5 py-0.5 text-[10px] in-data-[messenger]:text-[12.5px] text-muted-foreground bg-background/80 truncate overflow-hidden ${
           tile
-            ? uploading ? "absolute! inset-x-0 bottom-0 text-[10px]! leading-[14px]" : "hidden"
+            ? "hidden"
             : uploading ? "max-md:in-data-[chat-room-chrome]:absolute max-md:in-data-[chat-room-chrome]:inset-x-0 max-md:in-data-[chat-room-chrome]:bottom-0" : "max-md:in-data-[chat-room-chrome]:hidden"
         }`}
       >
@@ -970,22 +977,64 @@ function ImageAttachment({ file: f, tile, onOpen }: { file: FileInfo; tile: bool
  * 폭은 사진 한 장과 맞춘다 — 폰 전사 · 사람 방은 화면 폭 70%, 메신저 말풍선 260, 그 밖(업무 스레드 옆 칸 등) 240.
  */
 function PhotoAlbumGrid({ files, openOf }: { files: FileInfo[]; openOf: (f: FileInfo) => (() => void) | undefined }) {
-  const sizes = albumRows(files.length)
+  const { shown, more } = albumTiles(files.length)
+  const visible = files.slice(0, shown)
+  const sizes = albumRows(visible.length)
   const rows = sizes.map((n, r) => {
     const start = sizes.slice(0, r).reduce((a, b) => a + b, 0)
-    return files.slice(start, start + n)
+    return visible.slice(start, start + n)
   })
+  const sending = files.some((f) => f._uploading)
   return (
     <div
       data-attachment-grid
+      data-album-uploading={sending || undefined}
       aria-label={`사진 ${files.length}장`}
-      className="flex w-[240px] max-w-full flex-col gap-[2px] overflow-hidden rounded-lg in-data-[messenger]:w-[260px] max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:rounded-[13px]"
+      className="relative flex w-[240px] max-w-full flex-col gap-[2px] overflow-hidden rounded-lg in-data-[messenger]:w-[260px] max-md:in-data-[chat-room-chrome]:w-[calc(var(--app-vw)*0.7)] max-md:in-data-[chat-room-chrome]:rounded-[13px]"
     >
       {rows.map((row) => (
         <div key={row[0].id} className="flex gap-[2px]">
-          {row.map((g) => <ImageAttachment key={g.id} file={g} tile onOpen={openOf(g)} />)}
+          {row.map((g) => (
+            <ImageAttachment key={g.id} file={g} tile onOpen={openOf(g)} more={more > 0 && g === visible.at(-1) ? more : 0} />
+          ))}
         </div>
       ))}
+      {sending && <AlbumUploading files={files} />}
+    </div>
+  )
+}
+
+/**
+ * 묶음을 올리는 동안 — 격자 위에 옅은 막과 가운데 원(진행 테두리 · X), 그 아래 「1 / 6」(다 올라간 장 / 전체).
+ * X 는 남은 장을 모두 멈추고 말풍선을 거둔다(components/chat/chat-panel.tsx runAlbumUpload)
+ */
+function AlbumUploading({ files }: { files: FileInfo[] }) {
+  const keys = useMemo(() => files.map((f) => f.id), [files])
+  const sizes = useMemo(() => files.map((f) => f.size), [files])
+  const { done, ratio } = useUploadsSummary(keys, sizes)
+  const r = 26
+  const c = 2 * Math.PI * r
+  return (
+    <div data-album-progress className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-black/35">
+      <button
+        type="button"
+        data-album-cancel
+        aria-label="사진 보내기 취소"
+        onClick={(e) => {
+          e.stopPropagation()
+          cancelAllUploads(files.filter((f) => f._uploading).map((f) => f.id))
+        }}
+        className="relative flex size-[60px] items-center justify-center rounded-full bg-black/30 text-white backdrop-blur-md transition-transform active:scale-95"
+      >
+        <svg viewBox="0 0 60 60" aria-hidden className="absolute inset-0 size-full -rotate-90">
+          <circle cx="30" cy="30" r={r} fill="none" strokeWidth="2.5" className="stroke-white/30" />
+          <circle cx="30" cy="30" r={r} fill="none" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - ratio)} className="stroke-white transition-[stroke-dashoffset] duration-200 motion-reduce:transition-none" />
+        </svg>
+        <HugeiconsIcon icon={Cancel01Icon} size={22} aria-hidden />
+      </button>
+      <span data-album-count className="text-[13px] font-semibold tabular-nums text-white [text-shadow:0_1px_3px_rgb(0_0_0/0.5)]">
+        {done} / {files.length}
+      </span>
     </div>
   )
 }
