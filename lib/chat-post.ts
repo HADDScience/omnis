@@ -120,7 +120,7 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
     include: {
       author: { select: { id: true, name: true } },
       task: { select: { id: true, name: true, slug: true } },
-      files: { select: { id: true, name: true, path: true, size: true, mimeType: true } },
+      files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
     },
   })
 
@@ -203,7 +203,7 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
     include: {
       author: { select: { id: true, name: true } },
       task: { select: { id: true, name: true, slug: true } },
-      files: { select: { id: true, name: true, path: true, size: true, mimeType: true } },
+      files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
       // 보낸 직후에도 답장 인용이 보이게 — 폴링을 기다리지 않는다
       replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
     },

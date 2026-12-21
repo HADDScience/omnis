@@ -19,7 +19,7 @@ export async function loadTaskRoom(taskId: string, userId: string) {
       orderBy: { createdAt: "asc" },
       include: {
         author: { select: { id: true, name: true } },
-        files: { select: { id: true, name: true, path: true, size: true, mimeType: true } },
+        files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
         replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
         meetingNote: { select: MEETING_CARD_SELECT },
       },
