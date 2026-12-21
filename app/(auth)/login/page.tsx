@@ -334,11 +334,9 @@ export default function LoginPage() {
               ) : null}
 
               {error && (
-                <div
-                  role="alert"
-                  className="flex flex-col gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive"
-                >
-                  <p>{error}</p>
+                <div className="flex flex-col gap-2 rounded-lg border border-destructive/20 bg-destructive/10 px-3 py-2.5 text-[12.5px] text-destructive">
+                  {/* alert 에는 오류 문장만 — 화면 읽기 · 잠금 시험(password-guard.spec)이 이 글자를 그대로 본다 */}
+                  <p role="alert">{error}</p>
                   {/* 비밀번호가 틀리면 바로 다른 길을 권한다 — 잠금(5번)은 그대로 */}
                   {pwFailed && (
                     <div className="flex flex-wrap items-center gap-1.5 text-foreground">

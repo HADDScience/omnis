@@ -23,7 +23,7 @@ test.describe("auth", { tag: "@auth" }, () => {
     await expect(page.getByText("이름 또는 비밀번호가 올바르지 않습니다.")).toBeVisible()
     await expect(page).toHaveURL(/\/login$/)
     // 틀리면 바로 회사 메일 코드를 권한다 — 잠금(5번)은 그대로
-    await expect(page.getByRole("alert").getByRole("button", { name: "회사 메일로 코드 받기" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "회사 메일로 코드 받기" })).toBeVisible()
   })
 
   // 지키는 것: 관리자 계정은 로그인하면 업무 화면에서 시작한다

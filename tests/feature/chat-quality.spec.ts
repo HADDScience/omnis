@@ -19,6 +19,7 @@ async function login(page: Page, name: DemoUser) {
   await page.goto("/login", { waitUntil: "networkidle" })
   await page.waitForTimeout(1500)
   await page.locator('input[type="text"]').first().fill(name)
+  await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
   await page.locator('input[type="password"]').first().fill(DEMO_PASSWORD)
   await page.getByRole("button", { name: "로그인", exact: true }).click()
   await page.waitForURL((u) => !u.pathname.endsWith("/login"), { timeout: 40_000 })

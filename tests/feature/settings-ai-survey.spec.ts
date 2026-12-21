@@ -119,7 +119,7 @@ test.describe("AI 활용 설문 @settings", () => {
     const card = page.locator("[data-ai-survey-entry]")
     await expect(card).toContainText("설문 참여하기")
     // 카드는 로그아웃 줄 아래에 있다
-    const logoutY = (await page.getByRole("button", { name: "로그아웃" }).boundingBox())!.y
+    const logoutY = (await page.getByRole("button", { name: "로그아웃", exact: true }).boundingBox())!.y
     expect((await card.boundingBox())!.y).toBeGreaterThan(logoutY)
     await card.click()
     await expect(page.locator('[data-ai-survey="intro"]')).toBeVisible({ timeout: 30_000 })
