@@ -79,6 +79,8 @@ export const FLAG_DEFS: readonly FlagDef[] = [
     fallback: "off",
     valueLabels: { off: "업무 이름 · 최근 글만", line: "상태 한 줄 더함", open: "열린 질문 업무 후보에 넣음", both: "둘 다" },
   },
+  // 업무 색인(EmbeddingChunk TASK) 문서에 그 업무 첫 글(전사방 글만) 앞부분을 넣는다 — 저녁 사례 9-3(12/17). 켠 뒤 색인을 다시 만들어야 고르게 된다
+  { key: "TASK_EMBED_FIRST", label: "업무 색인 — 첫 글 본문", values: ["off", "on"], fallback: "off", valueLabels: { off: "이름 · 상태 · 배경만", on: "첫 글 본문 더함" } },
   // 없으면 auto(채택률로 정한다) — 지금 동작. off · on 만 강제
   { key: "CARD_AUTO_APPLY", label: "카드 제안 자동 반영", values: ["auto", "on", "off"], fallback: "auto", valueLabels: { auto: "채택률로", on: "늘 자동", off: "늘 확인" } },
 ]

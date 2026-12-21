@@ -3,7 +3,7 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import {
   actOf, addressBook, askedTasks, bodyOf, mergeCandidates, addressees, classOf, kindAsk, mediaPieces, needsSplit, openQuestionFor, parsePick, parseSplit, pickAsk, routeMode, routeSplitOn,
-  routeStateMode, routeTitle, seededOrder, stateLine, taskAction, taskText, ROUTE, type Person, type TaskCard,
+  routeStateMode, routeTitle, seededOrder, dedupNew, nearest, pieceState, proposalDoc, retrieveQuery, stateLine, taskAction, taskText, ROUTE, type Person, type TaskCard,
 } from "./route-rules"
 import { gatewayJevMany, jevManyBody, JevError, JEV_MODEL, JEV_URL } from "../collect/jev"
 
@@ -252,4 +252,34 @@ test("지원사업 신청 · 선정은 연혁(record), grant_decision 은 선정
   assert.ok(c.grant_decision.includes("record(연혁·실적)다"), "선정 통보는 record 로 보낸다고 적는다")
   for (const k of Object.keys(c)) assert.ok(c[k].length <= 320, `${k} 기준 문구가 너무 길다`)
   assert.ok(KIND_INSTRUCTIONS.includes("record (company history)"))
+})
+
+// 지키는 것: 저녁 사례 ② — 질의 · Jev state 맨 앞에 글 시각과 「내일 = 실제 날짜」 가 들어간다
+test("날짜 맥락 — 질의 · 조각 state", () => {
+  const at = new Date("2026-12-15T01:43:00Z")
+  const q = retrieveQuery("김아리", "내일 저녁 시간 장소 알려주세요", [{ author: "허채정", content: "공지" }], at)
+  assert.equal(q.split("\n")[0], "(글 시각) 2026-12-15(화) 10:43 KST · 내일 = 12/16(수)")
+  assert.equal(q.split("\n").length, 3)
+  const st = pieceState("김아리", [{ start: 0, end: 5, text: "내일 저녁", from: "body" }], 0, [], at)
+  assert.equal(st.date, "2026-12-15(화) 10:43 KST · 내일 = 12/16(수)")
+  assert.equal(pieceState("김아리", [{ start: 0, end: 5, text: "내일 저녁", from: "body" }], 0, []).date, undefined)
+})
+
+// 지키는 것: 같은 사람 · 같은 날 제안이 먼저 합쳐지고, 그다음 실제 업무 · 다른 제안 중 문턱 넘은 더 가까운 쪽으로 묻기, 아무것도 안 넘으면 새 업무 그대로
+test("새 업무 제안 줄이기", () => {
+  const me = { authorId: "u1", day: "2026-12-15" }
+  const props = [
+    { ref: "m1:0", authorId: "u1", day: "2026-12-15", score: 0.74 },
+    { ref: "m2:0", authorId: "u2", day: "2026-12-15", score: 0.81 },
+    { ref: "m3:0", authorId: "u1", day: "2026-12-14", score: 0.6 },
+  ]
+  const near = nearest([{ taskId: "t1", score: 0.77 }, { taskId: "t2", score: 0.7 }], props, me)
+  assert.deepEqual(near, { task: { kind: "task", id: "t1", score: 0.77 }, proposal: { kind: "proposal", id: "m2:0", score: 0.81 }, same: { kind: "same", id: "m1:0", score: 0.74 } })
+  const at = { sameDayAt: 0.72, dupTaskAt: 0.75, dupProposalAt: 0.8 }
+  assert.deepEqual(dedupNew(near, at), { action: "join_proposal", hit: near.same })
+  assert.deepEqual(dedupNew(near, { ...at, sameDayAt: 0.9 }), { action: "ask", hit: near.proposal })
+  assert.deepEqual(dedupNew(near, { ...at, sameDayAt: 0.9, dupProposalAt: 0.9 }), { action: "ask", hit: near.task })
+  assert.equal(dedupNew(near, { sameDayAt: 0.9, dupTaskAt: 0.9, dupProposalAt: 0.9 }), null)
+  assert.equal(dedupNew(nearest([], [], me), at), null)
+  assert.equal(proposalDoc("허채정", "12월 16일   저녁 식사 w. 이제훈 이사님").split("\n")[0], "[업무] (새 업무 제안) 12월 16일 저녁 식사 w. 이제훈 이사님")
 })
