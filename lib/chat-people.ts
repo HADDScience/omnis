@@ -221,7 +221,7 @@ export async function leavePeopleRoom(roomId: string, userId: string): Promise<P
 const MESSAGE_INCLUDE = {
   author: { select: { id: true, name: true } },
   task: { select: { id: true, name: true, slug: true } },
-  files: { select: { id: true, name: true, path: true, size: true, mimeType: true } },
+  files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
   replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
 } satisfies Prisma.ChatMessageInclude
 

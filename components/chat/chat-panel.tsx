@@ -699,7 +699,7 @@ export function ChatPanel({
 
   /**
    * 사진 여러 장을 한 글(사진 묶음)로 — 카톡 「묶어 보내기」. 말풍선(격자)은 이미 떠 있고, 칸마다 키 `up-{tempId}-{i}` 로 진행을 적는다.
-   * 세 장씩 나눠 올리고, 다 올라가면 글 하나로 보낸다. 격자 가운데 X 는 남은 장을 모두 멈추고 말풍선을 거둔다
+   * 한 장씩 차례로 올리고, 다 올라가면 글 하나로 보낸다. 격자 가운데 X 는 남은 장을 모두 멈추고 말풍선을 거둔다
    */
   const runAlbumUpload = useCallback(
     async (tempId: string, files: File[], clientId: string, replyToId?: string) => {
@@ -731,7 +731,8 @@ export function ChatPanel({
           }
         }
       }
-      await Promise.all(Array.from({ length: Math.min(3, files.length) }, worker))
+      // 한 장씩 차례로 — 고른 순서가 그대로 묶음 순서(파일 행의 만든 시각)가 되고, 「1 / 6」 이 하나씩 오른다
+      await worker()
       if (stopped) {
         // 한 장을 멈추면 묶음 전체를 거둔다 — 나머지 올리던 것도 멈춘다
         cancelAllUploads(keys)

@@ -16,7 +16,7 @@ export type FeedView = "all" | "task" | "dm" | "ai"
 const INCLUDE = {
   author: { select: { id: true, name: true } },
   task: { select: { id: true, name: true, slug: true } },
-  files: { select: { id: true, name: true, path: true, size: true, mimeType: true } },
+  files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
   mentions: true,
 } as const
 
