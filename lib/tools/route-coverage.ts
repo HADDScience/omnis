@@ -36,6 +36,7 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "account/login-code POST": system(AUTH),
   "account/password POST": system(AUTH),
   "account/password/snooze POST": system(AUTH),
+  "account/sessions POST": system(AUTH),
   "activity GET": ["list_activity"],
   "admin/flags GET": ["get_flags"],
   "admin/flags PUT": ["set_flag"],

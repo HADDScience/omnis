@@ -58,6 +58,7 @@ test.describe("화면 안내 설명창 — 보이는 화면 안", { tag: ["@onbo
     })
     await page.goto("/login")
     await page.getByRole("textbox", { name: "이름", exact: true }).fill(name)
+    await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
     await page.getByRole("textbox", { name: "비밀번호", exact: true }).fill(password)
     await page.getByRole("button", { name: "로그인", exact: true }).click()
     await page.waitForURL("**/chat", { timeout: 20_000 })

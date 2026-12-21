@@ -42,6 +42,7 @@ test("쿠키는 있는데 세션이 비면 — 동시 401 여럿에도 알림 �
   expect(loginVisits).toHaveLength(1)
 
   await page.getByRole("textbox", { name: "이름" }).fill("사원1")
+  await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
   await page.getByRole("textbox", { name: "비밀번호" }).fill(DEMO_PASSWORD)
   await page.getByRole("button", { name: "로그인", exact: true }).click()
   await page.waitForURL((u) => u.pathname === "/tasks", { timeout: 20_000 })

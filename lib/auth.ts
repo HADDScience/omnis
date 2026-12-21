@@ -14,6 +14,35 @@ import { isCodeShape } from "./login-code"
 import { PASSWORD_ENTITY } from "./password-state"
 import { accessExpired } from "./access/intern-policy"
 import { authErrorSummary, sessionDropReason } from "./auth-log"
+import { LINK_COOKIE, LINK_TTL_MS, decodePending, encodePending, linkLoginPath, readCookie } from "./social-link-pending"
+import { safeReturnPath } from "./login-return"
+import { epochProofMatches, epochStale, tokenEpoch } from "./session-epoch"
+
+const authSecret = () => process.env.AUTH_SECRET || process.env.NEXTAUTH_SECRET || ""
+
+/** 세션 길이 — 180일. 쓰는 동안 계속 늘어난다(updateAge: 요청마다 쿠키를 다시 써서 그때부터 180일) */
+export const SESSION_MAX_AGE_S = 180 * 24 * 60 * 60
+
+/** next/headers 의 쿠키 저장소 — Auth.js 라우트 안에서만 쓴다. 밖(시험 등)이면 null */
+async function cookieJar() {
+  try {
+    const { cookies } = await import("next/headers")
+    return await cookies()
+  } catch {
+    return null
+  }
+}
+
+/** Auth.js 가 소셜 왕복 동안 쥐고 있는 돌아갈 곳 — 같은 오리진 경로만 */
+function returnPathFromCallbackCookie(raw: string | undefined): string | null {
+  if (!raw) return null
+  try {
+    const u = new URL(raw, "https://same-origin.invalid")
+    return safeReturnPath(`${u.pathname}${u.search}`)
+  } catch {
+    return null
+  }
+}
 
 /**
  * 로그인 실패 — `code` 에 남은 횟수 · 잠금 시각을 싣는다(lib/login-attempts.ts, 로그인 화면이 읽는다).
@@ -70,6 +99,8 @@ const providers: Provider[] = [
     credentials: {
       identifier: { label: "이름 또는 웍스 메일", type: "text" },
       code: { label: "로그인 코드", type: "text" },
+      // "1" 이면 연결 대기 중인 소셜(서명 쿠키)을 이 계정에 잇는다 — lib/social-link-pending.ts
+      link: { label: "소셜 연결", type: "text" },
     },
     async authorize(credentials, request) {
       const identifier = normalizeLoginName(String(credentials?.identifier ?? ""))
@@ -78,7 +109,9 @@ const providers: Provider[] = [
       const ip = clientIp(request?.headers)
       const before = await loginAttemptInfo(identifier, ip)
       if (before.locked) throw new LoginFailed(encodeAttemptCode(before))
-      const user = await verifyLoginCode(identifier, code)
+      const found = await verifyLoginCode(identifier, code)
+      // 끝나는 날이 지난 계정(인턴 기간 끝)은 코드가 맞아도 막는다 — 비밀번호 로그인과 같은 모양
+      const user = found && !accessExpired(found.accessUntil) ? found : null
       if (!user) {
         await recordLoginFailure(identifier, ip)
         throw new LoginFailed(encodeAttemptCode(await loginAttemptInfo(identifier, ip)))
@@ -87,10 +120,32 @@ const providers: Provider[] = [
       await prisma.activityLog.create({
         data: { userId: user.id, entity: PASSWORD_ENTITY, entityId: user.id, action: "code_login", title: "로그인 코드로 로그인" },
       })
+      if (String(credentials?.link ?? "") === "1") await linkPendingSocial(user.id, request?.headers?.get("cookie"))
       return { id: user.id, name: user.name, email: user.email, role: user.role }
     },
   }),
 ]
+
+/**
+ * 웍스 메일 코드로 본인임이 확인된 사람에게, 연결 대기 중인 소셜을 잇는다(2026-12-21).
+ * 누구에게 이을지는 코드가 정한다 — 소셜 이메일 · 표시명은 보지 않는다. 쿠키는 쓰든 못 쓰든 지운다.
+ * 잇지 못해도(이미 남에게 연결 · 같은 제공자가 이미 있음) 로그인은 그대로 된다 — 코드로 본인은 확인됐다.
+ */
+async function linkPendingSocial(userId: string, cookieHeader: string | null | undefined) {
+  const pending = decodePending(readCookie(cookieHeader, LINK_COOKIE), authSecret())
+  ;(await cookieJar())?.delete(LINK_COOKIE)
+  if (!pending) return
+  const result = await linkIdentity(userId, { provider: pending.provider, providerAccountId: pending.providerAccountId, email: pending.email })
+  await prisma.activityLog.create({
+    data: {
+      userId,
+      entity: "auth.social",
+      entityId: userId,
+      action: result.ok ? "linked" : `link_${result.reason}`,
+      title: `${pending.provider} 로그인 연결${result.ok ? "" : " 못 함"} — 로그인 코드로 본인 확인`,
+    },
+  })
+}
 
 if (process.env.AUTH_GOOGLE_ID && process.env.AUTH_GOOGLE_SECRET) providers.push(Google)
 if (process.env.AUTH_KAKAO_ID && process.env.AUTH_KAKAO_SECRET) providers.push(Kakao)
@@ -109,10 +164,12 @@ const nextAuth = NextAuth({
      *
      * 1. 이미 연결된 소셜  → 그 자체 계정으로 로그인
      * 2. 연결 안 됐는데 로그인 중 → 지금 계정에 연결 (설정에서 "연결" 누른 경우)
-     * 3. 연결 안 됐고 로그인도 안 됨 → 거부. 소셜만으로는 계정이 생기지 않는다.
+     * 3. 연결 안 됐고 로그인도 안 됨 → 로그인하지 않는다. 소셜만으로는 계정이 생기지도, 남의 계정에 붙지도 않는다.
+     *    대신 소셜 정보를 서명한 10분짜리 쿠키에 담아 로그인 화면(「처음이시네요」)으로 보내고, 거기서
+     *    옴니스 이름 → 웍스 메일 코드로 본인임을 보인 사람에게만 잇는다(2026-12-21, lib/social-link-pending.ts).
      *
-     * 3번이 이 설계의 핵심이다. 소셜 이메일로 사람을 짐작해 새 계정을 만들면
-     * 구글 계정 가진 아무나 사내 업무 데이터에 들어온다.
+     * 3번이 이 설계의 핵심이다. 소셜 이메일 · 표시명으로 사람을 짐작해 계정을 만들거나 묶으면
+     * 구글 계정 가진 아무나 사내 업무 데이터에 들어온다. 누구 계정인지는 언제나 회사 메일로 받은 코드가 정한다.
      */
     async signIn({ user, account }) {
       if (!account || account.provider === "credentials" || account.provider === "login-code") return true
@@ -130,14 +187,29 @@ const nextAuth = NextAuth({
       }
 
       const current = await authWithIntern()
-      if (!current?.user?.id) return "/login?error=notlinked"
+      if (!current?.user?.id) {
+        const secret = authSecret()
+        const provider = account.provider
+        if (!secret || (provider !== "google" && provider !== "kakao")) return `${BASE_PATH}/login?error=notlinked`
+        const jar = await cookieJar()
+        if (!jar) return `${BASE_PATH}/login?error=notlinked`
+        jar.set(LINK_COOKIE, encodePending({ provider, providerAccountId: account.providerAccountId, email: social.email, at: Date.now() }, secret), {
+          httpOnly: true,
+          sameSite: "lax",
+          secure: process.env.NODE_ENV === "production",
+          path: "/",
+          maxAge: LINK_TTL_MS / 1000,
+        })
+        const back = returnPathFromCallbackCookie(jar.get("__Secure-authjs.callback-url")?.value ?? jar.get("authjs.callback-url")?.value)
+        return `${BASE_PATH}${linkLoginPath(provider, back)}`
+      }
 
       const result = await linkIdentity(current.user.id, social)
       if (!result.ok) return `/settings/profile?error=${result.reason}`
       return true
     },
 
-    async jwt({ token, user, account }) {
+    async jwt({ token, user, account, trigger, session }) {
       if (user && account) {
         if (account.provider === "credentials" || account.provider === "login-code") {
           token.id = user.id
@@ -155,14 +227,17 @@ const nextAuth = NextAuth({
           token.name = owner.name
           token.email = owner.email
         }
+        // 세션 세대 — 「다른 기기 모두 로그아웃」 이 올리면 이 세션은 다음 요청에서 끊긴다(lib/session-epoch.ts)
+        const me = await prisma.user.findUnique({ where: { id: token.id as string }, select: { sessionEpoch: true } })
+        token.epoch = me?.sessionEpoch ?? 0
       } else if (token.id) {
         // 요청마다 계정을 다시 읽는다 — 역할 · 비활성 · 끝나는 날이 다음 요청에 바로 먹는다(인턴 ↔ 직원 전환 포함).
         // 없는 계정(DB reseed)도 세션을 끊는다(그러지 않으면 후속 write 에서 FK violation)
-        let current: { role: string; isActive: boolean; accessUntil: Date | null } | null
+        let current: { role: string; isActive: boolean; accessUntil: Date | null; sessionEpoch: number } | null
         try {
           current = await prisma.user.findUnique({
             where: { id: token.id as string },
-            select: { role: true, isActive: true, accessUntil: true },
+            select: { role: true, isActive: true, accessUntil: true, sessionEpoch: true },
           })
         } catch (err) {
           // 계정을 못 읽으면 세션이 비고 화면 API 가 401 이 된다 — 까닭을 남긴다(2026-12-14 운영 401, 토큰 값은 남기지 않는다)
@@ -172,6 +247,15 @@ const nextAuth = NextAuth({
         const dropped = sessionDropReason(current && { isActive: current.isActive, accessExpired: accessExpired(current.accessUntil) })
         if (dropped) {
           console.warn("[auth:jwt] 세션을 끊음", { userId: token.id, reason: dropped })
+          return {}
+        }
+        // 「다른 기기 모두 로그아웃」 을 누른 기기만 새 세대로 갈아탄다 — 서버가 서명한 증표가 있어야 한다
+        const proof = trigger === "update" ? (session as { epochProof?: unknown } | undefined)?.epochProof : undefined
+        if (proof !== undefined && epochProofMatches(token.id as string, current!.sessionEpoch, proof, authSecret())) {
+          token.epoch = current!.sessionEpoch
+        }
+        if (epochStale(token.epoch, current!.sessionEpoch)) {
+          console.warn("[auth:jwt] 세션을 끊음", { userId: token.id, reason: "다른 기기 로그아웃", tokenEpoch: tokenEpoch(token.epoch) })
           return {}
         }
         token.role = current!.role
@@ -221,17 +305,21 @@ const nextAuth = NextAuth({
   pages: {
     signIn: `${BASE_PATH}/login`,
   },
+  // 2026-12-21: 90일 → 180일. 쓰는 동안 계속 늘어난다(마지막으로 쓴 날부터 180일). 실측 · 까닭: omnis-reports/login-ux-261221.md
   session: {
     strategy: "jwt",
-    maxAge: 90 * 24 * 60 * 60,
+    maxAge: SESSION_MAX_AGE_S,
     updateAge: 60,
   },
   jwt: {
-    maxAge: 90 * 24 * 60 * 60,
+    maxAge: SESSION_MAX_AGE_S,
   },
 })
 
 export const { handlers, signIn, signOut } = nextAuth
+
+/** 세션 갱신(서버) — 「다른 기기 모두 로그아웃」 이 누른 기기의 세션을 새 세대로 바꿀 때 쓴다 */
+export const updateSession = nextAuth.unstable_update
 
 type SessionOf = Session | null
 

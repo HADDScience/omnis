@@ -69,7 +69,7 @@ export function codeMail(code: string): { subject: string; text: string } {
       "",
       `    ${code}`,
       "",
-      "10분 동안 한 번만 쓸 수 있습니다. 로그인하면 바로 새 비밀번호를 만듭니다.",
+      "10분 동안 한 번만 쓸 수 있습니다.",
       "요청한 적이 없다면 이 메일은 무시하세요.",
       "",
       "— 옴니스",

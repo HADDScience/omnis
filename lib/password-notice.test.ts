@@ -61,3 +61,40 @@ test("바꾼 뒤 남은 「나중에」 는 무시한다", () => {
   ]
   assert.equal(passwordNotice(logs, at(3)).pending, false)
 })
+
+test("본인 비밀번호가 없는 사람이 코드로 들어오면 비밀번호부터 — 기록 없음 · 관리자가 정한 것", () => {
+  assert.deepEqual(passwordNotice([{ action: "code_login", createdAt: at(0) }], at(0)), { pending: true, showNotice: false, snoozedUntil: null, mustSet: true })
+  const afterReset = [
+    { action: "reset", createdAt: at(0) },
+    { action: "code_login", createdAt: at(1) },
+  ]
+  assert.equal(passwordNotice(afterReset, at(1)).mustSet, true)
+})
+
+test("본인 비밀번호가 있으면 코드로 들어와도 막지 않는다(2026-12-21)", () => {
+  const logs = [
+    { action: "changed", createdAt: at(0) },
+    { action: "code_login", createdAt: at(5) },
+  ]
+  assert.deepEqual(passwordNotice(logs, at(5)), { pending: false, showNotice: false, snoozedUntil: null, mustSet: false })
+})
+
+test("코드로 들어와 비밀번호를 만들면 풀린다 · 다시 코드로 들어와도 막지 않는다", () => {
+  const logs = [
+    { action: "reset", createdAt: at(0) },
+    { action: "code_login", createdAt: at(1) },
+    { action: "changed", createdAt: at(1.01) },
+    { action: "code_login", createdAt: at(3) },
+  ]
+  assert.equal(passwordNotice(logs, at(3)).mustSet, false)
+  assert.equal(passwordNotice(logs.slice(0, 3), at(2)).mustSet, false)
+})
+
+test("본인 비밀번호 뒤 관리자가 다시 정했으면 코드 로그인 때 다시 만든다", () => {
+  const logs = [
+    { action: "changed", createdAt: at(0) },
+    { action: "reset", createdAt: at(2) },
+    { action: "code_login", createdAt: at(3) },
+  ]
+  assert.equal(passwordNotice(logs, at(3)).mustSet, true)
+})

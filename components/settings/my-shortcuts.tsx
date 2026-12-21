@@ -1,7 +1,9 @@
 "use client"
 
-import type { ReactNode } from "react"
+import { useState, type ReactNode } from "react"
 import { signOut } from "next-auth/react"
+import { toast } from "sonner"
+import { apiUrl } from "@/lib/base-path"
 import { clearFileCache } from "@/lib/file-cache/client"
 import { clearChatCache } from "@/lib/chat-cache"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -9,6 +11,7 @@ import {
   AiMagicIcon,
   ArrowRight01Icon,
   BookOpen01Icon,
+  LaptopPhoneSyncIcon,
   Logout01Icon,
 } from "@hugeicons/core-free-icons"
 import { Card, CardContent } from "@/components/ui/card"
@@ -93,6 +96,7 @@ export function MyShortcuts({ below }: { /** 메뉴 카드(로그아웃 줄) 바
           {/* 검색 줄이 있던 자리(2026-11-06 ⌘K 검색을 걷었다) */}
           <InstallAppRow />
           {/* 테마는 마이 > 일반으로 옮겼다(2026-11-11, general-settings.tsx) */}
+          <SignOutOthersRow />
           <Row
             className="text-destructive"
             icon={<HugeiconsIcon icon={Logout01Icon} size={16} aria-hidden />}
@@ -111,5 +115,28 @@ export function MyShortcuts({ below }: { /** 메뉴 카드(로그아웃 줄) 바
     </Card>
     {below}
     </>
+  )
+}
+
+/**
+ * 다른 기기 모두 로그아웃(2026-12-21) — 이 기기는 남고 나머지 세션은 다음 요청에서 끊긴다(app/api/account/sessions).
+ * 세션이 180일이라, 잃어버린 폰 · 남의 PC 에 남은 세션을 끊을 길이 있어야 한다.
+ */
+function SignOutOthersRow() {
+  const [busy, setBusy] = useState(false)
+  return (
+    <Row
+      icon={<HugeiconsIcon icon={LaptopPhoneSyncIcon} size={16} className="text-muted-foreground" aria-hidden />}
+      label="다른 기기 모두 로그아웃"
+      trailing={<span />}
+      onClick={async () => {
+        if (busy) return
+        setBusy(true)
+        const res = await fetch(apiUrl("/api/account/sessions"), { method: "POST" }).catch(() => null)
+        setBusy(false)
+        if (res?.ok) toast.success("다른 기기에서 모두 로그아웃했습니다")
+        else toast.error("로그아웃하지 못했습니다. 잠시 뒤 다시 시도하세요.")
+      }}
+    />
   )
 }

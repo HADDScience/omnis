@@ -1,7 +1,6 @@
 "use client"
 
 import { useState } from "react"
-import { useRouter } from "next/navigation"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { PasswordInput } from "@/components/ui/password-input"
@@ -11,10 +10,9 @@ import { PASSWORD_MIN, passwordProblem } from "@/lib/password-policy"
 
 /**
  * 본인 비밀번호 변경 폼. `required` 면 관리자가 정해 준 임시 비밀번호를 쓰는 중이라
- * 바꾼 뒤 앱으로 돌려보낸다. 막지는 않는다(2026-11-06 핫픽스).
+ * 바꾼 뒤 돌아갈 곳(`returnTo` — SSO · 공지 링크 · 보던 화면, 없으면 채팅)으로 보낸다. 막지는 않는다(2026-11-06 핫픽스).
  */
-export function ChangePasswordForm({ required, mustSet = false }: { required: boolean; mustSet?: boolean }) {
-  const router = useRouter()
+export function ChangePasswordForm({ required, mustSet = false, returnTo = null }: { required: boolean; mustSet?: boolean; returnTo?: string | null }) {
   const [current, setCurrent] = useState("")
   const [next, setNext] = useState("")
   const [confirm, setConfirm] = useState("")
@@ -44,10 +42,8 @@ export function ChangePasswordForm({ required, mustSet = false }: { required: bo
     setNext("")
     setConfirm("")
     setDone(true)
-    if (required) {
-      router.push("/chat")
-      router.refresh()
-    }
+    // 돌아갈 곳은 basePath 를 포함한 주소이고 /sso/authorize 는 라우트 핸들러(302)라 통째로 옮긴다
+    if (required) window.location.assign(returnTo ?? apiUrl("/chat"))
   }
 
   return (

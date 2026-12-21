@@ -3,7 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { test } from "node:test"
 
-import { PROTECTED_PREFIXES, RETURN_PARAM, hasSessionCookie, loginPath, needsLogin, safeReturnPath } from "./login-return"
+import { PROTECTED_PREFIXES, RETURN_PARAM, hasSessionCookie, loginPath, needsLogin, passwordSetupPath, safeReturnPath } from "./login-return"
 
 test("돌아갈 곳 — 같은 사이트의 경로는 쿼리 · 해시까지 그대로", () => {
   assert.equal(safeReturnPath("/settings/ai-survey"), "/settings/ai-survey")
@@ -58,4 +58,12 @@ test("세션 쿠키 — Auth.js 이름(https 접두 · 나뉜 조각)만", () =>
   assert.equal(hasSessionCookie(["__Secure-authjs.session-token.0", "__Secure-authjs.session-token.1"]), true)
   assert.equal(hasSessionCookie(["authjs.csrf-token", "authjs.callback-url", "omnis_survey_banner_dismissed"]), false)
   assert.equal(hasSessionCookie([]), false)
+})
+
+test("비밀번호 만들기 화면도 돌아갈 곳을 싣는다 — 만든 뒤 SSO · 공지 링크로 돌아간다(2026-12-21)", () => {
+  assert.equal(passwordSetupPath(null), "/account/password")
+  assert.equal(passwordSetupPath("/sso/authorize?client_id=x"), "/account/password?callbackUrl=%2Fsso%2Fauthorize%3Fclient_id%3Dx")
+  assert.equal(passwordSetupPath("/tasks", true), "/account/password?from=code&callbackUrl=%2Ftasks")
+  assert.equal(passwordSetupPath("//evil.com", true), "/account/password?from=code", "밖으로 가는 주소는 싣지 않는다")
+  assert.equal(passwordSetupPath("/login?x=1"), "/account/password")
 })

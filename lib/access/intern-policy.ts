@@ -22,6 +22,7 @@ export const INTERN_API: readonly Rule[] = [
   { path: "account/identities" },
   { path: "account/password" },
   { path: "account/password/snooze" },
+  { path: "account/sessions" },
   { path: "invite/**" },
   { path: "health" },
   { path: "status" },

@@ -2,11 +2,14 @@ import { test, expect } from "@playwright/test"
 import { ADMINS, MEMBERS, DEMO_PASSWORD, login, quickLogin } from "./_setup"
 
 test.describe("auth", { tag: "@auth" }, () => {
-  // 지키는 것: 로그인 화면에 이름 · 비밀번호 칸이 있다
+  // 지키는 것: 로그인 화면의 주 경로는 회사 메일 코드이고, 비밀번호 칸은 「비밀번호로 로그인」 뒤에 있다(2026-12-21)
   test("로그인 페이지가 시연용 데모 안내를 표시한다", async ({ page }) => {
     await page.goto("/login")
     await expect(page.getByText("Omnis", { exact: true })).toBeVisible()
     await expect(page.getByRole("textbox", { name: "이름" })).toBeVisible()
+    await expect(page.getByRole("button", { name: "회사 메일로 코드 받기" })).toBeVisible()
+    await expect(page.getByRole("textbox", { name: "비밀번호" })).toHaveCount(0)
+    await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
     await expect(page.getByRole("textbox", { name: "비밀번호" })).toBeVisible()
   })
 
@@ -14,10 +17,13 @@ test.describe("auth", { tag: "@auth" }, () => {
   test("잘못된 비밀번호는 에러 메시지를 보여준다", async ({ page }) => {
     await page.goto("/login")
     await page.getByRole("textbox", { name: "이름" }).fill("팀장")
+    await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
     await page.getByRole("textbox", { name: "비밀번호" }).fill("wrong-password")
     await page.getByRole("button", { name: "로그인", exact: true }).click()
     await expect(page.getByText("이름 또는 비밀번호가 올바르지 않습니다.")).toBeVisible()
     await expect(page).toHaveURL(/\/login$/)
+    // 틀리면 바로 회사 메일 코드를 권한다 — 잠금(5번)은 그대로
+    await expect(page.getByRole("alert").getByRole("button", { name: "회사 메일로 코드 받기" })).toBeVisible()
   })
 
   // 지키는 것: 관리자 계정은 로그인하면 업무 화면에서 시작한다

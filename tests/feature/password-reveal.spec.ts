@@ -72,6 +72,7 @@ test.describe("화면", () => {
       await page.setViewportSize(viewport)
       await page.context().clearCookies()
       await page.goto("/login")
+      await page.getByRole("button", { name: "비밀번호로 로그인" }).click({ timeout: 30_000 })
       await page.locator("#password").waitFor({ timeout: 30_000 })
       await page.locator("#password").fill("demo1234")
       await shot(page, `${kind}-login`)
@@ -102,6 +103,7 @@ test.describe("동작", () => {
 
   test("로그인 — 눈 토글로 보이고 숨고, 자동완성 current-password 는 그대로", async ({ page }) => {
     await page.goto("/login")
+    await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
     await expect(page.locator("#password")).toHaveAttribute("autocomplete", "current-password")
     await checkToggle(page, "password", "비밀번호", "demo1234")
   })

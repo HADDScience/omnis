@@ -62,6 +62,7 @@ test.describe("onboarding", { tag: ["@onboarding", "@nav"] }, () => {
   async function login(page: Page) {
     await page.goto("/login")
     await page.getByRole("textbox", { name: "이름", exact: true }).fill(name)
+    await page.getByRole("button", { name: "비밀번호로 로그인" }).click()
     await page
       .getByRole("textbox", { name: "비밀번호", exact: true })
       .fill(password)
@@ -630,6 +631,7 @@ test.describe("onboarding", { tag: ["@onboarding", "@nav"] }, () => {
       const a = await ctx.newPage()
       await a.goto("/login")
       await a.getByRole("textbox", { name: "이름", exact: true }).fill(adminName)
+      await a.getByRole("button", { name: "비밀번호로 로그인" }).click()
       await a.getByRole("textbox", { name: "비밀번호", exact: true }).fill(adminPassword)
       await a.getByRole("button", { name: "로그인", exact: true }).click()
       await a.waitForURL("**/chat")

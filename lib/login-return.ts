@@ -59,3 +59,16 @@ export function loginPath(returnTo: string | null | undefined): string {
   const back = safeReturnPath(returnTo)
   return back ? `/login?${RETURN_PARAM}=${encodeURIComponent(back)}` : "/login"
 }
+
+/**
+ * 비밀번호 만들기 화면 — 만든 뒤 돌아갈 곳을 싣는다(2026-12-21: 전에는 언제나 /chat 으로 가서 SSO · 공지 링크가 끊겼다).
+ * `fromCode` 면 로그인 코드로 막 들어온 길이다 — 본인 비밀번호가 이미 있으면 화면이 곧바로 돌아갈 곳으로 넘긴다.
+ */
+export function passwordSetupPath(returnTo: string | null | undefined, fromCode = false): string {
+  const back = safeReturnPath(returnTo)
+  const q = new URLSearchParams()
+  if (fromCode) q.set("from", "code")
+  if (back) q.set(RETURN_PARAM, back)
+  const qs = q.toString()
+  return qs ? `/account/password?${qs}` : "/account/password"
+}
