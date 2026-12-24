@@ -13,7 +13,8 @@ import { appendFile } from "node:fs/promises"
 import webpush from "web-push"
 
 import { prisma } from "@/lib/db"
-import { PREF_FIELD, presenceTargets, pushAllowed, type NotifyCategory } from "@/lib/notify-rules"
+import { PREF_FIELD, pushAllowed, type NotifyCategory } from "@/lib/notify-rules"
+import { deliverInOrder, routeDevices, type Attempt } from "@/lib/push-routing"
 import { recordServerUiEvents, uiMetricsServerEnabled } from "@/lib/ui-metrics/server"
 import { pushSendAllowed } from "@/lib/push-env"
 import { actingAsTestAccount, isTestAccount, withoutTestAccounts } from "@/lib/test-accounts"
@@ -49,6 +50,8 @@ export interface PushPayload {
   renotify?: boolean
   /** 이 알림이 가리키는 방 주소. 그 주소를 포커스된 창이 보고 있으면 service worker 가 띄우지 않는다 */
   roomPath?: string
+  /** 기기가 꺼져 있을 때 푸시 서비스가 들고 있는 시간(초). 없으면 채팅 1시간 · 그 밖 24시간 */
+  ttl?: number
 }
 
 /** 이 사람들 중 이 종류의 푸시를 끈 사람 — 행이 없으면 켜짐이라 끈 행만 읽는다 */
@@ -64,11 +67,11 @@ export async function pushOffUserIds(userIds: string[], category: NotifyCategory
 export type PushResult = { sent: number; removed: number; skipped?: "unconfigured" | "dry_run" | "pref_off" | "not_production" }
 
 /**
- * 한 사람의 모든 기기로 보낸다. category 를 주면 그 사람의 종류 설정을 먼저 본다 — 끈 종류면 보내지 않는다
+ * 한 사람에게 보낸다 — 기기 하나로(쓰는 기기, 없으면 우선순위 첫 기기 · lib/push-routing.ts). category 를 주면 그 사람의 종류 설정을 먼저 본다 — 끈 종류면 보내지 않는다
  * (벨 행은 호출한 쪽이 이미 만들었다. 끄면 푸시만 멈춘다).
  *
  * 404·410 은 그 구독이 죽었다는 푸시 서비스의 통보다 (브라우저 재설치 · 알림 끔 · 만료).
- * 그때 지우지 않으면 죽은 구독이 계속 쌓여 발송이 매번 실패한다 — iOS 는 한동안 앱을
+ * 그때 지우고(사유 · 시각은 PushSubscriptionRemoval) 다음 순위 기기로 넘긴다 — iOS 는 한동안 앱을
  * 열지 않으면 구독을 버리므로 특히 자주 일어난다.
  *
  * 실패는 던지지 않는다. 푸시가 안 갔다고 알림 생성이나 업무 처리가 막히면 안 된다.
@@ -94,7 +97,9 @@ export async function sendPushToUser(
 export async function deliverPush(
   userIds: string[],
   payload: PushPayload,
-  category: NotifyCategory | null = null
+  category: NotifyCategory | null = null,
+  /** 설정의 기기별 「시험」 — 순서 규칙을 건너뛰고 그 사람의 그 기기 하나로만 */
+  opts: { deviceId?: string } = {}
 ): Promise<PushResult> {
   // 시험 계정은 받지 않고, 시험 계정이 한 일은 푸시를 만들지 않는다(lib/test-accounts.ts)
   if (actingAsTestAccount()) return { sent: 0, removed: 0 }
@@ -114,53 +119,108 @@ export async function deliverPush(
     return { sent: 0, removed: 0, skipped: "not_production" }
   }
 
-  // 다른 기기에서 쓰는 중인 사람은 그 기기로만 보낸다 — PC 에서 쓰는 중에 폰이 울리지 않게
+  // 기기 고르기 — 쓰는 기기 하나, 없으면 우선순위 첫 기기 하나. 실패하면 다음 순위로(lib/push-routing.ts)
   const [allSubscriptions, presences] = await Promise.all([
     prisma.pushSubscription.findMany({ where: { userId: { in: ids } } }),
     prisma.pushPresence.findMany({ where: { userId: { in: ids } } }),
   ])
-  const subscriptions = presenceTargets(allSubscriptions, presences, new Date())
-  await recordPush(ids, payload, category, "sent", subscriptions.length)
-  if (subscriptions.length === 0) return { sent: 0, removed: 0 }
+  const now = new Date()
+  const presenceOf = new Map(presences.map((p) => [p.userId, p]))
+  const routes = ids.map((userId) => {
+    const mine = allSubscriptions.filter((s) => s.userId === userId)
+    if (opts.deviceId) return { userId, route: { mode: "priority" as const, queue: mine.filter((s) => s.id === opts.deviceId) } }
+    return { userId, route: routeDevices(mine, presenceOf.get(userId), now) }
+  })
+  await recordPush(ids, payload, category, "sent", routes.reduce((n, r) => n + Math.min(1, r.route.queue.length), 0))
+  if (routes.every((r) => r.route.queue.length === 0)) return { sent: 0, removed: 0 }
 
   configure()
+  const { ttl: payloadTtl, ...content } = payload
+  // 채팅은 방 종류별로 payload 가 TTL 을 정한다(notify-rules chatPushTtl). 정하지 않았으면 채팅 1시간 · 업무 · 일정 하루
+  const TTL = payloadTtl ?? (category === "chat" ? 60 * 60 : 60 * 60 * 24)
   // 시범 운영 측정 — 기기가 받은 때 · 연 때를 이 시각과 견준다(public/sw.js). 숫자 두 개뿐이다
   const metrics = uiMetricsServerEnabled() ? { sentAt: Date.now(), sha: process.env.VERCEL_GIT_COMMIT_SHA || "dev" } : {}
-  const body = JSON.stringify({ ...payload, ...metrics })
 
+  type Sub = (typeof allSubscriptions)[number]
   let sent = 0
+  let removed = 0
   const sentByUser = new Map<string, number>()
-  const dead: string[] = []
-
+  // 사람끼리는 나란히, 한 사람의 기기는 순서대로 하나씩
   await Promise.all(
-    subscriptions.map(async (sub) => {
-      try {
-        await webpush.sendNotification(
+    routes.map(async ({ userId, route }) => {
+      if (route.queue.length === 0) return
+      const result = await deliverInOrder(route.queue, (sub: Sub) =>
+        webpush.sendNotification(
           { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
-          body,
-          // 채팅은 한 시간이 지나면 늦은 소식이다 — 하루 묵혀 한꺼번에 울리지 않게. 업무 · 일정은 하루
-          { TTL: category === "chat" ? 60 * 60 : 60 * 60 * 24, timeout: 10_000 }
-        )
+          // sid — 기기가 받았다고 알릴 때 어느 구독인지(/api/push/received). 구독 id 라 endpoint · 키는 싣지 않는다
+          JSON.stringify({ ...content, ...metrics, sid: sub.id }),
+          { TTL, timeout: 10_000 }
+        ).then(() => undefined)
+      )
+      if (result.delivered) {
         sent += 1
-        sentByUser.set(sub.userId, (sentByUser.get(sub.userId) ?? 0) + 1)
-      } catch (err) {
-        const status = (err as { statusCode?: number }).statusCode
-        if (status === 404 || status === 410) {
-          dead.push(sub.id)
-          return
-        }
-        console.error("[push] 발송 실패", { endpoint: sub.endpoint.slice(0, 40), status })
+        sentByUser.set(userId, 1)
       }
+      removed += await recordAttempts(result.attempts, now)
     })
   )
 
-  if (dead.length > 0) {
-    await prisma.pushSubscription.deleteMany({ where: { id: { in: dead } } })
-  }
   // 받아 간 기기가 없는 사람은 남기지 않는다 — 수신율의 분모는 푸시 서비스가 받아 간 기기 수다
   await recordServerUiEvents([...sentByUser].map(([userId, value]) => ({ userId, name: "push_sent", value })), "/push")
 
-  return { sent, removed: dead.length }
+  return { sent, removed }
+}
+
+type AttemptSub = { id: string; userId: string; endpoint: string; deviceKind: string | null; deviceName: string | null; createdAt: Date }
+
+/**
+ * 시도마다 구독에 마지막 성공 · 실패를 남긴다. 404 · 410 은 푸시 서비스가 「이 구독은 죽었다」고 알린 것이라
+ * 지우고, 지운 사유 · 시각을 PushSubscriptionRemoval 에 남긴다(endpoint 는 도메인만). 지운 수를 돌려준다.
+ * 실패는 던지지 않는다 — 기록 때문에 발송 결과가 바뀌면 안 된다.
+ */
+async function recordAttempts(attempts: Attempt<AttemptSub>[], at: Date): Promise<number> {
+  let removed = 0
+  for (const a of attempts) {
+    const sub = a.device
+    try {
+      if (a.ok) {
+        await prisma.pushSubscription.update({ where: { id: sub.id }, data: { lastSuccessAt: at } })
+      } else if (a.gone) {
+        await prisma.$transaction([
+          prisma.pushSubscriptionRemoval.create({
+            data: {
+              userId: sub.userId,
+              deviceKind: sub.deviceKind,
+              deviceName: sub.deviceName,
+              endpointHost: hostOf(sub.endpoint),
+              reason: a.reason!,
+              subscribedAt: sub.createdAt,
+            },
+          }),
+          prisma.pushSubscription.deleteMany({ where: { id: sub.id } }),
+        ])
+        removed += 1
+      } else {
+        await prisma.pushSubscription.update({
+          where: { id: sub.id },
+          data: { lastFailureAt: at, lastFailureReason: a.reason },
+        })
+        console.error("[push] 발송 실패 — 다음 기기로", { host: hostOf(sub.endpoint), reason: a.reason })
+      }
+    } catch (err) {
+      console.error("[push] 발송 기록 실패", { reason: a.reason, err: (err as Error).message })
+    }
+  }
+  return removed
+}
+
+/** endpoint 의 도메인만 — 로그 · 기록에 endpoint 전체를 남기지 않는다 */
+export function hostOf(endpoint: string): string {
+  try {
+    return new URL(endpoint).host
+  } catch {
+    return "unknown"
+  }
 }
 
 /**

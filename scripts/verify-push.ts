@@ -158,6 +158,55 @@ async function main() {
     )
     flaky.server.close()
 
+    // ── 기기 우선순위(2026-12-24): 기기 하나로만, 실패하면 다음 순위로 ──
+    await prisma.pushSubscription.deleteMany({ where: { userId: user.id } })
+    await prisma.pushPresence.deleteMany({ where: { userId: user.id } })
+    const phoneGone = await fakePushService(410)
+    const tablet403 = await fakePushService(403)
+    const mac = await fakePushService(201)
+    const now = Date.now()
+    const phoneSub = await prisma.pushSubscription.create({
+      data: { userId: user.id, endpoint: `${phoneGone.origin}/phone`, ...fakeKeys(), deviceKind: "phone", deviceName: "iPhone · Safari 앱", createdAt: new Date(now - 1000) },
+    })
+    const tabletSub = await prisma.pushSubscription.create({
+      data: { userId: user.id, endpoint: `${tablet403.origin}/tablet`, ...fakeKeys(), deviceKind: "tablet", deviceName: "iPad · Safari 앱" },
+    })
+    const macSub = await prisma.pushSubscription.create({
+      data: { userId: user.id, endpoint: `${mac.origin}/mac`, ...fakeKeys(), deviceKind: "desktop", deviceName: "Mac · Chrome" },
+    })
+    const routed = await sendPushToUser(user.id, { title: "순서" })
+    check("휴대폰 410 → 태블릿 403 → Mac 성공: 1건", routed.sent === 1 && routed.removed === 1, JSON.stringify(routed))
+    check("순서대로 한 번씩 시도했다", phoneGone.hits() === 1 && tablet403.hits() === 1 && mac.hits() === 1,
+      `phone=${phoneGone.hits()} tablet=${tablet403.hits()} mac=${mac.hits()}`)
+    const removal = await prisma.pushSubscriptionRemoval.findFirst({ where: { userId: user.id }, orderBy: { removedAt: "desc" } })
+    check("410 으로 지운 휴대폰의 사유 · 시각 · 도메인이 남는다",
+      removal?.reason === "gone_410" && removal.deviceName === "iPhone · Safari 앱" && removal.endpointHost.startsWith("127.0.0.1"), JSON.stringify(removal))
+    check("휴대폰 구독은 지워졌다", (await prisma.pushSubscription.count({ where: { id: phoneSub.id } })) === 0)
+    const tabletAfter = await prisma.pushSubscription.findUnique({ where: { id: tabletSub.id } })
+    check("403 태블릿은 남고 실패 사유가 적힌다", tabletAfter?.lastFailureReason === "403" && tabletAfter.lastFailureAt !== null, JSON.stringify(tabletAfter?.lastFailureReason))
+    const macAfter = await prisma.pushSubscription.findUnique({ where: { id: macSub.id } })
+    check("Mac 에 마지막 성공이 적힌다", macAfter?.lastSuccessAt != null)
+
+    // 쓰는 기기가 있으면 그 기기로만 — 태블릿(403)을 건드리지 않고 Mac 하나
+    await prisma.pushPresence.upsert({
+      where: { userId: user.id },
+      create: { userId: user.id, activeAt: new Date(), endpoint: macSub.endpoint },
+      update: { activeAt: new Date(), endpoint: macSub.endpoint },
+    })
+    const active = await sendPushToUser(user.id, { title: "쓰는 중" })
+    check("쓰는 중인 Mac 으로만 1건, 태블릿은 시도하지 않는다", active.sent === 1 && tablet403.hits() === 1 && mac.hits() === 2,
+      `tablet=${tablet403.hits()} mac=${mac.hits()}`)
+
+    // 거부되어야 하는 경우: 끈 기기로는 보내지 않는다
+    await prisma.pushPresence.deleteMany({ where: { userId: user.id } })
+    await prisma.pushSubscription.update({ where: { id: macSub.id }, data: { enabled: false } })
+    const disabled = await sendPushToUser(user.id, { title: "끔" })
+    check("Mac 을 끄면 Mac 으로 가지 않는다(남은 태블릿 403 → 0건)", disabled.sent === 0 && mac.hits() === 2, `mac=${mac.hits()}`)
+    phoneGone.server.close()
+    tablet403.server.close()
+    mac.server.close()
+    await prisma.pushSubscriptionRemoval.deleteMany({ where: { userId: user.id } })
+
     // ── 사람이 지워지면 구독도 함께 사라진다 (onDelete: Cascade) ──
     await prisma.user.delete({ where: { id: user.id } })
     check(
@@ -166,6 +215,8 @@ async function main() {
     )
   } finally {
     await prisma.pushSubscription.deleteMany({ where: { userId: user.id } })
+    await prisma.pushSubscriptionRemoval.deleteMany({ where: { userId: user.id } })
+    await prisma.pushPresence.deleteMany({ where: { userId: user.id } })
     await prisma.user.deleteMany({ where: { name: TEST_USER_NAME } })
     await prisma.$disconnect()
     tls.cleanup()

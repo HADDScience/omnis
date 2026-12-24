@@ -10,9 +10,8 @@ import {
   calendarRecipients,
   categoryOfType,
   chatPushPayload,
+  chatPushTtl,
   chatRecipients,
-  PRESENCE_WINDOW_MS,
-  presenceTargets,
   pushAllowed,
   type NewCalendarEvent,
 } from "./notify-rules"
@@ -37,39 +36,6 @@ test("설정: 행이 없으면 켜짐, 끈 종류만 막는다, 종류 없는 �
   assert.equal(pushAllowed(off, "task"), false)
   assert.equal(pushAllowed(off, "chat"), true)
   assert.equal(pushAllowed({ chatPush: false, taskPush: false, calendarPush: false }, null), true)
-})
-
-// ─── 쓰고 있는 기기 ──────────────────────────────────────
-
-const NOW = new Date("2026-10-30T10:00:00Z")
-const ago = (ms: number) => new Date(NOW.getTime() - ms)
-const SUBS = [
-  { userId: "a", endpoint: "a-phone" },
-  { userId: "a", endpoint: "a-pc" },
-  { userId: "b", endpoint: "b-phone" },
-]
-const endpoints = (subs: { endpoint: string }[]) => subs.map((s) => s.endpoint)
-
-test("기기: 신호가 없으면 전부 보낸다", () => {
-  assert.deepEqual(endpoints(presenceTargets(SUBS, [], NOW)), ["a-phone", "a-pc", "b-phone"])
-})
-
-test("기기: 구독한 PC 에서 쓰는 중이면 그 PC 로만, 다른 사람은 그대로", () => {
-  const r = presenceTargets(SUBS, [{ userId: "a", activeAt: ago(60_000), endpoint: "a-pc" }], NOW)
-  assert.deepEqual(endpoints(r), ["a-pc", "b-phone"])
-})
-
-test("기기: 구독하지 않은 PC 에서 쓰는 중이면 아무 기기로도 안 보낸다", () => {
-  assert.deepEqual(endpoints(presenceTargets(SUBS, [{ userId: "a", activeAt: ago(0), endpoint: null }], NOW)), ["b-phone"])
-  // 목록에 없는 endpoint(지워진 구독)도 같다
-  assert.deepEqual(endpoints(presenceTargets(SUBS, [{ userId: "a", activeAt: ago(0), endpoint: "gone" }], NOW)), ["b-phone"])
-})
-
-test("기기: 5분이 지나면 다시 전부 보낸다(경계 포함)", () => {
-  const just = presenceTargets(SUBS, [{ userId: "a", activeAt: ago(PRESENCE_WINDOW_MS - 1), endpoint: null }], NOW)
-  assert.deepEqual(endpoints(just), ["b-phone"])
-  const over = presenceTargets(SUBS, [{ userId: "a", activeAt: ago(PRESENCE_WINDOW_MS), endpoint: null }], NOW)
-  assert.deepEqual(endpoints(over), ["a-phone", "a-pc", "b-phone"])
 })
 
 // ─── 채팅 ────────────────────────────────────────────────
@@ -216,4 +182,16 @@ test("일정 알림 내용: 그 날짜로 가는 entityId · 4건 이상이면 �
   assert.equal(many[0].title, "새 일정 5건 · 회사 일정")
   assert.ok(many[0].content.endsWith("외 2건"))
   assert.equal(calendarNotices("회사 일정", ["1", "2", "3"].map((id) => ev({ id }))).length, 3)
+})
+
+test("채팅 푸시 TTL: 1:1 · 단톡방 · 옴니스 답은 12시간, 전사방 · 업무방은 6시간 — 1시간보다 길다", () => {
+  assert.equal(chatPushTtl("DM"), 12 * 3600)
+  assert.equal(chatPushTtl("GROUP"), 12 * 3600)
+  assert.equal(chatPushTtl("OMNIS_DM"), 12 * 3600)
+  assert.equal(chatPushTtl("COMPANY"), 6 * 3600)
+  assert.equal(chatPushTtl("TASK"), 6 * 3600)
+  const dm = chatPushPayload({ room: { kind: "DM", id: "r1", name: "x" }, authorName: "a", content: "b" })
+  assert.equal(dm.ttl, 12 * 3600)
+  assert.equal(dm.tag, "omnis:chat:room:r1") // 같은 방은 덮어써 쌓이지 않는다
+  assert.equal(agentPushPayload({ roomId: "o1", roomName: "", kind: "answer" }).ttl, 12 * 3600)
 })
