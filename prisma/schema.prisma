@@ -52,6 +52,7 @@ model User {
   omnisQueries          OmnisQuery[]
   notifications         Notification[]
   pushSubscriptions     PushSubscription[]
+  pushSubscriptionRemovals PushSubscriptionRemoval[]
   notificationPref      NotificationPref?
   pushPresence          PushPresence?
   uiEvents              UiEvent[]
@@ -915,12 +916,48 @@ model PushSubscription {
   userAgent String?
   createdAt DateTime @default(now())
 
+  // ─── 기기 우선순위(2026-12-24, mydocs/plans/2026-12-24-push-device-routing.md) ───
+  /// phone · tablet · desktop. 판별 규칙은 lib/push-device.ts(userAgent + 구독 때 보낸 터치 · 화면 값)
+  deviceKind        String?
+  /// 사람이 알아볼 이름 — 「iPhone · Safari 앱」 「Mac · Chrome」
+  deviceName        String?
+  /// 사람이 정한 순서(작을수록 먼저). 없으면 기본 순서(lib/push-routing.ts defaultDeviceOrder)
+  rank              Int?
+  /// 끈 기기는 받는 순서에서 빠진다. 지우지 않고 남겨 다시 켤 수 있다
+  enabled           Boolean   @default(true)
+  /// 이 기기에서 옴니스를 마지막으로 쓴 때(presence 신호) — 「가장 최근에 쓴 휴대폰」 판단에 쓴다
+  lastUsedAt        DateTime?
+  /// 푸시 서비스가 받아 간 마지막 시각
+  lastSuccessAt     DateTime?
+  lastFailureAt     DateTime?
+  /// 403 · 404 · 410 · timeout · error:<코드>
+  lastFailureReason String?
+  /// 기기의 service worker 가 받았다고 알린 마지막 시각(public/sw.js → /api/push/received)
+  lastReceivedAt    DateTime?
+
   @@index([userId])
+}
+
+/// 지워진 구독의 기록(2026-12-24). 404/410 으로 푸시 서비스가 죽었다고 알렸거나 사람이 지웠을 때 남긴다.
+/// endpoint 는 남기지 않는다 — 도메인만.
+model PushSubscriptionRemoval {
+  id           String   @id @default(uuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceKind   String?
+  deviceName   String?
+  endpointHost String
+  /// gone_404 · gone_410 · user
+  reason       String
+  subscribedAt DateTime
+  removedAt    DateTime @default(now())
+
+  @@index([userId, removedAt])
 }
 
 /// 사람이 지금 Omnis 를 쓰고 있는 기기(2026-10-30). 사람마다 한 줄, 화면을 만질 때 덮어쓴다.
 /// activeAt 이 최근이면 푸시를 이 기기로만 보낸다 — PC 에서 쓰는 중에 폰이 울리지 않게.
-/// 규칙의 정본은 lib/notify-rules.ts presenceTargets 다.
+/// 화면이 가려지거나 잠기면 그 기기가 이 줄을 지운다(2026-12-24). 규칙의 정본은 lib/push-routing.ts 다.
 model PushPresence {
   userId   String   @id
   user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)

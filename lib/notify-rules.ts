@@ -40,34 +40,8 @@ export function pushAllowed(pref: NotifyPrefRow | null | undefined, category: No
 // ─── 쓰고 있는 기기 ──────────────────────────────────────
 // mydocs/plans/2026-10-30-push-active-device.md
 
-/** 그 기기를 마지막으로 만진 뒤 이만큼은 그 기기에서 쓰는 중으로 본다 */
-export const PRESENCE_WINDOW_MS = 5 * 60_000
-
-/** 기기 신호는 이 간격보다 자주 보내지 않는다 — 판정이 이만큼 늦을 수 있다 */
+/** 기기 신호는 이 간격보다 자주 보내지 않는다 — 판정이 이만큼 늦을 수 있다. 「쓰는 중」 의 판정은 lib/push-routing.ts */
 export const PRESENCE_PING_MS = 60_000
-
-export interface PresenceRow {
-  userId: string
-  activeAt: Date
-  endpoint: string | null
-}
-
-/**
- * 보낼 구독만 남긴다. 다른 기기에서 쓰는 중인 사람은 그 기기의 구독만 남고,
- * 그 기기가 구독하지 않았으면(endpoint 가 없거나 목록에 없으면) 하나도 남지 않는다 — 쓰는 화면의 벨에서 본다.
- * 신호가 없거나 오래된 사람은 전부 남는다.
- */
-export function presenceTargets<S extends { userId: string; endpoint: string }>(
-  subscriptions: S[],
-  presences: PresenceRow[],
-  now: Date
-): S[] {
-  const active = new Map<string, string | null>()
-  for (const p of presences) {
-    if (now.getTime() - p.activeAt.getTime() < PRESENCE_WINDOW_MS) active.set(p.userId, p.endpoint)
-  }
-  return subscriptions.filter((s) => !active.has(s.userId) || active.get(s.userId) === s.endpoint)
-}
 
 // ─── 채팅 ────────────────────────────────────────────────
 
@@ -153,6 +127,20 @@ export interface ChatPushPayload {
   roomPath: string
   tag: string
   renotify: true
+  /** 기기가 꺼져 있을 때 푸시 서비스가 들고 있는 시간(초) — chatPushTtl */
+  ttl: number
+}
+
+const HOUR = 60 * 60
+
+/**
+ * 채팅 푸시를 푸시 서비스가 들고 있는 시간(2026-12-24). 기기가 그 안에 켜지면 받고, 지나면 버려진다.
+ * 사람끼리 1:1 · 단톡방 · 옴니스 답은 나에게 온 말이라 12시간 — 아침에 폰을 켜도 받는다.
+ * 전사방 · 업무방은 여러 사람에게 가는 소식이라 6시간 — 반나절 넘게 지난 전사 소식은 방 목록의 안읽음으로 본다.
+ * 같은 방의 알림은 tag 로 서로를 덮어써서, 늦게 켜도 방마다 하나씩만 남는다.
+ */
+export function chatPushTtl(kind: ChatRoomKind): number {
+  return kind === "COMPANY" || kind === "TASK" ? 6 * HOUR : 12 * HOUR
 }
 
 /**
@@ -169,7 +157,7 @@ export function chatPushPayload(input: {
   const path = chatRoomPath(room)
   const title = room.kind === "DM" ? input.authorName : room.kind === "TASK" ? `# ${room.name}` : room.name
   const body = room.kind === "DM" ? preview : `${input.authorName}: ${preview}`
-  return { title, body, url: path, roomPath: path, tag: `omnis:chat:${chatRoomKey(room)}`, renotify: true }
+  return { title, body, url: path, roomPath: path, tag: `omnis:chat:${chatRoomKey(room)}`, renotify: true, ttl: chatPushTtl(room.kind) }
 }
 
 // ─── 옴니스 답 ───────────────────────────────────────────
@@ -189,7 +177,7 @@ export function agentPushPayload(input: { roomId: string; roomName: string; kind
         : input.kind === "limit"
           ? "이번 답은 한도에 닿아 멈췄어요"
           : "답이 왔어요"
-  return { title, body, url: path, roomPath: path, tag: `omnis:chat:room:${input.roomId}`, renotify: true }
+  return { title, body, url: path, roomPath: path, tag: `omnis:chat:room:${input.roomId}`, renotify: true, ttl: chatPushTtl("OMNIS_DM") }
 }
 
 // ─── 업무 지정 ───────────────────────────────────────────
