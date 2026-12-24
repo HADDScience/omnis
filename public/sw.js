@@ -27,7 +27,7 @@ self.addEventListener("push", (event) => {
   const url = payload.url ? new URL(payload.url.replace(/^\//, ""), scope).href : scope
 
   // 받은 것은 띄우지 않을 때(그 방을 보는 중)도 받은 것이다 — 수신율에 넣는다. 알림을 기다리게 하지 않고 나란히 보낸다
-  const received = reportPushTiming("push_recv_s", payload)
+  const received = Promise.all([reportPushTiming("push_recv_s", payload), reportReceived(payload)])
 
   event.waitUntil(Promise.all([received, show()]))
 
@@ -62,6 +62,23 @@ function reportPushTiming(name, meta) {
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sha, events: [{ name, value, path: "/push" }] }),
+  }).then(
+    () => undefined,
+    () => undefined
+  )
+}
+
+/**
+ * 「이 기기가 받았다」 — 서버가 구독마다 마지막으로 받은 때를 남긴다(설정 › 알림 받는 기기).
+ * sid 는 서버가 이 기기로 보낼 때 실은 구독 id 다. 실패는 버린다.
+ */
+function reportReceived(payload) {
+  if (!payload || typeof payload.sid !== "string") return Promise.resolve()
+  return fetch(new URL("api/push/received", self.registration.scope).href, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sid: payload.sid }),
   }).then(
     () => undefined,
     () => undefined

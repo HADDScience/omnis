@@ -151,6 +151,26 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
   return (await registration?.pushManager.getSubscription()) ?? null
 }
 
+/** 서버가 기기 종류를 가를 때 쓰는 값(lib/push-device.ts). iPadOS 는 userAgent 가 Mac 과 같아 터치 지점 수로 가른다 */
+export function deviceHints(): { maxTouchPoints: number; standalone: boolean; screenMin: number } {
+  return {
+    maxTouchPoints: navigator.maxTouchPoints ?? 0,
+    standalone: isStandalone(),
+    screenMin: Math.round(Math.min(window.screen.width, window.screen.height)),
+  }
+}
+
+/** 이 기기의 구독을 기기 값과 함께 서버에 다시 알린다 — 구독은 그대로, 종류 · 이름 · 마지막 사용만 맞춘다 */
+export async function refreshSubscription(): Promise<void> {
+  const subscription = await currentSubscription().catch(() => null)
+  if (!subscription) return
+  await fetch(apiUrl("/api/push/subscriptions"), {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...subscription.toJSON(), device: deviceHints() }),
+  }).catch(() => {})
+}
+
 export type SubscribeResult =
   | { ok: true }
   | { ok: false; reason: "unsupported" | "denied" | "failed" }
@@ -183,7 +203,7 @@ export async function subscribeToPush(publicKey: string): Promise<SubscribeResul
     const res = await fetch(apiUrl("/api/push/subscriptions"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(subscription.toJSON()),
+      body: JSON.stringify({ ...subscription.toJSON(), device: deviceHints() }),
     })
     return res.ok ? { ok: true } : { ok: false, reason: "failed" }
   } catch (err) {
