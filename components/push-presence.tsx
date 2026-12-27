@@ -46,12 +46,15 @@ export function PushPresence() {
 
     const leave = () => {
       last = 0
-      // 페이지가 닫히는 중에도 가도록 sendBeacon. endpoint 를 아직 모르면(첫 신호 전) 보낼 것이 없다
+      // 페이지가 닫히는 중에도 가도록 keepalive. endpoint 를 아직 모르면(첫 신호 전) 보낼 것이 없다.
+      // sendBeacon 은 쓰지 않는다 — 탭을 숨길 때 나가는 비콘은 측정 묶음 하나뿐이어야 한다(tests/feature/ui-metrics.spec.ts)
       if (endpoint === undefined) return
-      const body = JSON.stringify({ endpoint, active: false })
-      if (!navigator.sendBeacon?.(apiUrl("/api/push/presence"), new Blob([body], { type: "application/json" }))) {
-        void fetch(apiUrl("/api/push/presence"), { method: "POST", body, keepalive: true, headers: { "Content-Type": "application/json" } }).catch(() => {})
-      }
+      void fetch(apiUrl("/api/push/presence"), {
+        method: "POST",
+        body: JSON.stringify({ endpoint, active: false }),
+        keepalive: true,
+        headers: { "Content-Type": "application/json" },
+      }).catch(() => {})
     }
 
     const onVisibility = () => (document.visibilityState === "visible" ? ping() : leave())

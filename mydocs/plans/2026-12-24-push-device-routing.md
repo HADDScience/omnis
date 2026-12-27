@@ -46,7 +46,7 @@ last_verified: 2026-12-24
 |---|---|
 | `prisma` | `PushSubscription` 에 deviceKind · deviceName · rank · enabled · lastUsedAt · lastSuccessAt · lastFailureAt · lastFailureReason · lastReceivedAt. 새 표 `PushSubscriptionRemoval`. 마이그레이션 `20261224100000_push_device_routing` |
 | `lib/push.ts` | 기기마다 따로 보내고(`sid` 를 실음), 실패하면 넘기고, 시도마다 기록 |
-| `components/push-presence.tsx` | 보이고 포커스됐을 때만 신호, 가려지면 sendBeacon 으로 삭제, 열 때 기기 값과 함께 다시 등록 |
+| `components/push-presence.tsx` | 보이고 포커스됐을 때만 신호, 가려지면 keepalive 요청으로 삭제, 열 때 기기 값과 함께 다시 등록 |
 | `public/sw.js` | 받으면 `/api/push/received` 로 sid 를 보냄(→ lastReceivedAt) |
 | API | `/api/push/devices`(목록 · 순서 · 끄기 · 지우기), `/api/push/received`, `/api/push/test` 에 deviceId |
 | 설정 | 「알림 받는 기기」 카드(`components/settings/push-devices.tsx`) |
