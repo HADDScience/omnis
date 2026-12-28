@@ -39,8 +39,9 @@ export interface PostMessageInput {
   /** 화면이 만든 id — 다시 보내기 중복 막기(ChatMessage.clientId). 화면 밖에서는 비운다 */
   clientId?: string | null
   /**
-   * 업무방(업무 스레드) 입력창에서 쓴 글 — 전사방 화면에서 뺀다(ChatMessage.threadOnly).
-   * 화면 라우트만 켠다. MCP 의 task 는 화면의 #슬러그 글과 같은 전사방 글이라 켜지 않는다
+   * 업무방(업무 스레드)에 쓴 글 — 전사방 화면에서 뺀다(ChatMessage.threadOnly).
+   * 화면 업무방 입력창 · MCP post_message(task) · 업무를 준 회의록이 켠다(2026-12-28). taskId 를 주지 않은
+   * 글(전사방에서 #슬러그 로 이은 글)은 켜도 꺼진다 — 원래 전사방 대화다
    */
   threadOnly?: boolean
   /** 푸시 미리보기 글 — 비우면 본문. 회의록처럼 본문이 긴 글은 짧은 제목을 준다(lib/meeting-card.ts meetingPushText) */

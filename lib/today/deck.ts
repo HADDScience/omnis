@@ -289,7 +289,7 @@ export async function answerItem(
   }
   const src = await prisma.chatMessage.findUnique({
     where: { id: found.item.messageId },
-    select: { roomId: true, room: { select: { kind: true } } },
+    select: { roomId: true, threadOnly: true, room: { select: { kind: true } } },
   })
   // 원문이 전사방(업무 스레드)이면 거기에 답글, 아니면 업무 스레드가 있는 전사방에 답글 없이
   let roomId = src?.room.kind === "COMPANY" ? src.roomId : null
@@ -312,7 +312,9 @@ export async function answerItem(
   )
     return { ok: false, code: 404, error: "업무 스레드를 찾지 못했습니다" }
   const posted = await postChatMessage(
-    { user, roomId, content, taskId: found.task.taskId, replyToId },
+    // 업무 스레드에 쓰는 글이라 전사방 화면에서 뺀다(업무방 입력창과 같은 규칙). 전사방 대화에 단 답글이면
+    // 그 대화 옆에 남아야 하므로 원문을 따른다
+    { user, roomId, content, taskId: found.task.taskId, replyToId, threadOnly: replyToId ? !!src?.threadOnly : true },
     { deferRebuild: true }
   )
   if (!posted.message)

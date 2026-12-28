@@ -55,7 +55,8 @@ export interface DrawerMember {
 }
 
 /** 사람이 쓴 보통 글 — 지운 글 제외. 시스템 글(__ · 🤖 로 시작)은 읽은 뒤 isSystemContent 로 거른다 */
-const NORMAL_MESSAGE = { kind: "NORMAL" as const, deletedAt: null }
+// 업무방에서 처음 쓴 글(threadOnly)은 전사방 서랍에도 넣지 않는다 — 방 화면과 같은 규칙(lib/chat-rooms.ts roomViewWhere)
+const NORMAL_MESSAGE = { kind: "NORMAL" as const, deletedAt: null, threadOnly: false }
 /**
  * SQL 로 거르지 않는다 — Prisma startsWith 는 LIKE 이고 `_` 는 「아무 글자 하나」 라서 "__" 가 두 글자 이상인 모든 글을 뺀다
  * (2026-11-12 서랍 시험에서 글자 있는 글의 첨부가 통째로 빠졌다). /api/chat/photos 도 같은 이유로 JS 에서 거른다

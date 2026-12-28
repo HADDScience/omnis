@@ -353,7 +353,7 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  // TaskCmdModal의 postToChat=true → 두 메시지(원본 /업무 + 생성 카드) 게시
+  // TaskCmdModal의 postToChat=true → 두 메시지(원본 /업무 + 생성 카드) 게시 — 둘 다 업무방에만 보인다(threadOnly)
   if (postToChat && rawCommand) {
     const roomId = "default-room"
     await prisma.chatRoom.upsert({
@@ -368,6 +368,8 @@ export async function POST(req: NextRequest) {
         content: rawCommand,
         taskId: task.id,
         kind: "NORMAL",
+        // 업무를 만든 글은 업무방 글이다 — 전사방 화면에서 뺀다(업무방 입력창과 같은 규칙, ChatMessage.threadOnly)
+        threadOnly: true,
       },
     })
     const card = await prisma.chatMessage.create({
@@ -377,6 +379,7 @@ export async function POST(req: NextRequest) {
         content: `__TASK_CREATED__:${task.id}`,
         taskId: task.id,
         kind: "TASK_CREATED",
+        threadOnly: true,
       },
     })
     // 멘션 추출

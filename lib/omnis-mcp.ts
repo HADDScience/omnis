@@ -2289,6 +2289,9 @@ export async function runTool(
         taskId,
         replyToId,
         fileIds: fileIds.length ? fileIds : undefined,
+        // task 를 준 글은 업무방 글이다 — 전사방 화면에서 뺀다(화면 업무방 입력창과 같은 규칙).
+        // task 없이 본문의 #슬러그 로 이은 글은 전사방 글이라 그대로 둔다(postChatMessage 가 taskId 없으면 끈다)
+        threadOnly: true,
       })
       const out = [
         `올렸습니다 (${kst(message?.createdAt ?? new Date(), true)} · ${caller.name}).`,
@@ -3063,7 +3066,7 @@ export async function runTool(
           text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}`,
         }
       }
-      // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다.
+      // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다. 업무방에만 보인다(threadOnly).
       const roomId = "default-room"
       await prisma.chatRoom.upsert({
         where: { id: roomId },
@@ -3079,6 +3082,8 @@ export async function runTool(
           content: instruction,
           taskId: task.id,
           kind: "NORMAL",
+          // 업무를 만든 글은 업무방 글이다 — 전사방 화면에서 뺀다(화면 업무방 입력창 · POST /api/tasks 와 같은 규칙)
+          threadOnly: true,
         },
       })
       const card = await prisma.chatMessage.create({
@@ -3088,6 +3093,7 @@ export async function runTool(
           content: `__TASK_CREATED__:${task.id}`,
           taskId: task.id,
           kind: "TASK_CREATED",
+          threadOnly: true,
         },
       })
       await persistMentions(raw.id, instruction).catch(() => {})
