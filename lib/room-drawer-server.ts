@@ -2,6 +2,7 @@
 // 권한: 방은 roomAccess(채팅 글과 같다), 파일은 canSeeFile(lib/file-access.ts). 지운 글 · 시스템 글의 첨부는 없다.
 // 규칙(기간 · 종류 · 링크)은 lib/room-drawer.ts 의 순수 함수.
 import { prisma } from "@/lib/db"
+import { COMPANY_ROOM_PEOPLE_WHERE } from "@/lib/active-members"
 import { roomAccess } from "@/lib/chat-rooms"
 import { canSeeFile } from "@/lib/file-access"
 import { displayAuthor, EXTERNAL_SPEAKER_SELECT } from "@/lib/external-speaker"
@@ -176,8 +177,8 @@ export async function listDrawerLinks(input: { roomId: string; period: DrawerPer
 export async function listDrawerMembers(roomId: string, kind: string): Promise<DrawerMember[]> {
   const users =
     kind === "COMPANY"
-      ? // 전사방 사람 목록 — 시험 계정(lib/test-accounts.ts)은 뺀다
-        await prisma.user.findMany({ where: { isActive: true, isTestAccount: false }, orderBy: { name: "asc" }, select: { id: true, name: true, position: true } })
+      ? // 전사방 사람 목록 — 시험 계정(lib/test-accounts.ts) · 인턴은 뺀다
+        await prisma.user.findMany({ where: { isActive: true, isTestAccount: false, ...COMPANY_ROOM_PEOPLE_WHERE }, orderBy: { name: "asc" }, select: { id: true, name: true, position: true } })
       : (await prisma.chatRoomMember.findMany({ where: { roomId }, orderBy: { joinedAt: "asc" }, select: { user: { select: { id: true, name: true, position: true } } } })).map((m) => m.user)
   // 카톡에서 옮긴 방 — 옴니스 계정 없이 글만 남은 사람
   const speakers = await prisma.externalSpeaker.findMany({
