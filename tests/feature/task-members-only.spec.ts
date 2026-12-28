@@ -114,7 +114,10 @@ async function expectHidden(page: Page) {
   // 업무 목록 · 보드 화면(서버가 그린 HTML)에도 이름이 없다
   const html = await (await r.get("/tasks")).text()
   expect(html).not.toContain(`${tag} 인적사항M`)
-  expect((await r.get(`/tasks/${ids.m}`)).status()).toBe(404)
+  // 상세 화면 — 흐름으로 그려 상태 코드는 200 일 수 있다(notFound 화면). 이름 · 배경이 실리지 않는지 본다
+  const detail = await (await r.get(`/tasks/${ids.m}`)).text()
+  expect(detail).not.toContain(`${tag} 인적사항M`)
+  expect(detail).not.toContain("카드 배경 비밀")
 }
 
 test("관리자(팀장) — 「참여자만」 업무는 목록 · 상세 · 업무방 · 첨부 · MCP 어디에도 없다", async ({ page }) => {

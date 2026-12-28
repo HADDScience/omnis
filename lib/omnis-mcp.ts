@@ -1323,7 +1323,8 @@ export async function findTask(
   const archived = {
     ...(opts.includeArchived ? {} : { archived: false }),
     ...(opts.within ? { id: { in: [...opts.within] } } : {}),
-    ...(opts.viewer ? taskVisibleWhere(opts.viewer) : {}),
+    // 보는 사람 범위는 AND 로 — 펼치면 위 OR(id · slug)를 덮어써 아무 업무나 찾았다
+    ...(opts.viewer ? { AND: [taskVisibleWhere(opts.viewer)] } : {}),
   }
   const direct = await db.task.findFirst({
     where: { OR: [{ id: key }, { slug: key }], ...archived },
