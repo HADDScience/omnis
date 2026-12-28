@@ -596,7 +596,9 @@ export function MessageList({
                       <span className="font-medium">{msg.replyTo.authorName}</span> · {msg.replyTo.content}
                     </button>
                   )}
-                  <div className={`relative flex items-end gap-1 max-md:in-data-[messenger]:gap-[4px] ${mine ? "flex-row-reverse" : ""}`}>
+                  {/* min-w-0 · max-w-full — 말풍선 줄이 글 칸(78~85%)보다 넓어지지 않게. 없으면 파일 카드(340px)와 답장 · 반응 단추 자리가 줄의 최소 폭이 되어,
+                      좁은 사이드 패널(400px)에서 내 글이 왼쪽 밖으로 밀려 잘렸다(2026-12-28 — tests/feature/side-panel-bubble-overflow.spec.ts) */}
+                  <div className={`relative flex min-w-0 max-w-full items-end gap-1 max-md:in-data-[messenger]:gap-[4px] ${mine ? "flex-row-reverse" : ""}`}>
                     <div
                       data-message-body
                       className={`min-w-0 rounded-2xl px-3 py-2 text-[13.5px] leading-[1.6] in-data-[messenger]:rounded-[24px] in-data-[messenger]:px-[18px] in-data-[messenger]:py-[12px] in-data-[messenger]:text-[17px] max-md:in-data-[messenger]:flex max-md:in-data-[messenger]:flex-col max-md:in-data-[messenger]:gap-[6px] max-md:in-data-[messenger]:bg-transparent! max-md:in-data-[messenger]:p-0 max-md:in-data-[messenger]:text-[15px] max-md:in-data-[messenger]:leading-[22px] ${mine ? "max-md:in-data-[messenger]:items-end" : "max-md:in-data-[messenger]:items-start"} ${
@@ -1074,7 +1076,7 @@ export function MessageFiles({
     else groups.push([f])
   }
   return (
-    <div className="mt-1.5 flex flex-col gap-1.5 max-md:in-data-[chat-room-chrome]:mt-0 max-md:in-data-[chat-room-chrome]:gap-[6px]">
+    <div className="mt-1.5 flex max-w-full flex-col gap-1.5 max-md:in-data-[chat-room-chrome]:mt-0 max-md:in-data-[chat-room-chrome]:gap-[6px]">
       {groups.map((group) => {
         const f = group[0]
         if (isImage(f)) {

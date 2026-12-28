@@ -21,7 +21,7 @@ export function MissingAttachmentTile({ attachment, onPrimary = false }: { attac
     </span>
   )
   return (
-    <div className="mt-1.5 flex flex-col gap-1.5 max-md:in-data-[chat-room-chrome]:mt-0">
+    <div className="mt-1.5 flex max-w-full flex-col gap-1.5 max-md:in-data-[chat-room-chrome]:mt-0">
       {attachment.kind === "photo" ? (
         <div
           data-missing-attachment="photo"
