@@ -25,6 +25,13 @@ export const ACTIVE_MEMBER_WHERE = {
   isTestAccount: false,
 } as const
 
+/**
+ * 전사방 사람 — 인턴은 빠진다(2026-12-28). 전사방은 참여자 행 없이 「재직 전원」 으로 셈하는 곳이 여럿이라
+ * (푸시 받는 사람 · 서랍 사람 목록 · 전사방에서 부른 옴니스 세션 공유) 그 자리마다 이 조각을 더한다.
+ * 인턴은 전사방을 읽지 못한다(lib/chat-rooms.ts roomAccess) — 받는 사람 · 목록도 그와 맞춘다
+ */
+export const COMPANY_ROOM_PEOPLE_WHERE = { role: { not: "INTERN" } } as const
+
 /** 메모리 판정 — ACTIVE_ACCOUNT_WHERE 와 같은 기준(시험 계정 포함, 권한용) */
 export function isActiveAccount(user: { isActive: boolean; staffProfile?: { employment: string } | null }): boolean {
   return user.isActive && user.staffProfile?.employment !== "FORMER"

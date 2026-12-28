@@ -3,6 +3,7 @@
 // 결정: mydocs/plans/2026-10-29-push-notifications.md
 //
 // 질의는 받는 사람 수와 상관없이 고정이다 — 후보 · 활성 여부 · 끈 방 · 끈 종류를 한 번씩, 구독을 한 번(deliverPush).
+import { COMPANY_ROOM_PEOPLE_WHERE } from "@/lib/active-members"
 import { prisma, prismaAll } from "@/lib/db"
 import { taskParticipantIds } from "@/lib/task-visibility"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
@@ -36,8 +37,9 @@ export interface ChatPushInput {
 /** 받는 사람 후보 — 시험이 직접 부른다(lib/chat-push-members.test.ts) */
 export async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
   if (room.kind === "COMPANY") {
-    // 시험 계정(lib/test-accounts.ts)은 받는 사람에 넣지 않는다 — deliverPush 도 거르지만 받는 사람 계산부터 뺀다
-    const users = await prisma.user.findMany({ where: { isActive: true, isTestAccount: false }, select: { id: true } })
+    // 시험 계정(lib/test-accounts.ts)은 받는 사람에 넣지 않는다 — deliverPush 도 거르지만 받는 사람 계산부터 뺀다.
+    // 인턴도 뺀다 — 전사방을 읽지 못하는데 미리보기 글이 가면 안 된다(2026-12-28)
+    const users = await prisma.user.findMany({ where: { isActive: true, isTestAccount: false, ...COMPANY_ROOM_PEOPLE_WHERE }, select: { id: true } })
     return { kind: "COMPANY", activeUserIds: users.map((u) => u.id) }
   }
   if (room.kind === "TASK") {
