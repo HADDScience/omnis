@@ -18,7 +18,8 @@ let png: Buffer
 // 시험마다 만든 사진 글은 2분씩 떨어뜨린다 — 같은 사람이 1분 안에 연달아 보낸 사진 글은 한 묶음으로 합쳐 그린다(lib/photo-album.ts albumRuns).
 // 묶음은 tests/feature/chat-photo-album.spec.ts 가 본다. 순서(앞 시험 글이 위)는 그대로다
 let seq = 0
-const BASE = Date.now() - 40 * 60_000
+// 앞선 시험들이 전사방에 쓴 글보다 늦게 둔다 — 40분 앞으로 두었더니 같은 조각의 다른 시험 글에 밀려 처음 불러오는 범위 밖으로 나갔다(2026-12-28 CI #415)
+const BASE = Date.now()
 async function photoMessage(authorId: string, names: string[]) {
   const at = new Date(BASE + ++seq * 2 * 60_000)
   const m = await prisma.chatMessage.create({ data: { roomId: COMPANY, authorId, content: "", createdAt: at } })
