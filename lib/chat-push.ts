@@ -33,7 +33,8 @@ export interface ChatPushInput {
   mentionedUserIds?: string[]
 }
 
-async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
+/** 받는 사람 후보 — 시험이 직접 부른다(lib/chat-push-members.test.ts) */
+export async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
   if (room.kind === "COMPANY") {
     // 시험 계정(lib/test-accounts.ts)은 받는 사람에 넣지 않는다 — deliverPush 도 거르지만 받는 사람 계산부터 뺀다
     const users = await prisma.user.findMany({ where: { isActive: true, isTestAccount: false }, select: { id: true } })

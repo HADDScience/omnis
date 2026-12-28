@@ -124,6 +124,8 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
   const [revisePrompt, setRevisePrompt] = useState("")
   const [revising, setRevising] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  // 「참여자만」 — 카드 · 업무방 대화 · 첨부를 지시자 · 담당자만 본다(Task.visibility MEMBERS). 만들 때만 고른다
+  const [membersOnly, setMembersOnly] = useState(false)
   const [glowFields, setGlowFields] = useState<Set<string>>(new Set())
   const glowTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -204,6 +206,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
         const projectByName = parsed?.projectName
           ? projectList.find((p: ProjectOption) => p.name === parsed.projectName)
           : null
+        setMembersOnly(false)
         reset({
           name: parsed?.title ?? "",
           ownerIds: ownerByName ? [ownerByName.id] : [],
@@ -434,8 +437,9 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
           instruction: values.background,
           checklist: values.checklist.filter((c) => c.trim() !== ""),
           rawCommand,
-          // 규칙: #전체 게시는 v0 잔재로 폐기. 항상 채팅에 게시 (postToChat=true)
+          // 규칙: #전체 게시는 v0 잔재로 폐기. 항상 채팅에 게시 (postToChat=true) — 업무방에 저장된다
           postToChat: true,
+          visibility: membersOnly ? "MEMBERS" : "PUBLIC",
         }),
       })
       if (!res.ok) throw new Error("업무 생성 실패")
@@ -807,6 +811,24 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
                 </span>
               </div>
             </div>
+          </div>
+
+          <div className="px-5 pb-3">
+            <label className="flex cursor-pointer items-start gap-2 text-[12px]">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 accent-primary"
+                checked={membersOnly}
+                onChange={(e) => setMembersOnly(e.target.checked)}
+                data-testid="task-members-only"
+              />
+              <span>
+                <span className="font-semibold">참여자만</span>
+                <span className="ml-1 text-muted-foreground">
+                  지시자와 담당자만 업무 카드 · 업무방 대화 · 첨부 파일을 봅니다. 만든 뒤에는 바꿀 수 없어요.
+                </span>
+              </span>
+            </label>
           </div>
 
           <div aria-busy={aiLoading} className={`px-5 pb-4 transition-opacity ${aiLoading ? AI_FILLING : ""}`}>

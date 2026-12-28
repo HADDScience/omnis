@@ -661,6 +661,12 @@ export const OMNIS_TOOLS = [
           type: "string",
           description: "사용자가 한 지시 원문. 채팅에 그대로 올라간다.",
         },
+        visibility: {
+          type: "string",
+          enum: ["public", "members"],
+          description:
+            "공개 범위. public(기본) = 직원 누구나 카드 · 업무방을 본다. members = 「참여자만」 — 지시자(나) · 담당자만 카드 · 업무방 대화 · 첨부를 본다. 개인정보(주민등록번호 · 인적사항)를 주고받는 업무면 members. 만든 뒤에는 바꿀 수 없다",
+        },
         background: { type: "string" },
         checklist: {
           type: "array",
@@ -2933,6 +2939,10 @@ export async function runTool(
         ? args.assignees.map(String)
         : []
       if (!taskName) return { error: "name 이 비어 있습니다." }
+      // 공개 범위 — members 면 카드 · 업무방 대화 · 첨부를 지시자(나) · 담당자만 본다. 만들 때만 정한다
+      const visArg = str(args.visibility) || "public"
+      if (visArg !== "public" && visArg !== "members") return { error: "visibility 는 public · members 중 하나입니다." }
+      const visibility = visArg === "members" ? "MEMBERS" : "PUBLIC"
       if (names.length === 0)
         return {
           error:
@@ -3028,6 +3038,7 @@ export async function runTool(
               name: taskName.slice(0, 120),
               slug,
               instructorId: caller.userId,
+              visibility,
               projectId,
               productId,
               parentTaskId,
@@ -3079,7 +3090,7 @@ export async function runTool(
       if (caller.intern) {
         await syncEmbeddingsSafe("TASK", task.id, caller.userId)
         return {
-          text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}`,
+          text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}`,
         }
       }
       // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다. 업무방에 저장한다(전사방에 남지 않는다)
@@ -3114,7 +3125,7 @@ export async function runTool(
       await syncEmbeddingsSafe("TASK", task.id, caller.userId)
 
       return {
-        text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}`,
+        text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}`,
       }
     }
 

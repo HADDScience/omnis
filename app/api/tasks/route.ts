@@ -104,6 +104,8 @@ function resolveDeadlineLabel(label: string | null | undefined): Date | null {
 }
 
 interface CreateTaskBody {
+  /** 공개 범위 — 없으면 PUBLIC */
+  visibility?: string
   name?: string
   background?: string
   productId?: string
@@ -177,6 +179,11 @@ export async function POST(req: NextRequest) {
   } = body
   let { checklists, projectId } = body
   const { ownerIds, ownerNames, projectName, deadlineLabel, checklist, rawCommand, postToChat, instruction, newProduct, newProject } = body
+  // 공개 범위 — 「참여자만」(MEMBERS)은 카드 · 업무방 대화 · 첨부를 지시자 · 담당자만 본다(lib/task-visibility.ts). 만들 때만 정한다
+  if (body.visibility !== undefined && body.visibility !== "PUBLIC" && body.visibility !== "MEMBERS") {
+    return NextResponse.json({ error: "visibility 는 PUBLIC · MEMBERS 중 하나입니다" }, { status: 400 })
+  }
+  const visibility: "PUBLIC" | "MEMBERS" = body.visibility === "MEMBERS" ? "MEMBERS" : "PUBLIC"
 
   // TaskCmdModal에서 이름 기반으로 전달된 경우 ID 해석
   // 존칭("우창님")·약칭("우창")도 흡수 — 완전 일치 우선, 없으면 정규화한 이름의 부분 일치
@@ -279,6 +286,7 @@ export async function POST(req: NextRequest) {
           slug,
           assignees: { create: assigneeIds.map((userId) => ({ userId })) },
           instructorId,
+          visibility,
           projectId: finalProjectId,
           productId: finalProductId,
           parentTaskId,
