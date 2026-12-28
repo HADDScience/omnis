@@ -65,7 +65,8 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
     messageId = posted.message.id
   } else {
     // 전사방 글의 첨부는 공개 파일만 붙는다(postChatMessage 의 PUBLIC_FILE_WHERE). 내 파일인지까지는 채팅 글 API 와 같이 보지 않는다
-    const posted = await postChatMessage({ user, roomId, content, taskId, fileIds, pushText }, { deferRebuild: true })
+    // 업무를 준 회의록은 업무방 글이다 — 전사방 화면에서 뺀다(업무방 입력창 글과 같은 규칙)
+    const posted = await postChatMessage({ user, roomId, content, taskId, fileIds, pushText, threadOnly: !!taskId }, { deferRebuild: true })
     if (!posted.message) return { ok: false, status: 500, error: "글을 올리지 못했습니다" }
     messageId = posted.message.id
     rebuild = posted.rebuild

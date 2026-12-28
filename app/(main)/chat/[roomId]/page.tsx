@@ -79,7 +79,9 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
 async function recentMessages(roomId: string) {
   const checkedAt = new Date().toISOString()
   const recent = await prisma.chatMessage.findMany({
-    where: { roomId },
+    // 글 API(GET /api/chat/messages)와 같은 범위 — 업무방에서 처음 쓴 글(threadOnly)은 방 화면에 넣지 않는다.
+    // 이 조건이 빠져 첫 페이지에만 업무방 글이 보였다(2026-12-28)
+    where: { roomId, threadOnly: false },
     // API 와 같은 순서 — 시각이 같으면 id. 이 페이지 맨 앞이 「이전 글」 커서가 된다
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: CHAT_PAGE_SIZE,

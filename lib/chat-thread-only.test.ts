@@ -11,13 +11,24 @@ test("roomViewWhere — 업무방이면 그 업무 글, 아니면 threadOnly 를
   assert.match(s, /export function roomViewWhere\(taskId\?: string \| null\) \{\s*return taskId \? \{ taskId \} : \{ threadOnly: false \}/)
 })
 
-test("화면 라우트만 threadOnly 를 켠다 — taskId 를 준 글. MCP 는 켜지 않는다", () => {
+test("업무에 쓰는 길은 모두 threadOnly 를 켠다 — 화면 업무방 · MCP · 업무 만들기 · 회의록 · 고친 뒤 재구성(2026-12-28)", () => {
   assert.match(src("app/api/chat/messages/route.ts"), /threadOnly: typeof taskId === "string" && taskId\.length > 0/)
-  assert.doesNotMatch(src("lib/omnis-mcp.ts"), /threadOnly/)
+  const mcp = src("lib/omnis-mcp.ts")
+  // create_task 의 지시 원문 · 카드 둘, post_message(task) 하나
+  assert.equal((mcp.match(/threadOnly: true/g) ?? []).length, 3, "MCP create_task 원문 · 카드 · post_message")
+  assert.equal((src("app/api/tasks/route.ts").match(/threadOnly: true/g) ?? []).length, 2, "POST /api/tasks 원문 · 카드")
+  assert.match(src("lib/meeting-notes.ts"), /threadOnly: !!taskId/)
+  assert.match(src("app/api/chat/messages/[messageId]/route.ts"), /threadOnly: message\.threadOnly/)
   const post = src("lib/chat-post.ts")
+  // taskId 없이 #슬러그 로 이은 글(원래 전사방 대화)은 켜지 않는다
   assert.match(post, /threadOnly: !!\(input\.threadOnly && linkedTaskId\)/)
   // 재구성 결과 글(🤖)도 따라간다 — 성공 · 실패 두 곳
   assert.equal((post.match(/threadOnly: !!job\.threadOnly/g) ?? []).length, 2)
+})
+
+test("전사방 서버 첫 화면 · 방 서랍도 threadOnly 를 뺀다(2026-12-28)", () => {
+  assert.match(src("app/(main)/chat/[roomId]/page.tsx"), /where: \{ roomId, threadOnly: false \}/)
+  assert.match(src("lib/room-drawer-server.ts"), /const NORMAL_MESSAGE = \{ kind: "NORMAL" as const, deletedAt: null, threadOnly: false \}/)
 })
 
 test("전사방 화면 읽기 — 목록 · 폴링 · 검색 · 미리보기 · 안 읽음이 threadOnly 를 뺀다", () => {

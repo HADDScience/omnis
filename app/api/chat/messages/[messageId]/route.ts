@@ -22,12 +22,13 @@ interface Props {
 
 const TARGET = {
   id: true, authorId: true, roomId: true, taskId: true,
-  kind: true, content: true, deletedAt: true, createdAt: true, sourceId: true,
+  kind: true, content: true, deletedAt: true, createdAt: true, sourceId: true, threadOnly: true,
 } as const
 
 type Target = {
   id: string; authorId: string; roomId: string; taskId: string | null
   kind: string; content: string; deletedAt: Date | null; createdAt: Date; sourceId: string | null
+  threadOnly: boolean
 }
 
 /** 사람끼리 방(1:1 · 단톡)의 글인가 */
@@ -65,6 +66,8 @@ function rebuildAfterChange(
       messageCreatedAt: new Date(),
       taskId,
       restText,
+      // 업무방에서 쓴 글이면 다시 만든 결과 글(🤖)도 전사방에서 뺀다 — 처음 쓸 때와 같다(lib/chat-post.ts)
+      threadOnly: message.threadOnly,
     })
   })
 }
