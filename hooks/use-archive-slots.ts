@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react"
 import { apiUrl } from "@/lib/base-path"
-import { archiveEntryKey, archiveItem, lastFrom, mergeVisible, normalizeSlots, pinnedFrom, slotCount, type ArchiveKey } from "@/lib/archive-tabs"
+import { archiveEntryKey, archiveItem, archiveKeysFor, lastFrom, mergeVisible, normalizeSlots, pinnedFrom, slotCount, type ArchiveKey } from "@/lib/archive-tabs"
+import { useCurrentUser } from "@/components/layout/current-user"
 
 /**
  * 아카이브 「고정한 탭」(lib/archive-tabs.ts) — 폰 막대와 PC 띠가 같이 쓰는 하나의 설정. 사람마다 저장한다.
@@ -181,11 +182,14 @@ const subscribe = (f: () => void) => {
 }
 
 /** 고정한 탭 전체(순서대로) — PC 띠가 쓴다 */
-export function usePinnedArchiveTabs(): { pinned: ArchiveKey[]; last: ArchiveKey | null; save: (next: ArchiveKey[]) => Promise<void> } {
+export function usePinnedArchiveTabs(): { pinned: ArchiveKey[]; last: ArchiveKey | null; keys: ArchiveKey[]; save: (next: ArchiveKey[]) => Promise<void> } {
+  // 이 사람이 볼 수 있는 탭 — 채용 담당이 아니면 지원서함은 저장값에 있어도 빠진다(lib/archive-tabs.ts archiveKeysFor)
+  const { hrReviewer } = useCurrentUser()
+  const keys = archiveKeysFor({ hrReviewer })
   // 서버 그리기 · 붙기 전에는 기본값(0) — 붙은 뒤 사본 · 서버 값으로 다시 그린다
   useSyncExternalStore(subscribe, () => version, () => 0)
   useEffect(() => start(), [])
-  return { pinned: pinnedFrom(raw), last, save: savePinned }
+  return { pinned: pinnedFrom(raw, keys), last: last && keys.includes(last) ? last : null, keys, save: savePinned }
 }
 
 /**
@@ -193,11 +197,11 @@ export function usePinnedArchiveTabs(): { pinned: ArchiveKey[]; last: ArchiveKey
  * 아카이브 화면에 있는 동안은 지금 탭을 마지막 탭으로 남긴다. 폰 · PC 같은 규칙
  */
 export function useArchiveEntry(active: ArchiveKey | null): string {
-  const { pinned, last } = usePinnedArchiveTabs()
+  const { pinned, last, keys } = usePinnedArchiveTabs()
   useEffect(() => {
     if (active) noteArchiveVisit(active)
   }, [active])
-  return archiveItem(archiveEntryKey(active ?? last, pinned)).href
+  return archiveItem(archiveEntryKey(active ?? last, pinned, keys)).href
 }
 
 /**
@@ -215,11 +219,12 @@ export function useArchiveSlots(enabled: boolean) {
     window.addEventListener("resize", count)
     return () => window.removeEventListener("resize", count)
   }, [])
-  const { pinned } = usePinnedArchiveTabs()
-  const slots = normalizeSlots(pinned, n)
+  const { pinned, keys } = usePinnedArchiveTabs()
+  const slots = normalizeSlots(pinned, n, keys)
 
   /** 칸 바꾸기 — 바로 그리고, 기기 사본과 서버에 남긴다 */
-  const save = useCallback(async (nextVisible: ArchiveKey[]) => savePinned(mergeVisible(pinnedFrom(raw), nextVisible)), [])
+  const keysKey = keys.join(",")
+  const save = useCallback(async (nextVisible: ArchiveKey[]) => savePinned(mergeVisible(pinnedFrom(raw, keysKey.split(",") as ArchiveKey[]), nextVisible)), [keysKey])
 
-  return { slots, n, save }
+  return { slots, n, keys, save }
 }

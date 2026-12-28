@@ -43,6 +43,8 @@ const env = {
   OMNIS_AGENT_APPROVAL_SECRET: local.OMNIS_AGENT_APPROVAL_SECRET ?? "e2e-only-agent-approval-secret-not-real",
   // AI 활용 설문은 허용한 계정에만 열린다 — 시험은 전원에게 열고 돈다(CI 와 같다)
   AI_SURVEY_ALLOW_USER_IDS: "*",
+  // 설문 화면 입구 — 운영은 숨김(기본 off), 시험은 켜고 돈다(CI 와 같다)
+  AI_SURVEY_ENTRY: "on",
   // 옴니스 코어 C3 채팅 점 · 카드 — 화면만 켠다(글마다 처리 OMNIS_COLLECT 는 끈 채, CI 와 같다)
   OMNIS_COLLECT_MARKS: "on",
   // 웍스 캘린더 이름만 — 접속 정보는 비워 동기화가 돌지 않는다(CI 와 같다, tests/feature/intern-role.spec.ts)

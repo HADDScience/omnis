@@ -25,16 +25,21 @@ const MotionLink = motion.create(Link)
 
 export function ArchiveTabs({
   slots,
-  active,
+  keys,
+  active: rawActive,
   onSave,
 }: {
   slots: ArchiveKey[]
+  /** 이 사람이 볼 수 있는 하위 탭(lib/archive-tabs.ts archiveKeysFor) — 시트 · 미리 받기도 이 안에서만 */
+  keys: ArchiveKey[]
   /** 지금 화면의 하위 탭(누른 직후면 누른 탭) */
   active: ArchiveKey | null
   onSave: (next: ArchiveKey[]) => void
 }) {
   const router = useRouter()
   const reduce = useReducedMotion()
+  // 볼 수 없는 탭의 주소로 바로 들어왔으면(채용 담당이 아닌데 지원서함 주소) 막대에 끼워 보이지 않는다
+  const active = rawActive && keys.includes(rawActive) ? rawActive : null
   const [pressed, setPressed] = useState<ArchiveKey | null>(null)
   // 도착하면(지금 탭이 바뀌면) 누른 표시를 내려놓는다
   const [seen, setSeen] = useState(active)
@@ -49,8 +54,9 @@ export function ArchiveTabs({
 
   // 막대 칸과 시트 후보의 화면을 미리 불러 둔다(운영 빌드에서. dev 는 Next 가 미리 불러오기를 하지 않는다)
   useEffect(() => {
-    for (const item of ARCHIVE_ITEMS) router.prefetch(item.href)
-  }, [router])
+    for (const item of ARCHIVE_ITEMS) if (keys.includes(item.key)) router.prefetch(item.href)
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 탭 목록이 바뀔 때만(배열은 그릴 때마다 새로 온다)
+  }, [router, keys.join(",")])
 
   function pick(key: ArchiveKey) {
     // 한 번에: 칸 바꾸기(저장은 뒤에서) · 알약 · ^v 옮기기 · 시트 닫기 시작 — 그리고 같은 순간 이동을 시작한다
@@ -102,7 +108,7 @@ export function ArchiveTabs({
         >
           <DrawerTitle className="pt-3 text-center text-[17px] font-semibold">아카이브</DrawerTitle>
           <motion.div {...POP} transition={SPRING_SOFT} className="flex flex-col gap-1.5 px-4 pt-4">
-            {sheetChoices(shown).map((key) => (
+            {sheetChoices(shown, keys).map((key) => (
               <motion.button
                 key={key}
                 type="button"

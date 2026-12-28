@@ -214,7 +214,7 @@ export function FloatingNav() {
   // ─── 폰 아카이브 막대(토스 증권 탭처럼) — 아카이브에 들어가면 같은 막대가 하위 탭 막대로 모양을 바꾼다 ───
   // 누른 순간(pending)부터 바꾼다 — 화면 도착을 기다리지 않는다. ← 는 들어오기 전의 탭으로 돌아간다
   const archiveMode = activeKey === "archive"
-  const { slots: archiveSlots, save: saveArchiveSlots } = useArchiveSlots(!isMdUp)
+  const { slots: archiveSlots, keys: archiveKeys, save: saveArchiveSlots } = useArchiveSlots(!isMdUp)
   // 아카이브 탭이 갈 곳 — 마지막으로 본 하위 탭(고정에 없으면 고정한 탭의 첫 칸). 지식 카드(/omnis)로 고정하지 않는다(2026-12-02 운영 버그)
   const archiveHref = useArchiveEntry(activeArchiveKey(pathname))
   const [backTab, setBackTab] = useState<{ key: string; href: string }>({ key: "chat", href: "/chat" })
@@ -328,7 +328,7 @@ export function FloatingNav() {
           backOut={!!back}
           archive={
             archiveMode ? (
-              <ArchiveTabs slots={archiveSlots} active={activeArchiveKey(pathname)} onSave={(next) => void saveArchiveSlots(next)} />
+              <ArchiveTabs slots={archiveSlots} keys={archiveKeys} active={activeArchiveKey(pathname)} onSave={(next) => void saveArchiveSlots(next)} />
             ) : null
           }
         />

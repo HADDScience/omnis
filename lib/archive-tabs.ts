@@ -1,18 +1,20 @@
-// 아카이브 하위 탭 — 한 곳. PC 는 제목줄 아래 띠(components/layout/archive-nav.tsx)에 일곱 개를 다 두고,
+// 아카이브 하위 탭 — 한 곳. PC 는 제목줄 아래 띠(components/layout/archive-nav.tsx)에 그 사람이 볼 수 있는 탭을 다 두고,
 // 폰은 아래 떠 있는 막대가 아카이브로 들어가면 하위 탭 막대로 모양을 바꾼다(components/layout/archive-tab-bar.tsx).
 // 폰 막대에는 칸이 모자라 사람마다 둘 탭을 고른다 — 그 규칙은 여기 순수 함수로. 시험: lib/archive-tabs.test.ts
 //
 // 「고정한 탭」(작업지시자 결정 2026-12-02): 폰 막대에서 고른 탭과 그 순서는 하나의 설정이다. 폰 · PC 가 같이 쓴다.
 //   저장값(User.workspaceLayout.archiveTabs)은 고정한 탭 전체 · 순서 — 폰 칸 수보다 많을 수 있다.
-//   폰 막대는 앞에서부터 칸 수만큼(normalizeSlots), PC 띠는 일곱 개 모두 — 고정한 탭을 같은 순서로 앞에, 나머지는 옅게 뒤에(pcTabs).
+//   폰 막대는 앞에서부터 칸 수만큼(normalizeSlots), PC 띠는 볼 수 있는 탭 모두 — 고정한 탭을 같은 순서로 앞에, 나머지는 옅게 뒤에(pcTabs).
 
-export type ArchiveKey = "cards" | "grants" | "certs" | "nas" | "ip" | "crm" | "meetings"
+export type ArchiveKey = "cards" | "grants" | "certs" | "nas" | "ip" | "crm" | "meetings" | "applications"
 
 export interface ArchiveItem {
   key: ArchiveKey
   href: string
   label: string
   isActive: (pathname: string) => boolean
+  /** 채용 담당만 보는 탭(lib/hr/reviewers.ts) — 담당이 아니면 띠 · 막대 · 시트 어디에도 없다(있다는 것도 보이지 않는다) */
+  reviewerOnly?: true
 }
 
 export const ARCHIVE_ITEMS: readonly ArchiveItem[] = [
@@ -25,7 +27,8 @@ export const ARCHIVE_ITEMS: readonly ArchiveItem[] = [
       !p.startsWith("/omnis/nas") &&
       !p.startsWith("/omnis/grants") &&
       !p.startsWith("/omnis/certs") &&
-      !p.startsWith("/omnis/meetings"),
+      !p.startsWith("/omnis/meetings") &&
+      !p.startsWith("/omnis/applications"),
   },
   { key: "grants", href: "/omnis/grants", label: "국가과제", isActive: (p) => p.startsWith("/omnis/grants") },
   { key: "certs", href: "/omnis/certs", label: "인증", isActive: (p) => p.startsWith("/omnis/certs") },
@@ -34,10 +37,20 @@ export const ARCHIVE_ITEMS: readonly ArchiveItem[] = [
   { key: "crm", href: "/crm/quotes", label: "고객·견적", isActive: (p) => p.startsWith("/crm") },
   // 뒤에 붙인다 — 저장한 적 없는 사람의 폰 막대 기본 칸(앞에서부터)이 바뀌지 않게
   { key: "meetings", href: "/omnis/meetings", label: "회의록", isActive: (p) => p.startsWith("/omnis/meetings") },
+  // 채용 지원서함 — 마이에서 옮겨 왔다(2026-12-28). 채용 담당에게만
+  { key: "applications", href: "/omnis/applications", label: "지원서함", isActive: (p) => p.startsWith("/omnis/applications"), reviewerOnly: true },
 ]
 
 const KEYS = ARCHIVE_ITEMS.map((i) => i.key)
 export const archiveItem = (key: ArchiveKey) => ARCHIVE_ITEMS.find((i) => i.key === key)!
+
+/**
+ * 이 사람이 볼 수 있는 하위 탭(목록 순서). 아래 함수들은 keys 를 받으면 그 안에서만 고른다 —
+ * 채용 담당이 아니면 지원서함이 저장값에 남아 있어도(담당에서 빠짐) 띠 · 막대 · 시트에 나오지 않는다
+ */
+export function archiveKeysFor({ hrReviewer }: { hrReviewer: boolean }): ArchiveKey[] {
+  return ARCHIVE_ITEMS.filter((i) => !i.reviewerOnly || hrReviewer).map((i) => i.key)
+}
 
 /** 지금 화면의 하위 탭. 아카이브 밖이면 null */
 export function activeArchiveKey(pathname: string): ArchiveKey | null {
@@ -56,10 +69,10 @@ export const defaultSlots = (n: number): ArchiveKey[] => KEYS.slice(0, n)
  * 저장값 다듬기 — 모르는 키 · 겹친 키를 버리고, 모자라면 목록 순서대로 채우고, 넘치면 자른다.
  * 저장값이 깨져도(옛 판 · 손으로 고친 값) 늘 n 칸이 나온다
  */
-export function normalizeSlots(saved: unknown, n: number): ArchiveKey[] {
+export function normalizeSlots(saved: unknown, n: number, keys: readonly ArchiveKey[] = KEYS): ArchiveKey[] {
   const out: ArchiveKey[] = []
-  if (Array.isArray(saved)) for (const k of saved) if ((KEYS as unknown[]).includes(k) && !out.includes(k as ArchiveKey)) out.push(k as ArchiveKey)
-  for (const k of KEYS) if (out.length < n && !out.includes(k)) out.push(k)
+  if (Array.isArray(saved)) for (const k of saved) if ((keys as unknown[]).includes(k) && !out.includes(k as ArchiveKey)) out.push(k as ArchiveKey)
+  for (const k of keys) if (out.length < n && !out.includes(k)) out.push(k)
   return out.slice(0, n)
 }
 
@@ -73,7 +86,7 @@ export function displaySlots(slots: readonly ArchiveKey[], active: ArchiveKey | 
 }
 
 /** 시트에 나올 탭 — 지금 막대(보이는 칸)에 없는 것, 목록 순서 */
-export const sheetChoices = (shown: readonly ArchiveKey[]): ArchiveKey[] => KEYS.filter((k) => !shown.includes(k))
+export const sheetChoices = (shown: readonly ArchiveKey[], keys: readonly ArchiveKey[] = KEYS): ArchiveKey[] => keys.filter((k) => !shown.includes(k))
 
 /**
  * 시트에서 고른 탭으로 칸 바꾸기 — 지금 탭이 있던 칸이 고른 탭으로 바뀐다(다른 칸은 그대로). 이미 있는 탭을 고르면 그대로.
@@ -93,10 +106,10 @@ export function replaceSlot(slots: readonly ArchiveKey[], active: ArchiveKey | n
 export const DEFAULT_PINNED_COUNT = 4
 
 /** 저장값 → 고정한 탭(모르는 키 · 겹친 키를 버린다, 채우지 않는다). 저장한 적이 없으면(배열이 아님) 기본 넷 */
-export function pinnedFrom(saved: unknown): ArchiveKey[] {
+export function pinnedFrom(saved: unknown, keys: readonly ArchiveKey[] = KEYS): ArchiveKey[] {
   if (!Array.isArray(saved)) return defaultSlots(DEFAULT_PINNED_COUNT)
   const out: ArchiveKey[] = []
-  for (const k of saved) if ((KEYS as unknown[]).includes(k) && !out.includes(k as ArchiveKey)) out.push(k as ArchiveKey)
+  for (const k of saved) if ((keys as unknown[]).includes(k) && !out.includes(k as ArchiveKey)) out.push(k as ArchiveKey)
   return out
 }
 
@@ -109,9 +122,10 @@ export function mergeVisible(pinned: readonly ArchiveKey[], visible: readonly Ar
   return [...visible, ...tail]
 }
 
-/** PC 띠 — 일곱 개 모두. 고정한 탭을 같은 순서로 앞에, 나머지는 목록 순서로 뒤에(옅게) */
-export function pcTabs(pinned: readonly ArchiveKey[]): { key: ArchiveKey; pinned: boolean }[] {
-  return [...pinned.map((key) => ({ key, pinned: true })), ...KEYS.filter((k) => !pinned.includes(k)).map((key) => ({ key, pinned: false }))]
+/** PC 띠 — 볼 수 있는 탭 모두(keys). 고정한 탭을 같은 순서로 앞에, 나머지는 목록 순서로 뒤에(옅게) */
+export function pcTabs(pinned: readonly ArchiveKey[], keys: readonly ArchiveKey[] = KEYS): { key: ArchiveKey; pinned: boolean }[] {
+  const mine = pinned.filter((k) => keys.includes(k))
+  return [...mine.map((key) => ({ key, pinned: true })), ...keys.filter((k) => !mine.includes(k)).map((key) => ({ key, pinned: false }))]
 }
 
 /** 고정 · 고정 해제 — 고정하면 고정한 탭 맨 뒤에 붙는다 */
@@ -137,7 +151,7 @@ export const lastFrom = (saved: unknown): ArchiveKey | null => ((KEYS as unknown
  * 지식 카드를 기본값으로 쓰지 않는다(예전에는 /omnis 로 고정돼 있어 들어갈 때마다 지식 카드가 열렸다).
  * 고정한 탭이 하나도 없으면 폰 막대가 채우는 첫 칸(목록 첫째)
  */
-export function archiveEntryKey(last: ArchiveKey | null, pinned: readonly ArchiveKey[]): ArchiveKey {
-  if (last && pinned.includes(last)) return last
-  return normalizeSlots(pinned, 1)[0]
+export function archiveEntryKey(last: ArchiveKey | null, pinned: readonly ArchiveKey[], keys: readonly ArchiveKey[] = KEYS): ArchiveKey {
+  if (last && pinned.includes(last) && keys.includes(last)) return last
+  return normalizeSlots(pinned, 1, keys)[0]
 }

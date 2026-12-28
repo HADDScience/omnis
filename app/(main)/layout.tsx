@@ -12,7 +12,8 @@ import { CurrentUserProvider } from "@/components/layout/current-user"
 import { MainWithChat } from "@/components/layout/main-with-chat"
 import { RightPanelProvider } from "@/components/layout/right-panel-context"
 import { OnboardingProvider } from "@/components/onboarding/onboarding-provider"
-import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
+import { surveyEntryShownFor } from "@/lib/ai-survey/access-server"
+import { isHrReviewer } from "@/lib/hr/reviewers"
 import { currentOnboardingVersion } from "@/lib/onboarding-version-store"
 import { PwaRegister } from "@/components/pwa-register"
 import { PushPresence } from "@/components/push-presence"
@@ -76,6 +77,8 @@ async function MainShell({
   const password = await passwordNoticeFor(session.user.id as string)
   // 메일 탭 대상(mail.users) — 아니면 nav 의 「채팅」 칸이 메일로 바뀌지 않는다
   const mail = await mailAllowed(session.user.id as string)
+  // 채용 담당 — 아카이브에 지원서함 탭이 보인다(인턴은 담당이 될 수 없다고 보지 않고 그대로 묻는다 — 화면 · API 가 다시 막는다)
+  const hrReviewer = await isHrReviewer(session.user.id as string)
   // 본인 비밀번호가 없는 사람이 로그인 코드로 들어왔으면 비밀번호부터 — 만든 뒤 원래 주소로 돌아온다(lib/password-notice.ts)
   if (password.mustSet) redirect(passwordSetupPath((await headers()).get(RETURN_HEADER)))
 
@@ -86,9 +89,9 @@ async function MainShell({
       <PwaRegister />
       <PushPresence />
       <SessionExpiryWatch />
-      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern} userId={session.user.id as string} mail={mail}>
+      <CurrentUserProvider name={session.user.name ?? null} passwordPending={password.pending} intern={intern} userId={session.user.id as string} mail={mail} hrReviewer={hrReviewer}>
         <RightPanelProvider userId={session.user.id as string}>
-        <OnboardingProvider key={session.user.id} survey={await surveyAllowedNow(session.user.id)} currentVersion={onboardingCurrent} initialState={{
+        <OnboardingProvider key={session.user.id} survey={await surveyEntryShownFor(session.user.id)} currentVersion={onboardingCurrent} initialState={{
           onboardingVideoSeenAt: onboarding.onboardingVideoSeenAt?.toISOString() ?? null,
           onboardingCompletedAt: onboarding.onboardingCompletedAt?.toISOString() ?? null,
           onboardingVersion: onboarding.onboardingVersion,

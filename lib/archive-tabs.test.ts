@@ -1,7 +1,7 @@
 // 아카이브 하위 탭 고르기(폰 막대). 실행: pnpm test:unit
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { activeArchiveKey, ARCHIVE_ITEMS, defaultSlots, archiveEntryKey, displaySlots, lastFrom, mergeVisible, movePinned, normalizeSlots, pcTabs, pinnedFrom, replaceSlot, sheetChoices, slotCount, togglePin } from "./archive-tabs"
+import { activeArchiveKey, ARCHIVE_ITEMS, archiveKeysFor, defaultSlots, archiveEntryKey, displaySlots, lastFrom, mergeVisible, movePinned, normalizeSlots, pcTabs, pinnedFrom, replaceSlot, sheetChoices, slotCount, togglePin } from "./archive-tabs"
 
 test("지금 화면의 하위 탭 — 지식 카드는 국가과제 · 인증 · 시놀로지 밖의 /omnis", () => {
   assert.equal(activeArchiveKey("/omnis"), "cards")
@@ -11,11 +11,13 @@ test("지금 화면의 하위 탭 — 지식 카드는 국가과제 · 인증 ·
   assert.equal(activeArchiveKey("/omnis/nas"), "nas")
   assert.equal(activeArchiveKey("/omnis/meetings"), "meetings")
   assert.equal(activeArchiveKey("/omnis/meetings/abc"), "meetings")
+  assert.equal(activeArchiveKey("/omnis/applications"), "applications")
+  assert.equal(activeArchiveKey("/omnis/applications/jobs/intern-2026"), "applications")
   assert.equal(activeArchiveKey("/ip/register"), "ip")
   assert.equal(activeArchiveKey("/crm/orgs"), "crm")
   assert.equal(activeArchiveKey("/chat"), null)
   assert.equal(activeArchiveKey("/ipx"), null)
-  assert.equal(ARCHIVE_ITEMS.length, 7)
+  assert.equal(ARCHIVE_ITEMS.length, 8)
 })
 
 test("칸 수 — 폰 폭에 맞춰 넷, 좁으면 셋", () => {
@@ -39,8 +41,27 @@ test("지금 탭이 막대에 없으면 마지막 칸에 잠시 보인다 — �
 })
 
 test("시트에는 막대에 없는 탭만", () => {
-  assert.deepEqual(sheetChoices(["cards", "grants", "certs", "nas"]), ["ip", "crm", "meetings"])
-  assert.deepEqual(sheetChoices(["crm", "grants", "ip", "nas"]), ["cards", "certs", "meetings"])
+  const member = archiveKeysFor({ hrReviewer: false })
+  assert.deepEqual(sheetChoices(["cards", "grants", "certs", "nas"], member), ["ip", "crm", "meetings"])
+  assert.deepEqual(sheetChoices(["crm", "grants", "ip", "nas"], member), ["cards", "certs", "meetings"])
+  // 채용 담당에게만 지원서함이 후보로 나온다
+  assert.deepEqual(sheetChoices(["cards", "grants", "certs", "nas"], archiveKeysFor({ hrReviewer: true })), ["ip", "crm", "meetings", "applications"])
+})
+
+test("지원서함은 채용 담당에게만 — 저장값에 남아 있어도(담당에서 빠짐) 띠 · 막대 · 들어가는 탭에 나오지 않는다", () => {
+  const member = archiveKeysFor({ hrReviewer: false })
+  const hr = archiveKeysFor({ hrReviewer: true })
+  assert.equal(member.includes("applications"), false)
+  assert.equal(hr.at(-1), "applications")
+  assert.deepEqual(pinnedFrom(["applications", "ip"], member), ["ip"])
+  assert.deepEqual(pinnedFrom(["applications", "ip"], hr), ["applications", "ip"])
+  assert.deepEqual(normalizeSlots(["applications", "ip"], 4, member), ["ip", "cards", "grants", "certs"])
+  assert.equal(pcTabs(["applications", "ip"], member).some((t) => t.key === "applications"), false)
+  assert.equal(pcTabs([], hr).length, 8)
+  assert.equal(archiveEntryKey("applications", ["applications", "ip"], member), "ip")
+  assert.equal(archiveEntryKey("applications", ["applications", "ip"], hr), "applications")
+  // 저장한 적 없는 사람의 기본 칸은 그대로 — 지원서함은 목록 맨 뒤라 앞 칸을 밀어내지 않는다
+  assert.deepEqual(normalizeSlots(null, 4, hr), ["cards", "grants", "certs", "nas"])
 })
 
 test("어느 칸이든 — 지금 탭이 있는 그 칸만 고른 탭으로 바뀌고, 다른 칸과 순서는 그대로", () => {
@@ -78,9 +99,10 @@ test("폰에서 칸을 바꿔도 PC 에서 더 고정한 탭은 남는다", () =
   assert.deepEqual(mergeVisible(pinned, ["crm", "grants", "cards", "nas"]), ["crm", "grants", "cards", "nas"])
 })
 
-test("PC 띠 — 일곱 개 모두, 고정한 탭이 같은 순서로 앞에 · 나머지는 목록 순서로 뒤에", () => {
-  assert.deepEqual(pcTabs(["ip", "crm"]).map((t) => `${t.key}${t.pinned ? "*" : ""}`), ["ip*", "crm*", "cards", "grants", "certs", "nas", "meetings"])
-  assert.equal(pcTabs([]).length, 7)
+test("PC 띠 — 볼 수 있는 탭 모두, 고정한 탭이 같은 순서로 앞에 · 나머지는 목록 순서로 뒤에", () => {
+  const member = archiveKeysFor({ hrReviewer: false })
+  assert.deepEqual(pcTabs(["ip", "crm"], member).map((t) => `${t.key}${t.pinned ? "*" : ""}`), ["ip*", "crm*", "cards", "grants", "certs", "nas", "meetings"])
+  assert.equal(pcTabs([], member).length, 7)
 })
 
 test("고정 · 해제 · 끌어 순서 바꾸기", () => {

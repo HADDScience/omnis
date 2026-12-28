@@ -31,6 +31,8 @@ const EVERYWHERE = [
 
 /** 영역 하나에 닿는다. 순서대로 처음 맞는 것을 쓴다 */
 const AREAS = [
+  // 채용 지원서함 — 아카이브 아래로 옮겼다(2026-12-28). 아카이브 줄보다 먼저 걸리게 맨 앞에
+  [/^app\/\(main\)\/omnis\/applications\//, ["@hr", "@archive"]],
   [/^app\/\(main\)\/(tasks|dashboard)\/|^components\/tasks\/|^components\/chat\/task-|^app\/api\/(tasks|projects|products|workspace-layout|gemini-usage)\//, ["@tasks", "@mobile"]],
   [/^app\/\(main\)\/(omnis|crm|nas|ip)\/|^components\/(omnis|crm|company|ip|grants)\/|^app\/api\/(omnis|crm|nas|company|context|categories|bookmarks|ip|files|grants)\//, ["@archive"]],
   [/^app\/\(main\)\/reports\/|^app\/api\/reports\//, ["@reports"]],

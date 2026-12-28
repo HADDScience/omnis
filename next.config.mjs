@@ -115,8 +115,15 @@ const nextConfig = {
    * 브라우저에서 fetch 하는 앱은 새 주소로 빌드해야 한다.)
    */
   async redirects() {
-    if (!basePath) return []
+    // 채용 지원서함은 마이에서 아카이브로 옮겼다(2026-12-28) — 옛 주소(마이 입구 · 알림 · 접수 메일 링크)는 새 자리로.
+    // 영구(308)로 두지 않는다 — 브라우저가 기억해 버리면 주소를 다시 바꿀 때 되돌릴 수 없다
+    const moved = [
+      { source: "/hr/applications", destination: "/omnis/applications", permanent: false },
+      { source: "/hr/applications/:path+", destination: "/omnis/applications/:path+", permanent: false },
+    ]
+    if (!basePath) return moved
     return [
+      ...moved,
       {
         source: "/:path((?!omnis(?:/|$)|_next/|_vercel/).*)",
         destination: `${basePath}/:path`,
@@ -153,6 +160,8 @@ const nextConfig = {
           { source: "/omnis/types/:type/:id", destination: "/omnis/types/:type/:id" },
           // 회의록 상세(/omnis/meetings/[noteId])도 같은 까닭으로 제자리로 먼저 보낸다(2026-12-10)
           { source: "/omnis/meetings/:noteId", destination: "/omnis/meetings/:noteId" },
+          // 채용 지원서함(/omnis/applications/[id] · jobs/[slug])도 같은 까닭 — 아카이브로 옮기면서(2026-12-28)
+          { source: "/omnis/applications/:path+", destination: "/omnis/applications/:path+" },
           { source: "/omnis/:path*", destination: "/:path*" },
           {
             source: "/.well-known/oauth-authorization-server/omnis/api/ip-mcp",

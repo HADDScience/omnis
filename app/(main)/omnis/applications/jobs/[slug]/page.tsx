@@ -25,7 +25,7 @@ export default async function HrJobBoardPage({ params }: Props) {
   if (!(await isHrReviewer(session?.user?.id))) {
     return (
       <>
-        <Header crumbs={["채용", "지원서함"]} />
+        <Header crumbs={["HADD DB", "지원서함"]} />
         <NotReviewer />
       </>
     )
@@ -51,7 +51,7 @@ export default async function HrJobBoardPage({ params }: Props) {
 
   return (
     <>
-      <Header crumbs={["채용", "지원서함", title]} />
+      <Header crumbs={["HADD DB", "지원서함", title]} />
       <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-4 py-6 sm:px-6" data-hr-board={slug}>
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1">
           <h1 className="min-w-0 text-base font-semibold break-keep">{title}</h1>

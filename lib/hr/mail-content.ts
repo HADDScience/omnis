@@ -142,7 +142,7 @@ export function applicantMail(a: ApplicationForMail): MailDraft {
 
 /** 회사 사본 — 최소한만. 연락처 · 지원 동기 · 파일은 싣지 않는다 */
 export function companyCopyMail(a: ApplicationForMail, omnisOrigin: string): MailDraft {
-  const link = `${omnisOrigin.replace(/\/+$/, "")}/hr/applications/${a.id}`
+  const link = `${omnisOrigin.replace(/\/+$/, "")}/omnis/applications/${a.id}`
   const body = [
     "홈페이지로 새 지원서가 접수되었습니다.",
     "",

@@ -24,7 +24,7 @@ export default async function HrApplicationsPage() {
   if (!(await isHrReviewer(session?.user?.id))) {
     return (
       <>
-        <Header crumbs={["채용", "지원서함"]} />
+        <Header crumbs={["HADD DB", "지원서함"]} />
         <NotReviewer />
       </>
     )
@@ -44,7 +44,7 @@ export default async function HrApplicationsPage() {
 
   return (
     <>
-      <Header crumbs={["채용", "지원서함"]} />
+      <Header crumbs={["HADD DB", "지원서함"]} />
       <div className="mx-auto flex w-full max-w-[880px] flex-col gap-3 px-4 py-6 sm:px-6" data-hr-applications>
         {open.length === 0 && closed.length === 0 && (
           <p className="glass rounded-2xl p-4 text-sm text-muted-foreground">공고가 없습니다.</p>
@@ -79,7 +79,7 @@ function JobCard({ job, tally }: { job: JobGroup; tally?: Record<BoardColumnKey,
   return (
     <li>
       <Link
-        href={`/hr/applications/jobs/${job.slug}`}
+        href={`/omnis/applications/jobs/${job.slug}`}
         data-hr-job={job.slug}
         className="glass touch-target flex items-center gap-3 rounded-2xl px-4 py-3.5 transition-colors hover:bg-foreground/[0.03]"
       >

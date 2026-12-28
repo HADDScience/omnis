@@ -212,7 +212,7 @@ function Card({
   return (
     <li ref={setNodeRef} className={cn("relative", isDragging && "opacity-40")} data-hr-card={card.code ?? card.id}>
       <Link
-        href={`/hr/applications/${card.id}`}
+        href={`/omnis/applications/${card.id}`}
         onClick={(e) => suppressClick.current && e.preventDefault()}
         className="block rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
         {...(draggable ? listeners : {})}

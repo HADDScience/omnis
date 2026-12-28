@@ -11,7 +11,7 @@ import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { configuredReviewerIds } from "@/lib/hr/reviewers"
 import { requireAdminPage } from "@/lib/admin-access-server"
 import { loadSurveyCounts } from "@/lib/admin-users-server"
-import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
+import { surveyAllowedNow, surveyEntryOnNow } from "@/lib/ai-survey/access-server"
 
 export const metadata: Metadata = { title: "운영" }
 export const dynamic = "force-dynamic"
@@ -34,6 +34,8 @@ export default async function AdminOperationsPage() {
     prisma.user.findMany({ where: { id: { not: SYSTEM_USER_ID }, ...ACTIVE_MEMBER_WHERE }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ])
   const surveyOpen = await surveyAllowedNow(adminId)
+  // 설문 칸은 입구 스위치(AI_SURVEY_ENTRY)가 켜져 있을 때만 — 쓰지 않는 동안 숨긴다(2026-12-28)
+  const surveyShown = await surveyEntryOnNow()
 
   return (
     <>
@@ -47,6 +49,7 @@ export default async function AdminOperationsPage() {
         <HugeiconsIcon icon={ArrowRight01Icon} size={14} className="shrink-0 text-muted-foreground" aria-hidden />
       </Link>
 
+      {surveyShown && (
       <section aria-labelledby="admin-survey-title" className={SECTION} data-admin-survey>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="admin-survey-title" className="text-base font-semibold">AI 활용 설문</h2>
@@ -70,11 +73,12 @@ export default async function AdminOperationsPage() {
         </dl>
         <p className="mt-2 text-[12px] text-muted-foreground">응답 수만 보입니다. 사람별 응답은 관리자에게도 보이지 않습니다.</p>
       </section>
+      )}
 
       <section id="hr-reviewers" aria-labelledby="admin-hr-title" className={SECTION} data-admin-hr-reviewers>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="admin-hr-title" className="text-base font-semibold">채용 담당</h2>
-          <Link href="/hr/applications" className="touch-target inline-flex items-center text-[12.5px] underline underline-offset-4">
+          <Link href="/omnis/applications" className="touch-target inline-flex items-center text-[12.5px] underline underline-offset-4">
             지원서함
           </Link>
         </div>
