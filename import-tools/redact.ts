@@ -13,6 +13,7 @@
 // 알림·재구성은 부르지 않는다 — 지난 대화를 가리는 일로 오늘 카드가 바뀌면 안 된다.
 import { existsSync, readFileSync, writeFileSync } from "fs"
 import { pointAtProd } from "./prod-env"
+import { changedNow } from "./message-change"
 
 const args = process.argv.slice(2)
 const dry = args.includes("--dry")
@@ -67,7 +68,7 @@ async function main() {
 
   const now = new Date()
   for (const m of todo) {
-    await prisma.chatMessage.update({ where: { id: m.id }, data: { content: CHAT_DELETED_TEXT, deletedAt: m.deletedAt ?? now } })
+    await prisma.chatMessage.update({ where: { id: m.id }, data: { content: CHAT_DELETED_TEXT, deletedAt: m.deletedAt ?? now, ...changedNow(now) } })
   }
   const emb = await prisma.embeddingChunk.deleteMany({ where: { source: "CHAT_MESSAGE", sourceId: { in: found.map((m) => m.id) } } })
   for (const s of scrub) await prisma.task.update({ where: { id: s.id }, data: { sourceMessages: s.value } })

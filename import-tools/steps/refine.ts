@@ -15,6 +15,7 @@ import {
 } from "../../lib/card-relevance"
 import { prisma as defaultPrisma, runParallel } from "../kakao-common"
 import type { Attached } from "./structure"
+import { unlinkFromTask } from "../message-change"
 
 export const RELEVANCE_ENDPOINT = "kakaoRelevance"
 export const relevanceModel = () => process.env.KAKAO_RELEVANCE_MODEL || "gemini-3.6-flash"
@@ -99,7 +100,7 @@ async function applyPlan(db: PrismaClient, j: Judged, model: string) {
   if (plan.drop.length === 0 && !plan.rename) return
   const dropped = j.card.messages.filter((m) => plan.drop.includes(m.id))
   await db.$transaction(async (tx) => {
-    if (plan.drop.length) await tx.chatMessage.updateMany({ where: { id: { in: plan.drop }, taskId: j.card.key }, data: { taskId: null } })
+    if (plan.drop.length) await unlinkFromTask(tx, plan.drop, j.card.key)
     const task = await tx.task.findUnique({ where: { id: j.card.key }, select: { sourceMessages: true } })
     const sm = (task?.sourceMessages ?? null) as { messages?: { t: string; u: string; m: string }[] } | null
     const gone = new Set(dropped.map((m) => `${m.at}|${m.text}`))
