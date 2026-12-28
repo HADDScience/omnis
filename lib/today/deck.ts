@@ -4,6 +4,8 @@
 import { prisma } from "@/lib/db"
 import { flag, people } from "@/lib/flags"
 import { roomAccess } from "@/lib/chat-rooms"
+import { ensureTaskRoom } from "@/lib/task-room"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { bodyOf } from "@/lib/objects/classify/route-rules"
 import { postChatMessage, type RebuildJob } from "@/lib/chat-post"
@@ -291,30 +293,19 @@ export async function answerItem(
     where: { id: found.item.messageId },
     select: { roomId: true, threadOnly: true, room: { select: { kind: true } } },
   })
-  // 원문이 전사방(업무 스레드)이면 거기에 답글, 아니면 업무 스레드가 있는 전사방에 답글 없이
-  let roomId = src?.room.kind === "COMPANY" ? src.roomId : null
-  const replyToId = roomId ? found.item.messageId : null
-  if (!roomId) {
-    const last = await prisma.chatMessage.findFirst({
-      where: {
-        taskId: found.task.taskId,
-        deletedAt: null,
-        room: { kind: "COMPANY" },
-      },
-      orderBy: { createdAt: "desc" },
-      select: { roomId: true },
-    })
-    roomId = last?.roomId ?? null
-  }
-  if (
-    !roomId ||
-    (await roomAccess(roomId, user.id, { taskId: found.task.taskId })) !== "ok"
-  )
+  // 원문이 전사방 대화(업무방 글이 아님)면 그 대화 옆에 답글. 아니면 업무방(TASK, id = 업무 id)에 쓴다 —
+  // 원문이 업무 스레드(전사방 옛 글 · 업무방 새 글)에 있으면 답글로 잇는다(lib/task-room.ts, 2026-12-28)
+  const taskId = found.task.taskId
+  const companyReply = src?.room.kind === "COMPANY" && !src.threadOnly
+  const threadReply = !companyReply && (src?.room.kind === "TASK" || (src?.room.kind === "COMPANY" && src.threadOnly))
+  const roomId = companyReply ? src!.roomId : taskId
+  const replyToId = companyReply || threadReply ? found.item.messageId : null
+  if ((await roomAccess(companyReply ? roomId : "default-room", user.id, { taskId })) !== "ok" || !(await canReadTaskId(taskId, user.id)))
     return { ok: false, code: 404, error: "업무 스레드를 찾지 못했습니다" }
+  if (!companyReply) await ensureTaskRoom(taskId)
   const posted = await postChatMessage(
-    // 업무 스레드에 쓰는 글이라 전사방 화면에서 뺀다(업무방 입력창과 같은 규칙). 전사방 대화에 단 답글이면
-    // 그 대화 옆에 남아야 하므로 원문을 따른다
-    { user, roomId, content, taskId: found.task.taskId, replyToId, threadOnly: replyToId ? !!src?.threadOnly : true },
+    // 업무방 글은 전사방 화면에서 뺀다. 전사방 대화에 단 답글이면 그 대화 옆에 남아야 하므로 전사방 글로 둔다
+    { user, roomId, content, taskId, replyToId, threadOnly: !companyReply },
     { deferRebuild: true }
   )
   if (!posted.message)

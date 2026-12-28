@@ -1,4 +1,6 @@
 import { after, NextRequest, NextResponse } from "next/server"
+import { principalFor } from "@/lib/access/principal"
+import { ensureTaskRoom } from "@/lib/task-room"
 import { canReadTaskId } from "@/lib/task-access-server"
 import { attachAwareText } from "@/lib/attachment-text"
 import { prisma } from "@/lib/db"
@@ -248,20 +250,34 @@ export async function POST(req: NextRequest) {
     })
     return NextResponse.json({ ...shapeReply(posted.message), _taskUpdate: null, _rebuild: null }, { status: 201 })
   }
-  if (access && access.kind !== "COMPANY") {
+  // 업무방 글 — taskId 를 주면(옛 화면은 roomId 에 전사방을 함께 보낸다) 또는 roomId 가 업무방이면 업무방(TASK, id = 업무 id)에 저장한다(2026-12-28)
+  const taskRef = typeof taskId === "string" && taskId ? taskId : access?.kind === "TASK" ? roomId : null
+  if (access && access.kind !== "COMPANY" && !taskRef) {
     return NextResponse.json({ error: "이 방에는 여기로 글을 쓸 수 없습니다" }, { status: 403 })
   }
-  // 전사방 — 인턴은 grant room 이거나 범위 안 업무 스레드일 때만(lib/chat-rooms.ts roomAccess). 없는 방과 같은 404
-  if ((await roomAccess(roomId, me, { taskId: typeof taskId === "string" ? taskId : null })) === "forbidden") {
+  if (taskRef) {
+    // 업무를 볼 수 있어야 쓴다 — 「참여자만」 업무는 참여자만, 인턴은 범위 안 업무만. 없는 업무와 같은 404
+    const writer = await principalFor(me)
+    if (writer.kind === "none" || (writer.kind === "intern" && !writer.scope.taskIds.has(taskRef)) || !(await canReadTaskId(taskRef, me))) {
+      return NextResponse.json({ error: "방을 찾을 수 없습니다" }, { status: 404 })
+    }
+    await ensureTaskRoom(taskRef)
+  } else if ((await roomAccess(roomId, me, { taskId: null })) === "forbidden") {
+    // 전사방 — 인턴은 grant room 일 때만(lib/chat-rooms.ts roomAccess). 없는 방과 같은 404
     return NextResponse.json({ error: "방을 찾을 수 없습니다" }, { status: 404 })
   }
-  // 답장 대상은 같은 방의 글만 — 다른 방(1:1 · 단톡) 글 id 를 넣으면 그 글 앞 80자가 전사방 인용으로 샌다
+  const targetRoomId = taskRef ?? roomId
+  // 답장 대상은 같은 방의 글만 — 다른 방(1:1 · 단톡) 글 id 를 넣으면 그 글 앞 80자가 전사방 인용으로 샌다.
+  // 업무방 글은 같은 업무 스레드(전사방에 있는 옛 업무 글 포함)에 답할 수 있다
   if (replyToId) {
-    const target = await prisma.chatMessage.findFirst({ where: { id: replyToId, roomId }, select: { id: true } })
+    const target = await prisma.chatMessage.findFirst({
+      where: taskRef ? { id: replyToId, taskId: taskRef, roomId: { in: [taskRef, "default-room"] } } : { id: replyToId, roomId },
+      select: { id: true },
+    })
     if (!target) return NextResponse.json({ error: "답장할 글을 찾을 수 없습니다" }, { status: 400 })
   }
 
-  const replay = await replayByClientId(clientId, me, roomId)
+  const replay = await replayByClientId(clientId, me, targetRoomId)
   if (replay) return replay
 
   let posted: Awaited<ReturnType<typeof postChatMessage>>
@@ -269,20 +285,20 @@ export async function POST(req: NextRequest) {
     posted = await postChatMessage(
       {
         user: { id: me, name: session.user.name ?? "" },
-        roomId,
+        roomId: targetRoomId,
         content,
-        taskId,
+        taskId: taskRef ?? undefined,
         fileIds,
         replyToId,
         clientId,
         // taskId 를 준 글은 업무방 입력창에서 쓴 글이다(전사방 입력창은 taskId 를 보내지 않는다) — 전사방 화면에서 뺀다
-        threadOnly: typeof taskId === "string" && taskId.length > 0,
+        threadOnly: !!taskRef,
       },
       // 글은 바로 돌려주고 AI 재구성은 응답 뒤에 — 화면은 GET /api/tasks/[taskId]/rebuild-status 로 끝을 안다
       { deferRebuild: true },
     )
   } catch (err) {
-    return onClientIdRace(err, clientId, me, roomId)
+    return onClientIdRace(err, clientId, me, targetRoomId)
   }
   const { message, taskUpdate, rebuild } = posted
   if (rebuild) {

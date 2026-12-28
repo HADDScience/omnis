@@ -1,4 +1,5 @@
 import { randomBytes } from "crypto"
+import { ensureTaskRoom } from "@/lib/task-room"
 import { NextRequest, NextResponse } from "next/server"
 import { prisma, prismaAll } from "@/lib/db"
 import { taskVisibleWhere } from "@/lib/task-visibility"
@@ -355,14 +356,12 @@ export async function POST(req: NextRequest) {
     )
   }
 
-  // TaskCmdModal의 postToChat=true → 두 메시지(원본 /업무 + 생성 카드) 게시 — 둘 다 업무방에만 보인다(threadOnly)
+  // 업무방(TASK, id = 업무 id)과 참여자(지시 · 담당)를 만든다 — 업무 글은 이 방에 저장한다(lib/task-room.ts, 2026-12-28)
+  await ensureTaskRoom(task.id)
+
+  // TaskCmdModal의 postToChat=true → 두 메시지(원본 /업무 + 생성 카드) 게시 — 업무방에 저장한다(전사방에 남지 않는다)
   if (postToChat && rawCommand) {
-    const roomId = "default-room"
-    await prisma.chatRoom.upsert({
-      where: { id: roomId },
-      update: {},
-      create: { id: roomId, name: "하드사이언스 인턴방" },
-    })
+    const roomId = task.id
     const raw = await prisma.chatMessage.create({
       data: {
         roomId,

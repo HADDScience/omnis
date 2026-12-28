@@ -8,6 +8,7 @@
 //   - postChatMessage: 저장 · 업무 연결 · 멘션까지만 하고, 재구성할 일이 있으면 rebuild 로 돌려준다
 //   - runTaskRebuild: AI 재구성 · 상태 변경 · 알림 · 시스템 메시지. 끝나면 활동 기록을 남겨 화면이 끝났음을 안다
 // 화면 경로는 응답 뒤(after)에 runTaskRebuild 를 돌리고, MCP 는 기다려서 결과를 글로 돌려준다.
+import { joinTaskRoomByPosting } from "@/lib/task-room"
 import { attachAwareText } from "@/lib/attachment-text"
 import { NOT_EXTERNAL_WHERE } from "@/lib/external-speaker"
 import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
@@ -124,6 +125,9 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
       files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
     },
   })
+
+  // 업무방 글 — 참여자가 아닌 사람이 공개 업무에 쓰면 참여자(via POSTED)로 넣는다(알림 · 안 읽은 수, lib/task-room.ts)
+  if (linkedTaskId && roomId === linkedTaskId) await joinTaskRoomByPosting(linkedTaskId, user.id)
 
   // 파일 연결
   // 참여자만 보는 방(옴니스 1:1 · 사람 방)에 올린 파일은 전사방 글로 옮기지 않는다(lib/file-access.ts)
