@@ -20,7 +20,7 @@ export const prismaAll = base
 /** 업무를 읽는 질의에 붙는 조건 — 「참여자만」 업무는 기본으로 어디에도 나오지 않는다 */
 const PUBLIC_TASK = { visibility: "PUBLIC" } as const
 
-function andPublic<T extends { where?: unknown }>(args: T): T {
+export function andPublic<T extends { where?: unknown }>(args: T): T {
   const where = (args.where ?? {}) as Prisma.TaskWhereInput
   return { ...args, where: { ...where, AND: [...(Array.isArray(where.AND) ? where.AND : where.AND ? [where.AND] : []), PUBLIC_TASK] } }
 }

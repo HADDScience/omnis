@@ -198,7 +198,7 @@ async function buildWeeklyReportChunks(
  * 색인해도 되는 글인가 — 전사방이거나 공개 업무의 업무방. 「참여자만」 업무에 묶인 글은 어느 방에 있든 넣지 않는다(lib/task-visibility.ts).
  * 색인은 사람을 가리지 않고 찾히므로, 참여자만 보는 글이 들어가면 남의 검색 · AI 답에 걸린다
  */
-function indexableRoom(kind: string, task: { visibility: string } | null): boolean {
+export function indexableRoom(kind: string, task: { visibility: string } | null): boolean {
   if (task?.visibility === "MEMBERS") return false
   return kind === "COMPANY" || (kind === "TASK" && task?.visibility === "PUBLIC")
 }
