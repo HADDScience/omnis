@@ -12,7 +12,7 @@ import { TasksFilterMenu } from "./tasks-filter-menu"
 import { FilterLink, useTasksFilter } from "./filter-link"
 import { FILTER_LABEL } from "./filters"
 import { byDeadlineFirst } from "@/lib/task-unassigned"
-import { matchesTasksView, tasksHref } from "@/lib/tasks-view"
+import { instructedOnly, matchesTasksView, tasksHref } from "@/lib/tasks-view"
 import { UnassignedSnackbar } from "./unassigned-snackbar"
 import { withAssignOverrides } from "@/lib/quick-assign"
 import { useListQuickAssign } from "@/components/tasks/list-quick-assign"
@@ -68,9 +68,12 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
   const { prune } = quick
   useEffect(() => prune(tasks.map((t) => t.card)), [tasks, prune])
   const cards = useMemo(() => {
-    const list = withAssignOverrides(filtered.map((t) => t.card), quick.overrides)
+    const list = withAssignOverrides(
+      filtered.map((t) => (instructedOnly(t, currentUserId) ? { ...t.card, instructedByMe: true } : t.card)),
+      quick.overrides
+    ).map((c) => (c.instructedByMe && c.owners?.some((o) => o.id === currentUserId) ? { ...c, instructedByMe: false } : c))
     return unassignedView ? [...list].sort(byDeadlineFirst) : list
-  }, [filtered, unassignedView, quick.overrides])
+  }, [filtered, unassignedView, quick.overrides, currentUserId])
   // 스낵바의 미배정 — 범위 · 필터와 상관없이 받은 업무 전체에서
   const unassigned = useMemo(
     () => withAssignOverrides(tasks.map((t) => t.card).filter((c) => c.unassigned), quick.overrides).filter((c) => c.unassigned).sort(byDeadlineFirst),
@@ -92,6 +95,7 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
         parentPath: t.parentPath ?? null,
         deadline: t.deadline,
         completedAt: t.completedAt ?? null,
+        instructedByMe: t.instructedByMe,
       })),
     [cards]
   )

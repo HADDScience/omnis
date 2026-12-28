@@ -1,5 +1,6 @@
 "use client"
 
+import { InstructedChip } from "./instructed-chip"
 import Link from "next/link"
 import type { ReactNode } from "react"
 import { cva, type VariantProps } from "class-variance-authority"
@@ -39,6 +40,8 @@ export interface TaskCardData {
   deadline: string | null
   /** 완료로 바꾼 시각(ISO) — 완료가 아니거나 기록이 없으면 null */
   completedAt?: string | null
+  /** 내가 지시했지만 담당은 아니다 — 「지시」 표 */
+  instructedByMe?: boolean
 }
 
 const cardVariants = cva(
@@ -146,6 +149,7 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
             </span>
           )}
         </span>
+        {task.instructedByMe && <InstructedChip />}
         {task.priority && <PriorityRating value={task.priority} disabled size={12} />}
         {task.unassigned && !assignInActions && UNASSIGNED_BADGE}
         {/* 담당 단추가 행 오른쪽(actions)에 있으면 거기서 겹친 아바타를 그린다 — 두 번 그리지 않는다 */}
@@ -196,6 +200,7 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
           {TASK_STATUS_LABELS[task.status] ?? task.status}
         </Badge>
         <span className="font-mono text-[9.5px] text-muted-foreground">#{task.slug}</span>
+        {task.instructedByMe && <InstructedChip />}
         {overdue && (
           <Badge variant="destructive" className="ml-auto h-4 px-1 text-[9px]">
             지연

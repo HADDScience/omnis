@@ -53,10 +53,10 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
       select: { id: true, type: true, title: true, entityId: true, actionType: true, createdAt: true },
       orderBy: { createdAt: "desc" }, take: 10,
     }),
-    // 2) 오늘 · 내일 마감인 내 업무
+    // 2) 오늘 · 내일 마감인 내 업무 — 담당이거나 지시한 업무(업무 탭 「내 업무」 와 같다)
     prisma.task.findMany({
-      where: { archived: false, status: { not: "DONE" }, assignees: { some: { userId } }, deadline: { gte: today, lt: dayAfterTomorrow } },
-      select: { id: true, name: true, deadline: true, status: true, updatedAt: true },
+      where: { archived: false, status: { not: "DONE" }, OR: [{ assignees: { some: { userId } } }, { instructorId: userId }], deadline: { gte: today, lt: dayAfterTomorrow } },
+      select: { id: true, name: true, deadline: true, status: true, updatedAt: true, instructorId: true, assignees: { where: { userId }, select: { userId: true } } },
       orderBy: { deadline: "asc" }, take: 10,
     }),
     // 3) 나를 부른 글 — 다른 사람이 쓴 것, 그 뒤에 내가 그 방에 쓴 글이 없는 것
@@ -101,7 +101,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
   for (const t of tasks) {
     if (taskIdsInApprovals.has(t.id)) continue
     out.push({
-      key: `task_due:${t.id}`, kind: "task_due", title: t.name, detail: "", due: t.deadline!.toISOString(), at: t.updatedAt.toISOString(),
+      key: `task_due:${t.id}`, kind: "task_due", title: t.name, detail: t.assignees.length === 0 && t.instructorId === userId ? "내가 지시" : "", due: t.deadline!.toISOString(), at: t.updatedAt.toISOString(),
       action: { type: "link", href: `/chat/task/${encodeURIComponent(t.id)}` },
     })
   }
@@ -189,7 +189,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
   const joined = mine.filter((g) => g.taskId && taskInScope(g.taskId) && g._count._all >= PARTICIPATION_MIN_MESSAGES).map((g) => g.taskId!)
   if (joined.length > 0) {
     const ptasks = await prisma.task.findMany({
-      where: { id: { in: joined }, archived: false, status: { not: "DONE" }, assignees: { none: { userId } }, deadline: { gte: today, lt: dayAfterTomorrow } },
+      where: { id: { in: joined }, archived: false, status: { not: "DONE" }, assignees: { none: { userId } }, instructorId: { not: userId }, deadline: { gte: today, lt: dayAfterTomorrow } },
       select: { id: true, name: true, deadline: true, updatedAt: true },
       orderBy: { deadline: "asc" }, take: 5,
     })

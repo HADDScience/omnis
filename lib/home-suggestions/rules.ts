@@ -183,7 +183,7 @@ export function decide(args: {
 
 const KIND_WORD: Record<CandidateKind, string> = {
   approval: "응답을 기다리는 알림(업무 수락 · 완료 확인)",
-  task_due: "마감이 오늘 · 내일인 내 업무",
+  task_due: "마감이 오늘 · 내일인 내 업무(담당이거나 내가 지시한 업무)",
   mention: "나를 @ 로 부른 글(아직 답하지 않음)",
   name_call: "본문에 내 이름 · 호칭이 들어간 다른 사람의 글, 또는 업무 스레드에서 내 글 뒤에 이어 쓴 글(아직 답하지 않음) — 요청인지 잡담인지는 글을 보고 판단",
   participating_task: "담당은 아니지만 최근 2주 안에 내가 글을 남긴 업무 — 마감이 오늘 · 내일",
