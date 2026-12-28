@@ -102,7 +102,8 @@ for (const who of ["팀장", "사원3"] as const) {
       expect(listIds).not.toContain(t.id)
       expect((await page.request.get(`/api/tasks/${t.id}`)).status()).toBe(404)
       expect((await page.request.get(`/api/chat/messages?roomId=${COMPANY}&taskId=${t.id}`)).status()).toBe(403)
-      expect((await page.request.get(`/tasks/${t.id}`)).status()).toBe(404)
+      // 상세 화면은 흐름으로 그려 200(notFound 화면)일 수 있다 — 이름이 실리지 않는지 본다
+      expect(await (await page.request.get(`/tasks/${t.id}`)).text()).not.toContain(t.name)
       expect(html).not.toContain(t.name)
       const rows = await prisma.chatMessage.findMany({ where: { taskId: t.id }, select: { id: true } })
       for (const r of rows) expect(company).not.toContain(r.id)
