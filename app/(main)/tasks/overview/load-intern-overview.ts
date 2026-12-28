@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
 import { pendingActionWhere } from "@/lib/notification-snooze"
 import { scopedPathLabels } from "@/lib/task-tree"
 import type { InternScope } from "@/lib/access/principal"
@@ -16,7 +16,9 @@ export async function loadInternTasksOverview(scope: InternScope) {
   const ids = [...scope.taskIds]
   const [rows, pendingActions] = ids.length
     ? await Promise.all([
-        prisma.task.findMany({
+        // 범위(scope.taskIds)가 이미 「참여자만」 규칙을 건 목록이라(lib/access/principal.ts internTaskTree) 거르지 않은 클라이언트로 읽는다.
+        // 거르는 클라이언트($extends)로 읽으면 dev 서버가 그 await 결과(범위 밖 상위 id 가 든 원래 행)를 RSC 디버그 정보로 보냈다
+        prismaAll.task.findMany({
           where: { id: { in: ids }, archived: false },
           select: {
             id: true,

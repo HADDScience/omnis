@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { prisma } from "@/lib/db"
+import { canReadTaskId } from "@/lib/task-access-server"
+import { prisma, prismaAll } from "@/lib/db"
 import { auth as staffAuth, authWithIntern as auth } from "@/lib/auth"
 import { internMessageWhere, principalFor } from "@/lib/access/principal"
 import { ancestorsOf, breadcrumbFor, childrenOf, internMoveError, setParent } from "@/lib/task-tree"
@@ -24,7 +25,9 @@ export async function GET(_req: NextRequest, { params }: Props) {
   const { taskId } = await params
   // 인턴 범위 밖은 없는 업무와 같은 답
   if (intern && !intern.taskIds.has(taskId)) return apiError(404, "업무를 찾을 수 없습니다")
-  const task = await prisma.task.findUnique({
+  // 「참여자만」 업무는 참여자가 아니면 없는 업무와 같은 답(lib/task-visibility.ts)
+  if (!(await canReadTaskId(taskId, session.user.id))) return apiError(404, "업무를 찾을 수 없습니다")
+  const task = await prismaAll.task.findUnique({
     where: { id: taskId },
     include: {
       assignees: { select: { user: { select: { id: true, name: true } } } },
@@ -77,6 +80,7 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   if (principal.kind === "none") return apiError(401, "인증 필요")
   const intern = principal.kind === "intern" ? principal.scope : null
   if (intern && !intern.taskIds.has(taskId)) return apiError(404, "업무를 찾을 수 없습니다")
+  if (!(await canReadTaskId(taskId, userId))) return apiError(404, "업무를 찾을 수 없습니다")
 
   const { parentTaskId, ...rest } = body
   // 인턴은 프로젝트 · 제품을 고르지 않는다 — 회사 전체 목록이다
@@ -101,7 +105,7 @@ export async function PATCH(req: NextRequest, { params }: Props) {
 
   // 알맹이는 lib/task-update 에 있다 — MCP(update_task)도 같은 함수를 부른다.
   if (Object.keys(rest).length === 0) {
-    const task = await prisma.task.findUnique({ where: { id: taskId } })
+    const task = await prismaAll.task.findUnique({ where: { id: taskId } })
     return NextResponse.json(task)
   }
   const result = await updateTask(taskId, userId, rest)
@@ -117,6 +121,7 @@ export async function DELETE(_req: NextRequest, { params }: Props) {
   }
 
   const { taskId } = await params
+  if (!(await canReadTaskId(taskId, session.user.id))) return apiError(404, "업무를 찾을 수 없습니다")
 
   const task = await prisma.task.update({
     where: { id: taskId },

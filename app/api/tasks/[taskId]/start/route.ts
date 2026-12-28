@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { prisma } from "@/lib/db"
+import { prismaAll } from "@/lib/db"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { authWithIntern as auth } from "@/lib/auth"
 import { principalFor } from "@/lib/access/principal"
 import { apiError } from "@/lib/api"
@@ -23,7 +24,8 @@ export async function GET(_req: NextRequest, { params }: Props) {
   const principal = await principalFor(session.user.id)
   if (principal.kind === "none") return apiError(401, "인증 필요")
   if (principal.kind === "intern" && !principal.scope.taskIds.has(taskId)) return apiError(404, "업무를 찾을 수 없습니다")
-  const task = await prisma.task.findUnique({
+  if (!(await canReadTaskId(taskId, session.user.id))) return apiError(404, "업무를 찾을 수 없습니다")
+  const task = await prismaAll.task.findUnique({
     where: { id: taskId },
     select: {
       id: true,

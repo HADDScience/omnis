@@ -165,16 +165,25 @@ async function buildWeeklyReportChunks(
   return [{ title: report.title, content: `[주간보고] ${report.title}\n${body}` }]
 }
 
+/**
+ * 색인해도 되는 글인가 — 전사방이거나 공개 업무의 업무방. 「참여자만」 업무에 묶인 글은 어느 방에 있든 넣지 않는다(lib/task-visibility.ts).
+ * 색인은 사람을 가리지 않고 찾히므로, 참여자만 보는 글이 들어가면 남의 검색 · AI 답에 걸린다
+ */
+function indexableRoom(kind: string, task: { visibility: string } | null): boolean {
+  if (task?.visibility === "MEMBERS") return false
+  return kind === "COMPANY" || (kind === "TASK" && task?.visibility === "PUBLIC")
+}
+
 async function buildChatMessageChunks(
   messageId: string
 ): Promise<RawChunk[] | null> {
   const msg = await prisma.chatMessage.findUnique({
     where: { id: messageId },
-    include: { author: { select: { name: true } }, task: { select: { name: true } }, room: { select: { kind: true } } },
+    include: { author: { select: { name: true } }, task: { select: { name: true, visibility: true } }, room: { select: { kind: true } } },
   })
   if (!msg) return null
-  // 사내 지식은 전사방 글만 — 옴니스 1:1 · 단톡 글은 그 방 사람만 읽는다. 색인에 넣으면 남의 검색에 걸린다
-  if (msg.room.kind !== "COMPANY") return null
+  // 사내 지식은 모두가 읽는 글만 — 전사방 글과 공개 업무의 업무방 글. 옴니스 1:1 · 단톡 글은 그 방 사람만 읽는다. 색인에 넣으면 남의 검색에 걸린다
+  if (!indexableRoom(msg.room.kind, msg.task)) return null
   // 외부 발화자 글은 참여자 전용 방에만 들어온다. 방 종류가 바뀌어도 색인되지 않게 따로 막는다
   if (msg.externalSpeakerId) return null
   // 지운 글은 본문이 남아 있어도 색인하지 않는다 — 백필이 다시 실으면 지운 말이 검색에 되살아난다.
@@ -203,11 +212,11 @@ async function buildPhotoChunks(fileId: string): Promise<RawChunk[] | null> {
     where: { id: fileId },
     select: {
       name: true, description: true,
-      message: { select: { createdAt: true, deletedAt: true, author: { select: { name: true } }, task: { select: { name: true } }, room: { select: { kind: true } } } },
+      message: { select: { createdAt: true, deletedAt: true, author: { select: { name: true } }, task: { select: { name: true, visibility: true } }, room: { select: { kind: true } } } },
     },
   })
   const msg = file?.message
-  if (!file?.description || !msg || msg.deletedAt || msg.room.kind !== "COMPANY") return null
+  if (!file?.description || !msg || msg.deletedAt || !indexableRoom(msg.room.kind, msg.task)) return null
   const when = msg.createdAt.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 16)
   const head = `[사진 ${when}] ${msg.author.name}이 올림${msg.task?.name ? ` · 관련 업무: ${msg.task.name}` : ""}`
   return [{ title: `${msg.author.name}의 사진 (${when.slice(0, 10)})`, content: `${head}\n${file.description}` }]

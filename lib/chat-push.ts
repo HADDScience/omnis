@@ -3,7 +3,8 @@
 // 결정: mydocs/plans/2026-10-29-push-notifications.md
 //
 // 질의는 받는 사람 수와 상관없이 고정이다 — 후보 · 활성 여부 · 끈 방 · 끈 종류를 한 번씩, 구독을 한 번(deliverPush).
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { taskParticipantIds } from "@/lib/task-visibility"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { isTestAccount } from "@/lib/test-accounts"
 import { deliverPush, pushOffUserIds } from "@/lib/push"
@@ -40,21 +41,24 @@ async function audienceOf(room: ChatPushRoom): Promise<ChatAudience> {
   }
   if (room.kind === "TASK") {
     const [task, authors, favorites] = await Promise.all([
-      prisma.task.findUnique({ where: { id: room.id }, select: { instructorId: true, assignees: { select: { userId: true } } } }),
-      // 업무방 글 = 전사방에 있는 그 업무의 글(사람끼리 방 글은 업무에 잇지 않는다)
+      prismaAll.task.findUnique({ where: { id: room.id }, select: { visibility: true, instructorId: true, assignees: { select: { userId: true } } } }),
+      // 업무방 글 = 전사방(옛 글) · 업무방(새 글)에 있는 그 업무의 글(사람끼리 방 글은 업무에 잇지 않는다)
       prisma.chatMessage.findMany({
-        where: { taskId: room.id, deletedAt: null, room: { kind: "COMPANY" } },
+        where: { taskId: room.id, deletedAt: null, room: { kind: { in: ["COMPANY", "TASK"] } } },
         distinct: ["authorId"],
         select: { authorId: true },
       }),
       prisma.chatRoomPref.findMany({ where: { roomKey: chatRoomKey(room), favorite: true }, select: { userId: true } }),
     ])
+    // 「참여자만」 업무 — 알림(미리보기 글 포함)은 지시자 · 담당자에게만. 글을 쓴 사람 · 즐겨찾기도 참여자일 때만(lib/task-visibility.ts)
+    const participants = task ? new Set(taskParticipantIds(task)) : new Set<string>()
+    const onlyParticipants = (ids: string[]) => (task?.visibility === "MEMBERS" ? ids.filter((id) => participants.has(id)) : ids)
     return {
       kind: "TASK",
       assigneeIds: task?.assignees.map((a) => a.userId) ?? [],
       instructorId: task?.instructorId ?? "",
-      threadAuthorIds: authors.map((a) => a.authorId),
-      favoriteUserIds: favorites.map((f) => f.userId),
+      threadAuthorIds: onlyParticipants(authors.map((a) => a.authorId)),
+      favoriteUserIds: onlyParticipants(favorites.map((f) => f.userId)),
     }
   }
   return { kind: room.kind, memberIds: room.memberIds }

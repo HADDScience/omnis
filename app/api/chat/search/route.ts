@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { prisma } from "@/lib/db"
 import { authWithIntern as auth } from "@/lib/auth"
 import { roomAccess, roomViewWhere } from "@/lib/chat-rooms"
@@ -33,6 +34,7 @@ export async function GET(req: NextRequest) {
   // 보낸 사람으로 찾기 — 검색어 없이도 된다. 함께 주면 둘 다 맞는 글
   const authorId = searchParams.get("authorId")
   if (!roomId) return NextResponse.json({ error: "roomId 필수" }, { status: 400 })
+  if (taskId && !(await canReadTaskId(taskId, session.user.id))) return NextResponse.json({ error: "이 방을 볼 수 없습니다" }, { status: 403 })
   if ((await roomAccess(roomId, session.user.id, { taskId })) === "forbidden") {
     return NextResponse.json({ error: "이 방을 볼 수 없습니다" }, { status: 403 })
   }
@@ -89,7 +91,9 @@ export async function GET(req: NextRequest) {
         (
           await prisma.$queryRaw<{ n: bigint }[]>`
             SELECT count(*) AS n FROM "ChatMessage"
-            WHERE "roomId" = ${roomId}
+            WHERE (("roomId" = ${roomId} AND ${taskId}::text IS NULL)
+                   -- 업무 스레드는 전사방(옛 글) · 업무방(새 글)에 걸쳐 있다(lib/chat-rooms.ts roomViewWhere)
+                   OR ("roomId" IN (${roomId}, ${taskId}) AND ${taskId}::text IS NOT NULL))
               AND kind = 'NORMAL' AND "deletedAt" IS NULL
               AND left(content, 2) <> '__' AND left(content, 1) <> '🤖'
               AND (${taskId}::text IS NULL OR "taskId" = ${taskId})

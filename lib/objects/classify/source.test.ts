@@ -11,8 +11,8 @@ const PEOPLE = { room: { kind: { in: ["GROUP", "DM"] }, collect: true }, NOT: { 
 test("원천 조건 — company 만이면 수집이 켜진 방(값 없는 전사방 · 켠 단톡방 · 1:1)", () => {
   assert.deepEqual(sourceWhere(["company"]), { OR: [COMPANY, PEOPLE] })
   assert.deepEqual(sourceWhere([]), { OR: [COMPANY, PEOPLE] })
-  // 전사방 조건은 지금까지의 공개 글 조건과 같은 방 종류다
-  assert.equal(COMPANY.room.kind, PUBLIC_MESSAGE_WHERE.room.kind)
+  // 전사방 조건은 공개 글 조건이 고르는 방 종류 안에 든다(공개 글 = 전사방 · 공개 업무의 업무방, 2026-12-28)
+  assert.ok((PUBLIC_MESSAGE_WHERE.AND[0].room?.kind.in as string[]).includes(COMPANY.room.kind))
 })
 
 test("원천 조건 — omnis 를 넣으면 옴니스 1:1 방의 사람 글만 더한다(옴니스 답 · 카톡 화자 · 다른 방은 아님)", () => {

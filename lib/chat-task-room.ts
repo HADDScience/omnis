@@ -2,9 +2,10 @@
 // 업무방은 표가 없다. 업무에 묶인 글(taskId)을 방처럼 보여 준다. 업무 · 업무 카드는 전사 공개라 로그인한 구성원이면 읽는다
 import { attachAwareText } from "@/lib/attachment-text"
 import { internMessageWhere, principalFor } from "@/lib/access/principal"
-import { prisma } from "@/lib/db"
+import { prismaAll as prisma } from "@/lib/db"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
-import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
+import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
 import { roomMuted } from "@/lib/chat-prefs"
 import { MEETING_CARD_SELECT, meetingCardOf, meetingCardUserIds } from "@/lib/meeting-card"
 
@@ -12,10 +13,12 @@ export async function loadTaskRoom(taskId: string, userId: string) {
   // 인턴 — 범위 밖 업무는 없는 업무와 같다(이름도 내놓지 않는다)
   const principal = await principalFor(userId)
   if (principal.kind === "none" || (principal.kind === "intern" && !principal.scope.taskIds.has(taskId))) return null
+  // 「참여자만」 업무는 참여자가 아니면 없는 업무와 같다(lib/task-visibility.ts)
+  if (!(await canReadTaskId(taskId, userId))) return null
   const [task, rows, muted] = await Promise.all([
     prisma.task.findUnique({ where: { id: taskId }, select: { id: true, name: true, slug: true, status: true } }),
     prisma.chatMessage.findMany({
-      where: { taskId, ...PUBLIC_MESSAGE_WHERE },
+      where: { taskId, ...TASK_THREAD_WHERE },
       orderBy: { createdAt: "asc" },
       include: {
         author: { select: { id: true, name: true } },

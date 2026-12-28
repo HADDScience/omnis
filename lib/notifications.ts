@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
 import { sendPushToUser } from "@/lib/push"
 import { actingAsTestAccount, isTestAccount } from "@/lib/test-accounts"
 import { categoryOfType } from "@/lib/notify-rules"
@@ -47,7 +47,7 @@ export async function respondToAction(
   if (response === "defer") {
     const now = new Date()
     const target = notification.entityId
-      ? await prisma.task.findUnique({ where: { id: notification.entityId }, select: { deadline: true } })
+      ? await prismaAll.task.findUnique({ where: { id: notification.entityId }, select: { deadline: true } })
       : null
     const snoozed = await prisma.notification.updateMany({
       where: { id: notificationId, userId, ...pendingActionWhere(now) },
@@ -66,7 +66,8 @@ export async function respondToAction(
   const taskId = notification.entityId
   if (!taskId) return { ok: true }
 
-  const task = await prisma.task.findUnique({
+  // 알림 받은 사람(담당 · 지시)의 응답 — 「참여자만」 업무도 찾는다
+  const task = await prismaAll.task.findUnique({
     where: { id: taskId },
     select: { id: true, slug: true, name: true, instructorId: true, status: true },
   })

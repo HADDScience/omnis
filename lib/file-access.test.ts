@@ -43,11 +43,18 @@ test("초대받은 사람은 이전 첨부도 본다(이전 대화를 보는 기
 })
 
 test("목록 where 도 같은 세 갈래 — 공개 · 내가 올린 안 붙은 것 · 내가 참여자인 방의 것", () => {
+  const hidden = { visibility: "MEMBERS", NOT: { OR: [{ instructorId: "c" }, { assignees: { some: { userId: "c" } } }] } }
   assert.deepEqual(visibleFileWhere("c"), {
-    OR: [
-      { privateToUserId: null },
-      { privateToUserId: "c", messageId: null },
-      { privateToUserId: { not: null }, message: { room: { members: { some: { userId: "c" } } } } },
+    AND: [
+      {
+        OR: [
+          { privateToUserId: null },
+          { privateToUserId: "c", messageId: null },
+          { privateToUserId: { not: null }, message: { room: { members: { some: { userId: "c" } } } } },
+        ],
+      },
+      // 「참여자만」 업무의 첨부(카드 · 업무 글)는 참여자가 아니면 뺀다(2026-12-28)
+      { NOT: { OR: [{ task: hidden }, { message: { task: hidden } }] } },
     ],
   })
   assert.deepEqual(PUBLIC_FILE_WHERE, { privateToUserId: null })

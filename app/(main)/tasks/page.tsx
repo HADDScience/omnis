@@ -61,7 +61,7 @@ export default async function TasksPage() {
   // layout 의 redirect 와 page 는 함께 그려져, 여기서 막지 않으면 회사 전체 업무가 응답에 실렸다
   if (principal.kind !== "staff") notFound()
 
-  const overview = await loadTasksOverview()
+  const overview = await loadTasksOverview(currentUserId)
   const { now, allTasks, stalledIds } = overview
   const tasks: FilterableTask[] = allTasks.map((t) => toFilterable({ ...t, parentPath: null }, now, stalledIds))
   const members = overview.users.map((u) => ({ id: u.id, name: u.name }))
