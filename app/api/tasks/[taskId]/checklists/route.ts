@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { authWithIntern as auth } from "@/lib/auth"
 import { prisma } from "@/lib/db"
 import { principalFor } from "@/lib/access/principal"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { apiError, parseJson } from "@/lib/api"
 import { addChecklistItem, deleteChecklistItem, updateChecklistItem } from "@/lib/checklists"
 
@@ -16,6 +17,8 @@ interface Props {
 async function internBlock(userId: string, taskId: string, checklistId?: string): Promise<Response | null> {
   const principal = await principalFor(userId)
   if (principal.kind === "none") return apiError(401, "인증 필요")
+  // 「참여자만」 업무는 참여자가 아니면 없는 업무와 같은 답(lib/task-visibility.ts)
+  if (!(await canReadTaskId(taskId, userId))) return apiError(404, "업무를 찾을 수 없습니다")
   if (principal.kind !== "intern") return null
   const scope = principal.scope
   if (!scope.taskIds.has(taskId)) return apiError(404, "업무를 찾을 수 없습니다")

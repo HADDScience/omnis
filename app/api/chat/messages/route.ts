@@ -1,4 +1,5 @@
 import { after, NextRequest, NextResponse } from "next/server"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { attachAwareText } from "@/lib/attachment-text"
 import { prisma } from "@/lib/db"
 import { authWithIntern as auth } from "@/lib/auth"
@@ -49,6 +50,11 @@ export async function GET(req: NextRequest) {
   // 옴니스 1:1 · 단톡 방은 참여자만 읽는다. 없는 방은 예전처럼 빈 목록으로 떨어진다
   // 인턴은 전사방을 업무 스레드(taskId) 로만 연다 — 아래 질의가 모두 taskId 로 거른다
   if ((await roomAccess(roomId, session.user.id, { taskId: searchParams.get("taskId") })) === "forbidden") {
+    return NextResponse.json({ error: "이 방을 볼 수 없습니다" }, { status: 403 })
+  }
+  // 업무 스레드 — 「참여자만」 업무는 참여자가 아니면 못 본다(lib/task-visibility.ts)
+  const viewTask = searchParams.get("taskId")
+  if (viewTask && !(await canReadTaskId(viewTask, session.user.id))) {
     return NextResponse.json({ error: "이 방을 볼 수 없습니다" }, { status: 403 })
   }
 

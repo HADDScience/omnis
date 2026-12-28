@@ -21,7 +21,8 @@ import { ancestorsOf, breadcrumbFor, childrenOf, internMoveError, setParent } fr
 import { internFileWhere as internTaskFileWhere, internMessageWhere as internTaskMessageWhere } from "@/lib/access/principal"
 import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "crypto"
 
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { taskVisibleWhere } from "@/lib/task-visibility"
 import { WORKBENCH_MCP_TOOLS } from "@/lib/workbench/definitions"
 import { accessExpired, internToolAllowed } from "@/lib/access/intern-policy"
 import { principalFor, type InternScope } from "@/lib/access/principal"
@@ -1311,8 +1312,10 @@ function taskLine(t: TaskRow): string {
  */
 export async function findTask(
   ref: string,
-  opts: { includeArchived?: boolean; within?: ReadonlySet<string> } = {}
+  opts: { includeArchived?: boolean; within?: ReadonlySet<string>; viewer?: string } = {}
 ): Promise<{ id: string } | { error: string }> {
+  // viewer — 부른 사람. 주면 그 사람이 참여자인 「참여자만」 업무까지 찾는다. 안 주면 공개 업무만(lib/db.ts 기본 클라이언트)
+  const db = opts.viewer ? prismaAll : prisma
   const key = ref.replace(/^#/, "").trim()
   if (!key) return { error: "task 가 비어 있습니다." }
   // 보관 풀기(update_task archived=false)는 보관된 업무도 찾아야 한다 — 화면 PATCH 는 보관 업무도 고친다
@@ -1320,13 +1323,14 @@ export async function findTask(
   const archived = {
     ...(opts.includeArchived ? {} : { archived: false }),
     ...(opts.within ? { id: { in: [...opts.within] } } : {}),
+    ...(opts.viewer ? taskVisibleWhere(opts.viewer) : {}),
   }
-  const direct = await prisma.task.findFirst({
+  const direct = await db.task.findFirst({
     where: { OR: [{ id: key }, { slug: key }], ...archived },
     select: { id: true },
   })
   if (direct) return direct
-  const hits = await prisma.task.findMany({
+  const hits = await db.task.findMany({
     where: { ...archived, name: { contains: key, mode: "insensitive" } },
     select: { id: true, name: true, slug: true, status: true, createdAt: true },
     orderBy: { createdAt: "desc" },
@@ -1579,7 +1583,7 @@ async function findFile(
     )
   }
   if (!str(args.task)) return { error: "file(파일 ID) 또는 task 를 주세요." }
-  const found = await findTask(str(args.task), { within })
+  const found = await findTask(str(args.task), { within, viewer: userId })
   if ("error" in found) return found
   const q = str(args.name)
   const hits = await prisma.file.findMany({
@@ -2020,9 +2024,11 @@ export async function runTool(
       // 인턴은 자기 업무와 그 하위만
       if (caller.intern) where.id = { in: [...caller.intern.taskIds] }
       const limit = clampInt(args.limit, 50, 200)
+      // 「참여자만」 업무는 참여자에게만 — 기본 클라이언트 대신 공개 범위를 직접 건다(lib/task-visibility.ts)
+      const visibleWhere = { AND: [where, taskVisibleWhere(caller.userId)] }
       const [found, total] = await Promise.all([
-        prisma.task.findMany({
-          where,
+        prismaAll.task.findMany({
+          where: visibleWhere,
           select: TASK_SELECT,
           // 담당 미배정은 급한 것부터 — 묻힌 업무를 찾는 조회다
           orderBy: unassigned
@@ -2033,7 +2039,7 @@ export async function runTool(
             : { createdAt: "desc" },
           take: limit,
         }),
-        prisma.task.count({ where }),
+        prismaAll.task.count({ where: visibleWhere }),
       ])
       const rows = caller.intern ? found.map((r) => ({ ...r, project: null })) : found
       if (rows.length === 0) return { text: "조건에 맞는 업무가 없습니다." }
@@ -2047,11 +2053,11 @@ export async function runTool(
 
     case "get_task": {
       const intern = caller.intern
-      const found = await findTask(str(args.task), { within: intern?.taskIds })
+      const found = await findTask(str(args.task), { within: intern?.taskIds, viewer: caller.userId })
       if ("error" in found) return found
       const msgWhere = intern ? internTaskMessageWhere(caller.userId, intern) : visibleMessageWhere(caller.userId)
       const fileWhere = intern ? internTaskFileWhere(caller.userId, intern) : visibleFileWhere(caller.userId)
-      const t = await prisma.task.findUnique({
+      const t = await prismaAll.task.findUnique({
         where: { id: found.id },
         select: {
           ...TASK_SELECT,
@@ -2212,7 +2218,7 @@ export async function runTool(
       let taskId: string | undefined
       let slug: string | undefined
       if (str(args.task)) {
-        const found = await findTask(str(args.task), { within: caller.intern?.taskIds })
+        const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
         const t = await prisma.task.findUnique({
           where: { id: found.id },
@@ -2329,7 +2335,7 @@ export async function runTool(
       let taskId: string | null = null
       let slug = ""
       if (str(args.task)) {
-        const found = await findTask(str(args.task), { within: caller.intern?.taskIds })
+        const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
         const t = await prisma.task.findUnique({
           where: { id: found.id },
@@ -2375,7 +2381,7 @@ export async function runTool(
       let taskId: string | null = null
       let slug = ""
       if (str(args.task)) {
-        const found = await findTask(str(args.task), { within: caller.intern?.taskIds })
+        const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
         const t = await prisma.task.findUnique({
           where: { id: found.id },
@@ -2552,7 +2558,7 @@ export async function runTool(
       if (!notificationId) {
         if (!str(args.task))
           return { error: "notification(알림 ID) 또는 task 를 주세요." }
-        const found = await findTask(str(args.task), { within: caller.intern?.taskIds })
+        const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
         const n = await prisma.notification.findFirst({
           where: {
@@ -2598,6 +2604,7 @@ export async function runTool(
       const found = await findTask(str(args.task), {
         includeArchived: args.archived === false,
         within: caller.intern?.taskIds,
+        viewer: caller.userId,
       })
       if ("error" in found) return found
       // 인턴은 프로젝트 · 제품을 고르지 않는다 — 회사 전체 목록이다
@@ -2609,7 +2616,7 @@ export async function runTool(
         const ref = str(args.parent)
         let parentId: string | null = null
         if (ref) {
-          const p = await findTask(ref, { within: caller.intern?.taskIds })
+          const p = await findTask(ref, { within: caller.intern?.taskIds, viewer: caller.userId })
           if ("error" in p) return { error: `상위 업무: ${p.error}` }
           parentId = p.id
         }
@@ -2774,6 +2781,7 @@ export async function runTool(
     case "update_checklist": {
       const found = await findTask(str(args.task), {
         within: caller.intern?.taskIds,
+        viewer: caller.userId,
       })
       if ("error" in found) return found
       const listArg = (k: string) =>
@@ -2942,6 +2950,7 @@ export async function runTool(
       if (str(args.parent)) {
         const p = await findTask(str(args.parent), {
           within: caller.intern?.taskIds,
+          viewer: caller.userId,
         })
         if ("error" in p) return { error: `상위 업무: ${p.error}` }
         parentTaskId = p.id
@@ -3599,7 +3608,7 @@ export async function runTool(
       if (view === "task") {
         if (!str(args.task))
           return { error: "view=task 에는 task 가 필요합니다." }
-        const found = await findTask(str(args.task), { within: caller.intern?.taskIds })
+        const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
         id = found.id
       }

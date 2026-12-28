@@ -48,6 +48,10 @@ async function internTaskTree(userId: string): Promise<{ all: string[]; roots: s
       SELECT c."id" FROM "Task" c JOIN tree p ON c."parentTaskId" = p."id"
     )
     SELECT tree."id", (tree."id" IN (SELECT "id" FROM roots)) AS "root" FROM tree
+      JOIN "Task" v ON v."id" = tree."id"
+      -- 「참여자만」 업무는 범위 안이어도 그 업무 참여자일 때만(lib/task-visibility.ts)
+      WHERE v."visibility" = 'PUBLIC' OR v."instructorId" = ${userId}
+         OR EXISTS (SELECT 1 FROM "TaskAssignee" x WHERE x."taskId" = v."id" AND x."userId" = ${userId})
   `
   return { all: rows.map((r) => r.id), roots: rows.filter((r) => r.root).map((r) => r.id) }
 }

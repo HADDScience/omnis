@@ -1,4 +1,6 @@
 import { authWithIntern as auth } from "@/lib/auth"
+import { prismaAll } from "@/lib/db"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { internFileWhere, internMessageWhere, principalFor } from "@/lib/access/principal"
 import { ancestorsOf, breadcrumbFor, childrenOf } from "@/lib/task-tree"
 import { scrubReplies } from "@/lib/access/where"
@@ -35,11 +37,13 @@ export default async function TaskDetailPage({ params }: Props) {
   const intern = principal.kind === "intern" ? principal.scope : null
   // 인턴 범위 밖은 없는 업무와 같다
   if (intern && !intern.taskIds.has(taskId)) notFound()
+  // 「참여자만」 업무는 참여자가 아니면 없는 업무와 같다(lib/task-visibility.ts)
+  if (!(await canReadTaskId(taskId, userId))) notFound()
   const messageWhere = intern ? internMessageWhere(userId, intern) : visibleMessageWhere(userId)
   const fileWhere = intern ? internFileWhere(userId, intern) : visibleFileWhere(userId)
 
   const [task, rawMessages, files, projects, users, ancestors, children] = await Promise.all([
-    prisma.task.findUnique({
+    prismaAll.task.findUnique({
       where: { id: taskId },
       include: {
         assignees: { select: { user: { select: { id: true, name: true } } } },

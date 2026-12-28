@@ -1,6 +1,7 @@
 import { pendingActionWhere } from "@/lib/notification-snooze"
 import { subDays } from "date-fns"
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { taskVisibleWhere } from "@/lib/task-visibility"
 import { assigneeLabel } from "@/lib/task-assignees"
 import type { StalledGroups, StalledTask } from "./dashboard-stalled"
 import type { MemberStat } from "./dashboard-members"
@@ -16,12 +17,13 @@ export const STALE_DAYS = 3
  * 보관 안 된 업무 전체를 한 번 읽고, 목록 필터는 그 위에서 메모리로 거른다 —
  * 「멈춤」 필터는 알림 표와 엮어야 정해져 SQL 한 줄로 쓸 수 없기도 하다.
  */
-export async function loadTasksOverview() {
+export async function loadTasksOverview(viewerId: string) {
   const now = new Date()
 
   const [allTasks, users, gajumCard, gwajaeCard, products, allProjects, pendingActions] = await Promise.all([
-    prisma.task.findMany({
-      where: { archived: false },
+    // 「참여자만」 업무는 그 업무 참여자에게만(lib/task-visibility.ts)
+    prismaAll.task.findMany({
+      where: { archived: false, ...taskVisibleWhere(viewerId) },
       select: {
         id: true,
         name: true,

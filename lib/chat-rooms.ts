@@ -8,7 +8,8 @@
 //   GROUP    단톡방 — 사람끼리. 참여자만(lib/chat-people.ts)
 //   DM       사람끼리 1:1 — 두 사람만. 같은 두 사람의 방은 하나(dmKey). 나와의 대화도 이 종류다(dmKey 나:나, 참여자 나뿐)
 import { hasRobotMark } from "@/lib/robot-mark"
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { canSeeTask, TASK_ACCESS_SELECT, taskParticipantWhere } from "@/lib/task-visibility"
 import type { Prisma } from "@/generated/prisma/client"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { EXTERNAL_SPEAKER_SELECT, externalSpeakerLabel } from "@/lib/external-speaker"
@@ -24,19 +25,30 @@ import { principalFor } from "@/lib/access/principal"
 export const COMPANY_ROOM_ID = "default-room"
 
 /**
- * 모두가 읽는 글 — 전사방 글만. 옴니스 1:1 · 단톡 글은 그 방 참여자만 읽는다.
+ * 모두가 읽는 글 — 전사방 글과 공개 업무의 업무방(TASK) 글. 옴니스 1:1 · 단톡 글은 그 방 참여자만 읽는다.
  * 방을 가리지 않고 글을 모으는 곳(피드 · 색인 · 지표)은 이 조건을 붙인다.
- * 업무 스레드 글은 전사방(default-room)에 있으므로 그대로 걸린다.
+ * 「참여자만」 업무(Task.visibility = MEMBERS)에 묶인 글은 어느 방에 있든 빠진다 — 참여자는 visibleMessageWhere 의 업무 갈래로 본다(2026-12-28).
+ * AND 하나로 감싼다 — 펼쳐 쓰는 곳({ ...PUBLIC_MESSAGE_WHERE, OR }) 의 OR · NOT 과 부딪치지 않게
  */
-export const PUBLIC_MESSAGE_WHERE = { room: { kind: "COMPANY" } } satisfies Prisma.ChatMessageWhereInput
+export const PUBLIC_MESSAGE_WHERE = {
+  AND: [{ room: { kind: { in: ["COMPANY", "TASK"] } } }, { NOT: { task: { visibility: "MEMBERS" } } }],
+} satisfies Prisma.ChatMessageWhereInput
 
 /**
- * 방 화면 한 칸이 보여 주는 글 — 업무방(taskId)이면 그 업무 글 전부, 아니면 업무방에서 처음 쓴 글(threadOnly)을 뺀다.
- * 업무방 글은 전사방(default-room)에 함께 저장된다. 전사방에서 쓴 뒤 업무에 이어진 글은 threadOnly 가 아니라 전사방에 남는다.
+ * 업무의 스레드를 이루는 글 — 전사방(옛 업무 글 · 카톡 이식)과 업무방. 단톡방 · 1:1 에서 이어 온 글은 그 방 참여자만이라 넣지 않는다.
+ * 업무를 볼 수 있는지(lib/task-visibility.ts) 먼저 확인한 자리에서 taskId 와 함께 쓴다(업무방 화면 · 재구성 입력)
+ */
+export const TASK_THREAD_WHERE = { room: { kind: { in: ["COMPANY", "TASK"] } } } satisfies Prisma.ChatMessageWhereInput
+
+/**
+ * 방 화면 한 칸이 보여 주는 글 — 업무방(taskId)이면 그 업무 스레드 전부, 아니면 업무방에서 처음 쓴 글(threadOnly)을 뺀다.
+ * 업무 스레드는 두 방에 걸쳐 있다 — 옛 업무 글 · 카톡 이식은 전사방(default-room), 2026-12-28 부터 새로 쓰는 글은 업무방(TASK, id = 업무 id).
+ * 그래서 업무방이면 roomId 를 undefined 로 덮는다 — 부르는 쪽은 `{ roomId, ...roomViewWhere(taskId) }` 처럼 roomId 뒤에 펼친다(Prisma 는 undefined 칸을 조건으로 보지 않는다).
+ * 업무를 볼 수 있는지(lib/task-access-server.ts canReadTaskId)는 부르는 쪽이 먼저 본다.
  * 사람 방 · 옴니스 방 글은 threadOnly 가 늘 false 라 붙여도 달라지지 않는다. AI 근거 · 색인은 이 조건을 쓰지 않는다
  */
 export function roomViewWhere(taskId?: string | null) {
-  return taskId ? { taskId } : { threadOnly: false }
+  return taskId ? { roomId: undefined, taskId, ...TASK_THREAD_WHERE } : { threadOnly: false }
 }
 
 /**
@@ -44,7 +56,15 @@ export function roomViewWhere(taskId?: string | null) {
  * 업무 카드는 전원이 보지만 카드에 연결된 글은 방 권한을 따른다. 카톡 이식이 참여자 전용 방 글을 카드에 잇는다.
  */
 export function visibleMessageWhere(userId: string) {
-  return { OR: [PUBLIC_MESSAGE_WHERE, { room: { members: { some: { userId } } } }] } satisfies Prisma.ChatMessageWhereInput
+  return {
+    OR: [
+      PUBLIC_MESSAGE_WHERE,
+      // 사람 방 · 옴니스 방 — 지금 참여자. 업무방 참여자 행은 알림용이라 읽기 권한에 쓰지 않는다
+      { room: { kind: { in: ["DM", "GROUP", "OMNIS_DM"] }, members: { some: { userId } } } },
+      // 「참여자만」 업무의 스레드 — 그 업무의 지시자 · 담당자
+      { AND: [TASK_THREAD_WHERE, { task: taskParticipantWhere(userId) }] },
+    ],
+  } satisfies Prisma.ChatMessageWhereInput
 }
 
 export type RoomAccess = "ok" | "missing" | "forbidden"
@@ -64,6 +84,12 @@ export async function roomAccess(roomId: string, userId: string, opts: { taskId?
   ])
   if (!room) return "missing"
   if (principal.kind === "none") return "forbidden"
+  if (room.kind === "TASK") {
+    // 업무방(id = 업무 id) — 그 업무를 볼 수 있으면. 인턴은 범위 안 업무만
+    if (principal.kind === "intern" && !principal.scope.taskIds.has(roomId)) return "forbidden"
+    const task = await prismaAll.task.findUnique({ where: { id: roomId }, select: TASK_ACCESS_SELECT })
+    return task && canSeeTask(task, userId) ? "ok" : "forbidden"
+  }
   if (room.kind === "COMPANY") {
     if (principal.kind === "staff") return "ok"
     if (principal.scope.grantedRoomIds.has(roomId)) return "ok"
@@ -179,7 +205,10 @@ function taskHeads(userId: string, opts: { taskIds?: string[]; pattern?: string;
         JOIN "Task" t ON t.id = m."taskId"
         JOIN "User" u ON u.id = m."authorId"
         JOIN "ChatRoom" r ON r.id = m."roomId"
-       WHERE m."taskId" IS NOT NULL AND m."deletedAt" IS NULL AND t.archived = false AND r.kind = 'COMPANY'
+       WHERE m."taskId" IS NOT NULL AND m."deletedAt" IS NULL AND t.archived = false AND r.kind IN ('COMPANY', 'TASK')
+         -- 「참여자만」 업무는 그 업무 참여자에게만(lib/task-visibility.ts)
+         AND (t.visibility = 'PUBLIC' OR t."instructorId" = ${userId}
+              OR EXISTS (SELECT 1 FROM "TaskAssignee" a2 WHERE a2."taskId" = t.id AND a2."userId" = ${userId}))
          AND (${ids}::text[] IS NULL OR m."taskId" = ANY(${ids}::text[]))
        ORDER BY m."taskId", m."createdAt" DESC
     ) last
@@ -193,16 +222,17 @@ function taskHeads(userId: string, opts: { taskIds?: string[]; pattern?: string;
 /** 규칙 폴더 하나가 끌어오는 업무방 수 상한(최근에 고친 업무부터). 넘는 것은 검색으로 찾는다 */
 const RULE_TASK_LIMIT = 200
 
-/** 업무방이 있는 업무 — 전사방에 지우지 않은 글이 하나라도 있다. 상한을 글 없는 업무가 먹지 않게 */
-const HAS_ROOM = { some: { deletedAt: null, room: { kind: "COMPANY" as const } } }
+/** 업무방이 있는 업무 — 전사방(옛 업무 글) · 업무방에 지우지 않은 글이 하나라도 있다. 상한을 글 없는 업무가 먹지 않게 */
+const HAS_ROOM = { some: { deletedAt: null, room: { kind: { in: ["COMPANY" as const, "TASK" as const] } } } }
 
 /** 내 규칙 폴더(내 업무 · 프로젝트)에 드는 업무 id. 보관한 업무는 뺀다(업무방 목록과 같다) */
 async function ruleFolderTaskIds(userId: string, folders: ChatFolderView[]): Promise<string[]> {
   const wantMine = folders.some((f) => f.rule === "MY_TASKS")
   const projectIds = folders.flatMap((f) => (f.rule === "PROJECT" && f.projectId ? [f.projectId] : []))
   const [mine, inProjects] = await Promise.all([
+    // 내 업무는 참여자라 「참여자만」 업무도 든다
     wantMine
-      ? prisma.task.findMany({
+      ? prismaAll.task.findMany({
           where: { archived: false, messages: HAS_ROOM, OR: [{ instructorId: userId }, { assignees: { some: { userId } } }] },
           orderBy: { updatedAt: "desc" },
           take: RULE_TASK_LIMIT,
@@ -250,7 +280,7 @@ async function unreadCounts(userId: string, roomIds: string[], taskIds: string[]
       : prisma.$queryRaw<{ key: string; n: number }[]>`
           SELECT 'task:' || m."taskId" AS key, COUNT(*)::int AS n
             FROM "ChatMessage" m
-            JOIN "ChatRoom" r ON r.id = m."roomId" AND r.kind = 'COMPANY'
+            JOIN "ChatRoom" r ON r.id = m."roomId" AND r.kind IN ('COMPANY', 'TASK')
             LEFT JOIN "ChatRoomPref" p ON p."userId" = ${userId} AND p."roomKey" = 'task:' || m."taskId"
            WHERE m."taskId" = ANY(${taskIds}::text[]) AND m."deletedAt" IS NULL AND m."authorId" <> ${userId}
              AND m."authorId" <> ${SYSTEM_USER_ID}

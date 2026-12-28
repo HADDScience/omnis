@@ -52,9 +52,9 @@ test("옴니스가 만든 파일(privateToUserId = 방 주인, 옴니스 글에 
   assert.equal(canSeeFile(made, "owner"), true)
   assert.equal(canSeeFile(made, "other"), false)
   // 목록 조건도 같은 규칙 — 비공개 파일은 그 방 참여자 조건으로만 보인다
-  const where = visibleFileWhere("other") as { OR: Record<string, unknown>[] }
-  assert.ok(where.OR.some((c) => c.privateToUserId === null))
-  assert.ok(!where.OR.some((c) => c.privateToUserId === "owner"))
+  const where = visibleFileWhere("other") as unknown as { AND: [{ OR: Record<string, unknown>[] }, unknown] }
+  assert.ok(where.AND[0].OR.some((c) => c.privateToUserId === null))
+  assert.ok(!where.AND[0].OR.some((c) => c.privateToUserId === "owner"))
 })
 
 test("결과물 입력에 비밀이 있으면 막는다 — 표 칸 · 슬라이드 · 메일 본문 깊숙이 있어도 (거부되어야 하는 경우)", () => {

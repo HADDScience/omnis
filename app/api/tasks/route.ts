@@ -1,6 +1,7 @@
 import { randomBytes } from "crypto"
 import { NextRequest, NextResponse } from "next/server"
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { taskVisibleWhere } from "@/lib/task-visibility"
 import { createNotification } from "@/lib/notifications"
 import { authWithIntern as auth } from "@/lib/auth"
 import { principalFor, internMessageWhere } from "@/lib/access/principal"
@@ -41,8 +42,9 @@ export async function GET(req: NextRequest) {
   if (intern) where.id = { in: [...intern.taskIds] }
 
   // #12: TaskCategory 폐기. category include/filter 제거.
-  const tasks = await prisma.task.findMany({
-    where,
+  // 「참여자만」 업무는 그 업무 참여자에게만(lib/task-visibility.ts)
+  const tasks = await prismaAll.task.findMany({
+    where: { AND: [where, taskVisibleWhere(session.user.id)] },
     orderBy: { createdAt: "desc" },
     include: {
       assignees: { select: { user: { select: { id: true, name: true } } } },

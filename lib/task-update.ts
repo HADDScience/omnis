@@ -2,7 +2,7 @@
 //
 // 라우트에서 그대로 옮겼다(2026-09-14). 완료로 바꾸면 떠 있는 완료 확인 알림을 거두는 것과
 // 색인·활동 기록이 여기서 일어난다 — MCP 가 따로 짜면 그중 하나가 조용히 빠진다.
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
 import { createNotification, resolveDoneTaskActions } from "@/lib/notifications"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { syncEmbeddingsSafe } from "@/lib/embeddings"
@@ -68,7 +68,8 @@ export async function updateTask(
   if (productId !== undefined) data.productId = productId
 
   // 바꾸기 전 값 — 변경 이력(TaskEvent)이 「무엇에서 무엇으로」를 남기려면 먼저 읽어야 한다
-  const before = await prisma.task.findUnique({
+  // 부르는 쪽(화면 PATCH · MCP update_task)이 업무를 볼 수 있는지 이미 확인했다 — 「참여자만」 업무도 고친다
+  const before = await prismaAll.task.findUnique({
     where: { id: taskId },
     select: { status: true, deadline: true, archived: true, instructorId: true, assignees: { select: { userId: true } } },
   })

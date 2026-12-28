@@ -13,6 +13,8 @@
 //
 // DB 를 읽는 쪽은 lib/file-access-server.ts(findVisibleFile). 여기는 순수 함수만 — 단위 시험이 DB 없이 돈다.
 
+import { taskHiddenWhere } from "@/lib/task-visibility"
+
 export interface FileAccessRow {
   privateToUserId: string | null
   messageId: string | null
@@ -27,15 +29,26 @@ export function canSeeFile(file: FileAccessRow, userId: string): boolean {
   return (file.roomMemberIds ?? []).includes(userId)
 }
 
-/** 목록 쿼리용 — canSeeFile 과 같은 규칙을 Prisma where 로 */
+/** 목록 쿼리용 — canSeeFile 과 같은 규칙을 Prisma where 로. 「참여자만」 업무의 첨부는 그 업무 참여자에게만(lib/task-visibility.ts) */
 export function visibleFileWhere(userId: string) {
   return {
-    OR: [
-      { privateToUserId: null },
-      { privateToUserId: userId, messageId: null },
-      { privateToUserId: { not: null }, message: { room: { members: { some: { userId } } } } },
+    AND: [
+      {
+        OR: [
+          { privateToUserId: null },
+          { privateToUserId: userId, messageId: null },
+          { privateToUserId: { not: null }, message: { room: { members: { some: { userId } } } } },
+        ],
+      },
+      hiddenTaskFileNot(userId),
     ],
   }
+}
+
+/** 「참여자만」 업무(카드 첨부 · 업무 글 첨부) 가운데 이 사람이 참여자가 아닌 것의 파일을 뺀다 */
+export function hiddenTaskFileNot(userId: string) {
+  const hidden = taskHiddenWhere(userId)
+  return { NOT: { OR: [{ task: hidden }, { message: { task: hidden } }] } }
 }
 
 /** 전사방 · 업무 · MCP 쪽에서 잇는 파일 — 참여자만 보는 방의 파일은 공개 자리로 옮기지 않는다 */

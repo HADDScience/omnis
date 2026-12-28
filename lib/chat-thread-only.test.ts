@@ -8,7 +8,8 @@ const src = (p: string) => readFileSync(new URL(`../${p}`, import.meta.url), "ut
 
 test("roomViewWhere — 업무방이면 그 업무 글, 아니면 threadOnly 를 뺀다", () => {
   const s = src("lib/chat-rooms.ts")
-  assert.match(s, /export function roomViewWhere\(taskId\?: string \| null\) \{\s*return taskId \? \{ taskId \} : \{ threadOnly: false \}/)
+  // 업무 스레드는 전사방(옛 글) · 업무방(새 글)에 걸친다 — roomId 를 덮고 두 방 종류로 거른다(2026-12-28)
+  assert.match(s, /export function roomViewWhere\(taskId\?: string \| null\) \{\s*return taskId \? \{ roomId: undefined, taskId, \.\.\.TASK_THREAD_WHERE \} : \{ threadOnly: false \}/)
 })
 
 test("업무에 쓰는 길은 모두 threadOnly 를 켠다 — 화면 업무방 · MCP · 업무 만들기 · 회의록 · 고친 뒤 재구성(2026-12-28)", () => {

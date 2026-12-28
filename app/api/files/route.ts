@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
+import { canReadTaskId } from "@/lib/task-access-server"
 import { randomUUID } from "crypto"
 import { prisma } from "@/lib/db"
 import { authWithIntern as auth } from "@/lib/auth"
@@ -39,6 +40,8 @@ export async function POST(req: NextRequest) {
   // 인턴 — 범위 밖 업무 · 글에는 붙이지 못한다(없는 것과 같은 404)
   const principal = await principalFor(session.user.id)
   if (principal.kind === "none") return NextResponse.json({ error: "인증 필요" }, { status: 401 })
+  // 「참여자만」 업무에는 참여자만 붙인다(lib/task-visibility.ts)
+  if (taskId && !(await canReadTaskId(taskId, session.user.id))) return NextResponse.json({ error: "업무를 찾을 수 없습니다" }, { status: 404 })
   if (principal.kind === "intern" && !isPrivate) {
     if (taskId && !principal.scope.taskIds.has(taskId)) return NextResponse.json({ error: "업무를 찾을 수 없습니다" }, { status: 404 })
     if (messageId && (await prisma.chatMessage.count({ where: { AND: [{ id: messageId }, internMessageWhere(session.user.id, principal.scope)] } })) === 0)

@@ -10,8 +10,8 @@
 // 화면 경로는 응답 뒤(after)에 runTaskRebuild 를 돌리고, MCP 는 기다려서 결과를 글로 돌려준다.
 import { attachAwareText } from "@/lib/attachment-text"
 import { NOT_EXTERNAL_WHERE } from "@/lib/external-speaker"
-import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
-import { prisma } from "@/lib/db"
+import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
+import { prisma, prismaAll } from "@/lib/db"
 import { createNotification } from "@/lib/notifications"
 import { rebuildTask } from "@/lib/ai"
 import { persistMentions } from "@/lib/mentions"
@@ -142,7 +142,8 @@ export async function postChatMessage(input: PostMessageInput, options: PostMess
   {
     // 업무 해석: 스레드 연결(taskId)이 먼저, 없으면 #슬러그 멘션.
     // 스레드에서 다른 업무를 #멘션해도 그 업무로 옮겨 가지 않는다 — 스레드 안의 멘션은 참조다(2026-09-14).
-    const threadTask = linkedTaskId ? await prisma.task.findUnique({ where: { id: linkedTaskId }, select: taskSelect }) : null
+    // 업무방 글 — 글을 쓸 권한(roomAccess)은 부르는 쪽이 이미 봤다. 「참여자만」 업무도 찾는다
+    const threadTask = linkedTaskId ? await prismaAll.task.findUnique({ where: { id: linkedTaskId }, select: taskSelect }) : null
     // 인턴의 #슬러그는 범위 안 업무만 잡는다(lib/access/principal.ts) — 범위 밖 업무로 글이 옮겨 가거나 재구성되지 않게
     const author = mention && !threadTask ? await principalFor(user.id) : null
     const mentioned = mention && author?.kind !== "none" ? await prisma.task.findUnique({ where: { slug: mention.slug }, select: taskSelect }) : null
@@ -240,7 +241,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
       outcome = "paused_collect_on"
       return null
     }
-    const task = await prisma.task.findUnique({ where: { id: job.taskId }, select: taskSelect })
+    const task = await prismaAll.task.findUnique({ where: { id: job.taskId }, select: taskSelect })
     if (!task) {
       outcome = "task_missing"
       return null
@@ -257,7 +258,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
       const allMessages = await prisma.chatMessage.findMany({
         // 지운 글은 넣지 않는다 — 지웠는데도 그 내용이 업무 카드에 남으면 지운 의미가 없다(2026-09-16)
         // 카드는 전원이 본다 — 참여자 전용 방의 글을 입력으로 넣으면 그 내용이 본문으로 옮겨 간다
-        where: { taskId: task.id, deletedAt: null, ...NOT_EXTERNAL_WHERE, ...PUBLIC_MESSAGE_WHERE },
+        where: { taskId: task.id, deletedAt: null, ...NOT_EXTERNAL_WHERE, ...TASK_THREAD_WHERE },
         orderBy: { createdAt: "asc" },
         include: {
           author: { select: { name: true } },
@@ -291,7 +292,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
       const newer = await prisma.chatMessage.findFirst({
         where: {
           taskId: task.id,
-          ...PUBLIC_MESSAGE_WHERE,
+          ...TASK_THREAD_WHERE,
           kind: "NORMAL",
           createdAt: { gt: job.messageCreatedAt },
           authorId: { not: systemUserId },
