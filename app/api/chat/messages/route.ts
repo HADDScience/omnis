@@ -47,6 +47,11 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url)
   const roomId = searchParams.get("roomId")
   if (!roomId) return NextResponse.json({ error: "roomId 필수" }, { status: 400 })
+  // 업무방(TASK, id = 업무 id)을 roomId 로 열면 그 업무 스레드로 읽는다 — 전사방 옛 글까지 함께(roomViewWhere)
+  if (!searchParams.get("taskId")) {
+    const kind = (await prisma.chatRoom.findUnique({ where: { id: roomId }, select: { kind: true } }))?.kind
+    if (kind === "TASK") searchParams.set("taskId", roomId)
+  }
   // 옴니스 1:1 · 단톡 방은 참여자만 읽는다. 없는 방은 예전처럼 빈 목록으로 떨어진다
   // 인턴은 전사방을 업무 스레드(taskId) 로만 연다 — 아래 질의가 모두 taskId 로 거른다
   if ((await roomAccess(roomId, session.user.id, { taskId: searchParams.get("taskId") })) === "forbidden") {
