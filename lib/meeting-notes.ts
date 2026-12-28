@@ -2,7 +2,9 @@
 // 글은 방마다 원래 쓰는 길로만 쓴다: 전사방 · 업무 스레드는 lib/chat-post postChatMessage, 1:1 · 단톡은 lib/chat-people postPeopleMessage.
 // 그래서 사진 설명 · 색인 · 알림 · 스레드 연결이 지금 그대로 따라온다. 옴니스 방에는 쓰지 않는다(글이 옴니스에게 가는 질문이 된다).
 // 설계: omnis-reports/meeting-notes-form-design-261209.md §3-3
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { ensureTaskRoom } from "@/lib/task-room"
+import { taskVisibleWhere } from "@/lib/task-visibility"
 import { postChatMessage, type RebuildJob } from "@/lib/chat-post"
 import { loadPeopleRoom, postPeopleMessage } from "@/lib/chat-people"
 import { PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
@@ -41,6 +43,12 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
   if (!access.ok) return access
   const { kind, people } = access
   if (people && taskId) return { ok: false, status: 400, error: "이 방에는 업무 스레드가 없습니다" }
+  if (taskId) {
+    // 업무를 볼 수 있어야 그 업무에 회의록을 단다. 「참여자만」 업무는 회의록(전사 공개 객체)을 받지 않는다 — 회의록 목록으로 샌다
+    const t = await prismaAll.task.findFirst({ where: { id: taskId, ...taskVisibleWhere(user.id) }, select: { visibility: true } })
+    if (!t) return { ok: false, status: 404, error: "업무를 찾을 수 없습니다" }
+    if (t.visibility === "MEMBERS") return { ok: false, status: 400, error: "「참여자만」 업무에는 회의록을 달 수 없습니다 — 업무방에 글로 남겨 주세요" }
+  }
   if (people && fileIds.length > ATTACH_MAX) return { ok: false, status: 400, error: `파일은 한 번에 ${ATTACH_MAX}개까지 붙일 수 있어요` }
 
   // 사람 — 재직 중인 사내 사람만. 1:1 · 단톡은 그 방 참여자만(방 밖 사람 이름이 방에 남지 않게)
@@ -66,7 +74,9 @@ export async function createMeetingNote(user: { id: string; name: string }, inpu
   } else {
     // 전사방 글의 첨부는 공개 파일만 붙는다(postChatMessage 의 PUBLIC_FILE_WHERE). 내 파일인지까지는 채팅 글 API 와 같이 보지 않는다
     // 업무를 준 회의록은 업무방 글이다 — 전사방 화면에서 뺀다(업무방 입력창 글과 같은 규칙)
-    const posted = await postChatMessage({ user, roomId, content, taskId, fileIds, pushText, threadOnly: !!taskId }, { deferRebuild: true })
+    // 업무를 준 회의록은 업무방(TASK, id = 업무 id)에 저장한다(lib/task-room.ts, 2026-12-28)
+    if (taskId) await ensureTaskRoom(taskId)
+    const posted = await postChatMessage({ user, roomId: taskId ?? roomId, content, taskId, fileIds, pushText, threadOnly: !!taskId }, { deferRebuild: true })
     if (!posted.message) return { ok: false, status: 500, error: "글을 올리지 못했습니다" }
     messageId = posted.message.id
     rebuild = posted.rebuild

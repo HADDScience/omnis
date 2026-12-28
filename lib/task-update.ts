@@ -2,6 +2,7 @@
 //
 // 라우트에서 그대로 옮겼다(2026-09-14). 완료로 바꾸면 떠 있는 완료 확인 알림을 거두는 것과
 // 색인·활동 기록이 여기서 일어난다 — MCP 가 따로 짜면 그중 하나가 조용히 빠진다.
+import { syncTaskRoomMembers } from "@/lib/task-room"
 import { prisma, prismaAll } from "@/lib/db"
 import { createNotification, resolveDoneTaskActions } from "@/lib/notifications"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
@@ -118,6 +119,8 @@ export async function updateTask(
     data,
     include: TASK_INCLUDE,
   })
+  // 업무방 참여자(알림 · 안 읽은 수)를 지시 · 담당과 맞춘다 — 업무방이 아직 없는 옛 업무는 건너뛴다(lib/task-room.ts)
+  if (data.assignees || data.instructorId) await syncTaskRoomMembers(task.id)
 
   await recordTaskEvents(task.id, userId, via, [
     { field: "status", before: before.status, after: task.status },

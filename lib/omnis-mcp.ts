@@ -39,6 +39,7 @@ import {
 import { migrateContent } from "@/lib/omnis-types"
 import { askOmnis, buildCrmOverview, SOURCE_LABEL } from "@/lib/omnis-ask"
 import { postChatMessage } from "@/lib/chat-post"
+import { ensureTaskRoom } from "@/lib/task-room"
 import { queueCollect } from "@/lib/objects/collect"
 import {
   listWeeklyReports,
@@ -2277,7 +2278,8 @@ export async function runTool(
         !(await prisma.chatMessage.findFirst({
           where: {
             id: replyToId,
-            roomId: "default-room",
+            // 업무 글에 답할 때는 그 업무 스레드(전사방 옛 글 · 업무방 새 글)의 글
+            ...(taskId ? { taskId, roomId: { in: ["default-room", taskId] } } : { roomId: "default-room" }),
             deletedAt: null,
             ...(caller.intern ? { AND: [internTaskMessageWhere(caller.userId, caller.intern)] } : {}),
           },
@@ -2289,9 +2291,11 @@ export async function runTool(
             "reply_to 글을 전사방에서 찾지 못했습니다 — list_chat 의 글 ID 를 넣으세요.",
         }
       }
+      // task 를 준 글은 업무방(TASK, id = 업무 id)에 저장한다 — 전사방에 남지 않는다(lib/task-room.ts, 2026-12-28)
+      if (taskId) await ensureTaskRoom(taskId)
       const { message, taskUpdate } = await postChatMessage({
         user: { id: caller.userId, name: caller.name },
-        roomId: "default-room",
+        roomId: taskId ?? "default-room",
         content: body,
         taskId,
         replyToId,
@@ -3069,20 +3073,17 @@ export async function runTool(
           "accept_task"
         )
       }
-      // 인턴은 전사방에 올리지 않는다 — 전사방은 인턴이 읽지 못하는 방이다
+      // 업무방(TASK, id = 업무 id)과 참여자(지시 · 담당) — 업무 글은 이 방에 저장한다(lib/task-room.ts, 2026-12-28)
+      await ensureTaskRoom(task.id)
+      // 인턴이 만든 업무는 예전처럼 원문 · 카드를 올리지 않는다
       if (caller.intern) {
         await syncEmbeddingsSafe("TASK", task.id, caller.userId)
         return {
           text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}`,
         }
       }
-      // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다. 업무방에만 보인다(threadOnly).
-      const roomId = "default-room"
-      await prisma.chatRoom.upsert({
-        where: { id: roomId },
-        update: {},
-        create: { id: roomId, name: "하드사이언스" },
-      })
+      // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다. 업무방에 저장한다(전사방에 남지 않는다)
+      const roomId = task.id
       const instruction =
         str(args.instruction) || `${task.name} — 담당 ${names.join(", ")}`
       const raw = await prisma.chatMessage.create({
