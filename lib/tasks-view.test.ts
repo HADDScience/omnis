@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { matchesTasksView, ownersOf, parseTasksScope, tasksHref, type ScopedTask } from "./tasks-view"
+import { instructedOnly, isMyTask, matchesTasksView, ownersOf, parseTasksScope, tasksHref, type ScopedTask } from "./tasks-view"
 
 const sp = (s: string) => new URLSearchParams(s)
 
@@ -54,4 +54,21 @@ test("구성원 목록은 받은 업무의 담당자에서 겹치지 않게, 나
     "me"
   )
   assert.deepEqual(list, [{ id: "u1", name: "사원1" }, { id: "u2", name: "사원2" }])
+})
+
+test("내 업무 — 담당이거나 지시한 업무. 둘 다여도 한 건, 지시만 한 업무에만 「지시」 표", () => {
+  const known = () => true
+  const owned = task({ assigneeIds: ["me"], instructorId: "boss" })
+  const instructed = task({ assigneeIds: ["u2"], instructorId: "me" })
+  const both = task({ assigneeIds: ["me"], instructorId: "me" })
+  const other = task({ assigneeIds: ["u2"], instructorId: "boss" })
+  const list = [owned, instructed, both, other]
+  assert.deepEqual(list.filter((t) => matchesTasksView(t, { kind: "mine" }, null, "me", known)), [owned, instructed, both])
+  assert.deepEqual(list.map((t) => isMyTask(t, "me")), [true, true, true, false])
+  assert.deepEqual(list.map((t) => instructedOnly(t, "me")), [false, true, false, false])
+  // 범위 안에서 「내가 지시」 · 「내가 담당」 필터로 다시 가른다
+  assert.deepEqual(list.filter((t) => matchesTasksView(t, { kind: "mine" }, "i-assigned", "me", known)), [instructed, both])
+  assert.deepEqual(list.filter((t) => matchesTasksView(t, { kind: "mine" }, "i-own", "me", known)), [owned, both])
+  // 구성원 범위는 그대로 담당 기준
+  assert.equal(matchesTasksView(instructed, { kind: "member", id: "me" }, null, "me", known), false)
 })

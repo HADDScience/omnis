@@ -1,5 +1,6 @@
 "use client"
 
+import { InstructedChip } from "@/components/tasks/instructed-chip"
 import { UNASSIGNED_LABEL } from "@/lib/task-unassigned"
 import { useEffect, useMemo, useState, type SyntheticEvent } from "react"
 import Link from "next/link"
@@ -61,6 +62,8 @@ export interface KanbanTask {
   deadline: string | null
   /** 완료로 바꾼 시각(ISO) */
   completedAt?: string | null
+  /** 내가 지시했지만 담당은 아니다 — 「지시」 표 */
+  instructedByMe?: boolean
 }
 
 const PROJECT_COLOR_PALETTE = [
@@ -169,7 +172,10 @@ function TaskCard({ task, members, onAssign }: { task: KanbanTask; members?: Per
       >
         {task.name}
       </Link>
-      <div className="mt-1 truncate text-[10.5px] text-muted-foreground">#{task.slug}</div>
+      <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-muted-foreground">
+        <span className="truncate">#{task.slug}</span>
+        {task.instructedByMe && <InstructedChip />}
+      </div>
       <CompletedAt status={task.status} at={task.completedAt} className="mt-1 text-[10px]" />
       {task.parentPath && (
         <div data-task-path className="mt-0.5 truncate text-[10.5px] text-muted-foreground" title={task.parentPath}>

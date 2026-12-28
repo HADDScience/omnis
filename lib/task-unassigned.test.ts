@@ -45,7 +45,10 @@ test("unassigned 와 담당 조건 · 완료 상태는 함께 쓸 수 없다 (�
 test("unassigned 를 주지 않으면 지금까지의 조건 그대로다", () => {
   const mine = listTasksWhere({ mine: true }, "me")
   assert.ok("where" in mine)
-  assert.deepEqual(mine.where, { archived: false, assignees: { some: { userId: "me" } } })
+  assert.deepEqual(mine.where, { archived: false, AND: [{ OR: [{ assignees: { some: { userId: "me" } } }, { instructorId: "me" }] }] })
+  // 이름 검색(OR)과 같이 걸어도 「내 업무」 조건이 덮이지 않는다
+  const searched = listTasksWhere({ mine: true, query: "제안서" }, "me")
+  assert.ok("where" in searched && Array.isArray(searched.where.AND) && Array.isArray(searched.where.OR))
   const other = listTasksWhere({ assignee: "정우창", status: "TODO" }, "me")
   assert.ok("where" in other)
   assert.deepEqual(other.where, { archived: false, status: "TODO", assignees: { some: { user: { name: { contains: "정우창" } } } } })

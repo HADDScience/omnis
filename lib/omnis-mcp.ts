@@ -310,7 +310,7 @@ export const OMNIS_TOOLS = [
   {
     name: "list_tasks",
     description:
-      "업무 목록. 상태·담당자·프로젝트·이름으로 거른다. mine=true 면 내가 담당인 것만, overdue=true 면 마감이 지난 미완료만, unassigned=true 면 담당자가 없는 미완료만(마감 빠른 순). 그 밖의 결과는 최근 만든 순.",
+      "업무 목록. 상태·담당자·프로젝트·이름으로 거른다. mine=true 면 내가 담당이거나 지시한 것만, overdue=true 면 마감이 지난 미완료만, unassigned=true 면 담당자가 없는 미완료만(마감 빠른 순). 그 밖의 결과는 최근 만든 순.",
     inputSchema: {
       type: "object",
       properties: {

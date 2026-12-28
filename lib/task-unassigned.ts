@@ -38,7 +38,8 @@ export function listTasksWhere(args: ListTasksArgs, callerId: string): { where: 
     where.assignees = { none: {} }
     if (!args.status) where.status = { not: "DONE" }
   } else if (args.mine) {
-    where.assignees = { some: { userId: callerId } }
+    // 「내 업무」 — 담당이거나 지시한 업무(lib/tasks-view.ts isMyTask). query 의 OR 와 겹치지 않게 AND 에 넣는다
+    where.AND = [{ OR: [{ assignees: { some: { userId: callerId } } }, { instructorId: callerId }] }]
   } else if (args.assignee) {
     where.assignees = { some: { user: { name: { contains: args.assignee } } } }
   }
