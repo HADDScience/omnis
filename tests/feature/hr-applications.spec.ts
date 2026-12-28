@@ -133,8 +133,10 @@ test.describe("채용 지원서함 @hr", () => {
     await expect(page.locator("[data-hr-denied]")).toBeVisible()
     expect((await page.request.get(`/api/hr/applications/${id}/files/resume`)).status()).toBe(403)
     // 담당이 아니면 아카이브 띠에 지원서함 탭이 없다(있다는 것도 보이지 않는다)
+    // 운영 빌드는 앞 화면의 띠를 숨긴 채 남겨 둔다 — 보이는 띠 하나로 좁힌다(archive-pinned.spec 과 같다)
     await page.goto("/omnis")
-    await expect(page.locator("[data-archive-strip-tab]").first()).toBeVisible()
+    const strip = page.locator("[data-archive-strip]").filter({ visible: true })
+    await expect(strip.locator("[data-archive-strip-tab]").first()).toBeVisible()
     await expect(page.locator('[data-archive-strip-tab="applications"]')).toHaveCount(0)
     await expect(page.locator('[data-archive-pin-option="applications"]')).toHaveCount(0)
   })
@@ -163,7 +165,7 @@ test.describe("채용 지원서함 @hr", () => {
     await page.goto("/hr/applications")
     await expect(page).toHaveURL(/\/omnis\/applications$/)
     await page.goto("/omnis")
-    await page.locator('[data-archive-strip-tab="applications"]').click()
+    await page.locator("[data-archive-strip]").filter({ visible: true }).locator('[data-archive-strip-tab="applications"]').click()
     await expect(page).toHaveURL(/\/omnis\/applications$/)
     // 공고 목록 → 보드. 마감이 지난 뒤에는 공고가 접힌 「마감된 공고」 안에 있다
     // 마감(2026-11-27 17:00 KST)이 지나면 열린 공고가 하나도 없을 수 있다 — 열린 공고나 「마감된 공고」 접힌 칸 중 하나가 뜰 때까지 기다린다
