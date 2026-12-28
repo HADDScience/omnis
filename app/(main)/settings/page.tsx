@@ -9,7 +9,7 @@ import { TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { SettingsTabs } from "@/components/settings/settings-tabs"
 import { legacySettingsRedirect, PROFILE_HREF } from "@/lib/settings-tab"
 import { AiCostUsage } from "@/components/settings/ai-cost-usage"
-import { surveyAllowedNow } from "@/lib/ai-survey/access-server"
+import { surveyEntryShownFor } from "@/lib/ai-survey/access-server"
 import { surveyEntryFor } from "@/lib/ai-survey/service"
 import { MyShortcuts } from "@/components/settings/my-shortcuts"
 import { SurveyEntryCard } from "@/components/settings/survey-entry-card"
@@ -26,8 +26,6 @@ import { appUpdates } from "@/lib/app-info"
 import { FeedbackDialog } from "@/components/settings/feedback-dialog"
 import { passwordNoticeFor } from "@/lib/password-state"
 import Link from "next/link"
-import { prisma } from "@/lib/db"
-import { isHrReviewer } from "@/lib/hr/reviewers"
 
 export const dynamic = "force-dynamic"
 
@@ -59,11 +57,10 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
   const password = user?.id ? await passwordNoticeFor(user.id) : null
   const version = currentAppVersion()
   const updates = appUpdates()
-  const survey = user?.id && (await surveyAllowedNow(user.id)) ? await surveyEntryFor(user.id) : null
-  // 채용 담당에게만 지원서함 입구 — 담당이 아니면 있다는 것도 보이지 않는다(lib/hr/reviewers.ts)
+  // 설문 카드 — 입구 스위치(AI_SURVEY_ENTRY)가 켜져 있을 때만. 채용 지원서함은 아카이브로 옮겼다(2026-12-28)
+  const survey = user?.id && (await surveyEntryShownFor(user.id)) ? await surveyEntryFor(user.id) : null
   // 옴니스가 먼저 묻는 것 — 꺼져 있으면 DB 를 읽지 않는다(receivesProactive 가 env 를 먼저 본다)
   const promptKinds = user?.id && (await receivesProactive(user.id)) ? await promptPrefs(user.id) : null
-  const hrNew = (await isHrReviewer(user?.id)) ? await prisma.jobApplication.count({ where: { stage: "RECEIVED", purgedAt: null } }) : null
 
   return (
     <>
@@ -107,21 +104,8 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </Link>
         )}
 
-        {hrNew !== null && (
-          <Link
-            href="/hr/applications"
-            data-hr-entry
-            className="glass touch-target flex items-center justify-between rounded-2xl px-4 py-3 text-sm transition-colors hover:bg-muted/40"
-          >
-            <span>
-              <span className="font-semibold">채용 지원서함</span>
-              <span className="ml-2 text-[12.5px] text-muted-foreground">{hrNew > 0 ? `새로 접수 ${hrNew}건` : "새 지원서 없음"}</span>
-            </span>
-            <HugeiconsIcon icon={ArrowRight01Icon} size={16} className="shrink-0 text-muted-foreground" aria-hidden />
-          </Link>
-        )}
 
-        {/* AI 활용 설문 카드(2026-11-11) — 로그아웃 줄 바로 아래. 허용한 계정에만 보인다(lib/ai-survey/access.ts) */}
+        {/* AI 활용 설문 카드(2026-11-11) — 로그아웃 줄 바로 아래. 입구 스위치가 켜져 있고 허용한 계정에만(lib/ai-survey/access.ts) */}
         <MyShortcuts below={survey ? <SurveyEntryCard entry={survey.entry} /> : null} />
 
         <SettingsTabs>

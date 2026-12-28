@@ -9,6 +9,13 @@
 
 export const SURVEY_ALLOW_ENV = "AI_SURVEY_ALLOW_USER_IDS"
 
+/**
+ * 화면 입구 스위치(lib/flags-rules.ts AI_SURVEY_ENTRY) — 설문을 쓰지 않는 동안 입구만 숨긴다(2026-12-28).
+ * 켜져 있어야 「on」. 값이 없으면 숨긴다. 대상(surveyAllowed)과 따로 본다 — 주소로 들어오면 대상인 사람에게는 그대로 열린다
+ */
+export const SURVEY_ENTRY_FLAG = "AI_SURVEY_ENTRY"
+export const surveyEntryOn = (env: Record<string, string | undefined>): boolean => env[SURVEY_ENTRY_FLAG] === "on"
+
 /** env 는 flagEnv() 로 받는다(access-server.ts) — process.env 를 직접 보면 Global Config 대상이 먹지 않는다 */
 export function surveyAllowList(env: Record<string, string | undefined>): { all: boolean; ids: Set<string> } {
   const parts = (env[SURVEY_ALLOW_ENV] ?? "").split(/[\s,]+/).filter(Boolean)

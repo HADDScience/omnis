@@ -66,7 +66,7 @@ test("관리자 — 메뉴 다섯 · 계정 목록에 비밀번호 · 해시 · 
   await shot(page, "01-users-pc.png")
 
   for (const [label, url, mark] of [
-    ["운영", "**/admin/operations", "[data-admin-survey]"],
+    ["운영", "**/admin/operations", "[data-admin-hr-reviewers]"],
     ["비용·사용량", "**/admin/usage", "[data-ai-budget-form]"],
     ["기록", "**/admin/audit", "[data-admin-audit]"],
   ] as const) {

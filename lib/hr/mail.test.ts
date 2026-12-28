@@ -58,7 +58,7 @@ test("회사 사본 — 번호 · 이름 · 학과 · 공고 · 시각 · 지원
   const m = companyCopyMail(app, "https://omnis.haddscience.com/")
   assert.equal(m.to, COMPANY_COPY_TO)
   assert.equal(m.subject, "[채용] 새 지원서 APP261125-003 — 시험 지원자")
-  assert.ok(m.text.includes("https://omnis.haddscience.com/hr/applications/11111111-2222-3333-4444-555555555555"))
+  assert.ok(m.text.includes("https://omnis.haddscience.com/omnis/applications/11111111-2222-3333-4444-555555555555"))
   for (const want of ["데이터과학부", "[수원대 앵커사업단x현장실습] Intern", "10:30"]) assert.ok(m.text.includes(want), want)
   // 거부 — 개인정보가 새면 안 된다
   for (const leak of ["010-1234-5678", "applicant@example.com", "바이오 데이터를", "시험이력서.pdf", "작품집.pdf", "20231234"]) {

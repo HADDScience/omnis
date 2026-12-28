@@ -1,6 +1,6 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
-import { surveyAllowList, surveyAllowed } from "./access"
+import { surveyAllowList, surveyAllowed, surveyEntryOn } from "./access"
 
 const env = (v?: string) => ({ AI_SURVEY_ALLOW_USER_IDS: v })
 
@@ -37,4 +37,14 @@ test("「*」 는 전원 — 그래도 로그인하지 않았으면 닫힌다", 
   assert.equal(surveyAllowed(null, env("*")), false)
   // 「*」 는 id 가 아니다
   assert.equal(surveyAllowList(env("*")).ids.size, 0)
+})
+
+test("화면 입구 스위치 — 값이 없거나 on 이 아니면 숨긴다(2026-12-28 숨김), on 일 때만 보인다", () => {
+  assert.equal(surveyEntryOn({}), false)
+  assert.equal(surveyEntryOn({ AI_SURVEY_ENTRY: "off" }), false)
+  assert.equal(surveyEntryOn({ AI_SURVEY_ENTRY: "ON" }), false)
+  assert.equal(surveyEntryOn({ AI_SURVEY_ENTRY: "" }), false)
+  assert.equal(surveyEntryOn({ AI_SURVEY_ENTRY: "on" }), true)
+  // 대상(전원)과 따로 본다 — 대상이 열려 있어도 입구는 스위치를 따른다
+  assert.equal(surveyEntryOn({ AI_SURVEY_ALLOW_USER_IDS: "*" }), false)
 })

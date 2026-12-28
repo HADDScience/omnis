@@ -37,7 +37,7 @@ export default async function HrApplicationPage({ params }: Props) {
   if (!(await isHrReviewer(session?.user?.id))) {
     return (
       <>
-        <Header crumbs={["채용", "지원서"]} />
+        <Header crumbs={["HADD DB", "지원서"]} />
         <NotReviewer />
       </>
     )
@@ -84,7 +84,7 @@ export default async function HrApplicationPage({ params }: Props) {
 
   return (
     <>
-      <Header crumbs={["채용", "지원서함", app.code ?? "지원서"]} />
+      <Header crumbs={["HADD DB", "지원서함", app.code ?? "지원서"]} />
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-4 py-6 sm:px-6" data-hr-application-detail={app.code ?? app.id}>
         <section className={SECTION} aria-labelledby="hr-app-title">
           <div className="flex flex-wrap items-baseline justify-between gap-2">

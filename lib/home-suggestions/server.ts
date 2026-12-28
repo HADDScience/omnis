@@ -210,7 +210,7 @@ export async function gatherCandidates(userId: string, now = new Date()): Promis
       key: `applications:${hr.length}:${hr[0].id}`, kind: "applications",
       title: `새 지원서 ${hr.length}건`, detail: jobs.slice(0, 3).join(" · "),
       due: null, at: (hr[0].receivedAt ?? now).toISOString(),
-      action: { type: "link", href: "/hr/applications" },
+      action: { type: "link", href: "/omnis/applications" },
     })
   }
   return out

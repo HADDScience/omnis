@@ -18,13 +18,13 @@ import { usePinnedArchiveTabs } from "@/hooks/use-archive-slots"
  * 아카이브 탭 안에서 화면을 오간다 — 회사가 가진 것(지식·국가과제·인증·파일·권리·거래처)을 한 탭에 모았다.
  * 각 화면은 원래 경로 그대로고, 이 띠는 HADD DB(/omnis)와 CRM(/crm) 레이아웃이 함께 얹는다.
  *
- * PC 띠는 일곱 개를 모두 보인다. 폰 막대와 같은 「고정한 탭」(hooks/use-archive-slots.ts — 서버의 사람별 설정)을
+ * PC 띠는 그 사람이 볼 수 있는 탭을 모두 보인다(지원서함은 채용 담당에게만). 폰 막대와 같은 「고정한 탭」(hooks/use-archive-slots.ts — 서버의 사람별 설정)을
  * 같은 순서로 앞에 두고, 나머지는 옅게 뒤에 둔다. 고정한 탭은 끌어 순서를 바꾸고, 우클릭 · 끝의 작은 메뉴로 고정 / 고정 해제 한다.
  * 바꾸면 폰 막대에도 그대로 간다(폰은 앞에서부터 칸 수만큼).
  */
 export function ArchiveNav() {
   const pathname = usePathname()
-  const { pinned, save } = usePinnedArchiveTabs()
+  const { pinned, keys, save } = usePinnedArchiveTabs()
   // 끄는 동안의 순서 — 놓으면 저장한다. 저장값이 바뀌면(다른 기기 · 폰 막대) 따라간다
   const [order, setOrder] = useState<ArchiveKey[]>(pinned)
   const pinnedKey = pinned.join(",")
@@ -32,7 +32,7 @@ export function ArchiveNav() {
   // 끈 뒤에 따라오는 클릭은 이동이 아니다
   const dragged = useRef(false)
 
-  const tabs = pcTabs(order)
+  const tabs = pcTabs(order, keys)
   const unpinned = tabs.filter((t) => !t.pinned)
 
   return (
@@ -87,7 +87,7 @@ export function ArchiveNav() {
             <HugeiconsIcon icon={MoreHorizontalIcon} size={15} aria-hidden />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-44">
-            {ARCHIVE_ITEMS.map((item) => (
+            {ARCHIVE_ITEMS.filter((item) => keys.includes(item.key)).map((item) => (
               <DropdownMenuCheckboxItem
                 key={item.key}
                 checked={order.includes(item.key)}

@@ -31,6 +31,8 @@ export const FLAG_DEFS: readonly FlagDef[] = [
   { key: "OMNIS_PROACTIVE", label: "옴니스가 먼저 묻기", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
   // 「오늘 할 일」 시트 — 아침 두 덱(오늘 할 일 · 대화 확인)과 푸시(2026-12-16). 받는 사람은 today.users
   { key: "OMNIS_TODAY", label: "오늘 할 일 시트", values: ["off", "on"], fallback: "off", valueLabels: { off: "끔", on: "켬" } },
+  // AI 활용 설문의 화면 입구(마이 카드 · 맨 위 안내 띠 · 사용 안내 장면 · 관리자 › 운영 칸). 끄면 입구만 숨고 주소 · API · 응답 · 도구는 그대로다(2026-12-28)
+  { key: "AI_SURVEY_ENTRY", label: "AI 활용 설문 — 화면 입구", values: ["off", "on"], fallback: "off", valueLabels: { off: "숨김", on: "보임" } },
   { key: "OMNIS_CLASSIFY", label: "새벽 분류", values: ["off", "dry", "on"], fallback: "off", valueLabels: MODE3 },
   {
     key: "OMNIS_CLASSIFY_SOURCES",

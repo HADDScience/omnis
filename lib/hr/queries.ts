@@ -1,4 +1,4 @@
-// 지원서함 읽기 — 화면(app/(main)/hr/applications)과 도구(list_applications)가 같은 함수를 쓴다.
+// 지원서함 읽기 — 화면(app/(main)/omnis/applications)과 도구(list_applications)가 같은 함수를 쓴다.
 // 권한(채용 담당)은 부르는 쪽이 먼저 본다(lib/hr/reviewers.ts isHrReviewer).
 import { prisma } from "@/lib/db"
 import type { Stage } from "./rules"
