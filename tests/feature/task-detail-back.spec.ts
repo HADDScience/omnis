@@ -7,10 +7,11 @@ import { quickLogin } from "./_setup"
 
 const NAV = 'nav[aria-label="주 메뉴"]'
 
-async function firstTaskId(page: Page) {
-  const data = (await (await page.request.get("/api/tasks")).json()) as { id: string }[] | { tasks: { id: string }[] }
-  return (Array.isArray(data) ? data : data.tasks)[0].id
+async function firstTask(page: Page) {
+  const data = (await (await page.request.get("/api/tasks")).json()) as { id: string; slug: string }[] | { tasks: { id: string; slug: string }[] }
+  return (Array.isArray(data) ? data : data.tasks)[0]
 }
+const firstTaskId = async (page: Page) => (await firstTask(page)).id
 
 test.describe("폰", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
@@ -62,9 +63,10 @@ test.describe("PC", () => {
 
   test("채팅 글의 업무 표시로 들어오면 ← 가 그 글 자리로 돌아간다", async ({ page }) => {
     await quickLogin(page, "팀장")
-    const id = await firstTaskId(page)
+    const { id, slug } = await firstTask(page)
+    // 전사방 대화에서 #슬러그 로 업무를 이은 글 — taskId 를 주면 업무방 글(threadOnly)이라 전사방에 없다(2026-12-28)
     const res = await page.request.post("/api/chat/messages", {
-      data: { roomId: "default-room", content: `← 시험 ${Date.now()}`, taskId: id },
+      data: { roomId: "default-room", content: `#${slug} ← 시험 ${Date.now()}` },
     })
     expect(res.status()).toBe(201)
     const msg = ((await res.json()) as { id: string }).id
