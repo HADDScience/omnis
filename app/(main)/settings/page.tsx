@@ -15,6 +15,7 @@ import { MyShortcuts } from "@/components/settings/my-shortcuts"
 import { SurveyEntryCard } from "@/components/settings/survey-entry-card"
 import { PushNotifications } from "@/components/settings/push-notifications"
 import { NotificationKinds } from "@/components/settings/notification-kinds"
+import { PushDevices } from "@/components/settings/push-devices"
 import { PromptKinds } from "@/components/settings/prompt-kinds"
 import { receivesProactive } from "@/lib/proactive/config"
 import { promptPrefs } from "@/lib/proactive/store"
@@ -135,6 +136,7 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           </TabsContent>
           <TabsContent value="notify" className="mt-3 flex flex-col gap-4">
             <PushNotifications />
+            <PushDevices />
             <NotificationKinds />
             {promptKinds && <PromptKinds initial={promptKinds} />}
           </TabsContent>
