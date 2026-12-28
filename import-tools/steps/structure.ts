@@ -11,6 +11,7 @@ import {
   parseJsonArray, parseKst, resolveUsers, pad2, type RawSession,
 } from "../kakao-common"
 import { pickMessages, tailSession } from "../structure-tail"
+import { linkToTask } from "../message-change"
 import { structureEnabled } from "../rooms-config"
 import { completionPatch } from "../../lib/task-completion"
 
@@ -246,7 +247,7 @@ async function applyDrafts(drafts: Draft[], chunk: RawSession[]) {
       ? await prisma.task.findFirst({ where: { name: d.continuesTask.trim() }, orderBy: { createdAt: "desc" }, select: { id: true, status: true } })
       : null
     if (target) {
-      await prisma.chatMessage.updateMany({ where: { sourceId: { in: pickedIds }, taskId: null }, data: { taskId: target.id } })
+      await linkToTask(prisma, pickedIds, target.id)
       attached.push({ taskId: target.id, sourceIds: pickedIds, created: false })
       // 후속 세션이 완료 보고면 기존 카드를 올린다. 올리기만 한다 — 사람이 옴니스에서 바꾼 상태를 되돌리지 않게.
       const next = d.status && STATUSES.has(d.status) ? d.status : null
@@ -318,7 +319,7 @@ async function applyDrafts(drafts: Draft[], chunk: RawSession[]) {
       select: { id: true },
     })
     // 고른 메시지만 업무에 연결한다 — 스레드에서 원문이 보이게. 나머지는 카드 없는 채팅으로 남는다.
-    await prisma.chatMessage.updateMany({ where: { sourceId: { in: pickedIds }, taskId: null }, data: { taskId: task.id } })
+    await linkToTask(prisma, pickedIds, task.id)
     createdIds.push(task.id)
     attached.push({ taskId: task.id, sourceIds: pickedIds, created: true })
     stats.created++

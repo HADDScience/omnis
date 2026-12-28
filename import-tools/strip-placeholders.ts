@@ -14,6 +14,7 @@ import { writeFileSync, readFileSync, chmodSync } from "fs"
 import { resolve } from "path"
 import { pointAtProd } from "./prod-env"
 import { stripAttachmentPlaceholder } from "./steps/media-match"
+import { changedNow } from "./message-change"
 
 const args = process.argv.slice(2)
 const opt = (k: string) => (args.includes(k) ? args[args.indexOf(k) + 1] : undefined)
@@ -36,7 +37,7 @@ async function main() {
     if (backup.target !== (prod ? "prod" : "local")) throw new Error(`백업 대상(${backup.target})과 지금 대상이 다르다`)
     let n = 0, skipped = 0
     for (const r of backup.rows) {
-      const { count } = await prisma.chatMessage.updateMany({ where: { id: r.id, content: r.after }, data: { content: r.before } })
+      const { count } = await prisma.chatMessage.updateMany({ where: { id: r.id, content: r.after }, data: { content: r.before, ...changedNow() } })
       if (count) n++; else skipped++
     }
     console.log(`되돌림 ${n}건 · 그 사이 바뀌어 건너뜀 ${skipped}건`)
@@ -95,7 +96,7 @@ async function main() {
 
   let n = 0, skipped = 0
   for (const r of todo) {
-    const { count } = await prisma.chatMessage.updateMany({ where: { id: r.id, content: r.content }, data: { content: r.after } })
+    const { count } = await prisma.chatMessage.updateMany({ where: { id: r.id, content: r.content }, data: { content: r.after, ...changedNow() } })
     if (count) n++; else skipped++
   }
   console.log(`고침 ${n}건 · 그 사이 바뀌어 건너뜀 ${skipped}건 · 되돌리기: --restore ${BACKUP}`)

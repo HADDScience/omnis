@@ -34,6 +34,7 @@ import { extname, join } from "path"
 import { prisma, ROOMS, messageSourceId, parseKst, type RawSession } from "../kakao-common"
 import { importedFilePrivateTo } from "../rooms-config"
 import { loadExclude } from "../redaction"
+import { markAttached } from "../message-change"
 import { deleteObject, objectKeyFor, putObject, putObjectRange, statObjectSize } from "../../lib/storage"
 import { CHUNK_BYTES, IMPORT_MAX_BYTES, WINDOW_MS, pickNamed, stampOfNamedDir, stripAttachmentPlaceholder, uploadInChunks, type Candidate } from "./media-match"
 
@@ -207,15 +208,8 @@ export async function attachMedia(sessions: RawSession[], dir: string, opts: { d
     }
   }
   console.log()
-  // 하나라도 붙은 글만. 알림·재구성을 타지 않고, 고친 표시(editedAt)도 달지 않는다 — 사람이 고친 게 아니다
-  let stripped = 0
-  for (const id of done) {
-    const before = contentOf.get(id)!
-    const after = stripAttachmentPlaceholder(before)
-    if (after === before) continue
-    await prisma.chatMessage.update({ where: { id }, data: { content: after } })
-    stripped++
-  }
+  // 하나라도 붙은 글만. 자리표시를 빼고 changedAt 을 남겨 열려 있는 화면이 사진 붙은 모습을 다시 받아 가게 한다(message-change.ts)
+  const stripped = await markAttached(prisma, done, contentOf)
   if (stripped > 0) console.log(`  본문의 자리표시를 뺀 글 ${stripped}건`)
   return { attached, failed }
 }
