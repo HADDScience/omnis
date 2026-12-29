@@ -15,6 +15,8 @@ import { PEOPLE_MESSAGE_MAX } from "@/lib/chat-people-rules"
 import { callOmnisFromRoom } from "@/lib/omnis-mention"
 import { ChatClientIdSchema, MessageFileIdsSchema } from "@/lib/schemas/chat-room"
 import { decideClientId, isUniqueViolation } from "@/lib/chat-client-id"
+import { threadTaskScope } from "@/lib/task-thread-scope-server"
+import { tagThreadMessages, threadTaskWhere } from "@/lib/task-thread-scope"
 import { changedSince, FIRST_CHANGE_LOOKBACK_MS, newerThan, olderThan, parseCursor, pollSince } from "@/lib/chat-cursor"
 
 // 응답 뒤 AI 재구성(after)이 이 함수 수명 안에서 돈다 — 실측 8~13초, 넉넉히 둔다
@@ -72,9 +74,14 @@ export async function GET(req: NextRequest) {
   // 날짜로 가기 — 그 시각 이후 첫 글(없으면 마지막 글) 주변
   const at = searchParams.get("at")
   const takeParam = Number(searchParams.get("take"))
+  // 업무 스레드면 읽을 수 있는 하위 업무(손자까지) 글도 함께 — 페이지 · 폴링 · 바뀐 글 모두 같은 범위(lib/task-thread-scope.ts).
+  // 하위가 없으면 threadTaskWhere 가 지금과 같은 taskId 하나를 돌려준다
+  const thread = taskId ? await threadTaskScope(taskId, session.user.id) : null
+  const view = thread ? { ...roomViewWhere(taskId), ...threadTaskWhere(thread.ids) } : roomViewWhere(taskId)
+  const tag = <T extends { taskId: string | null }>(rows: T[]) => (thread ? tagThreadMessages(rows, thread.children) : rows)
 
   if (around || at) {
-    const scope = { roomId, ...roomViewWhere(taskId) }
+    const scope = { roomId, ...view }
     let target: MessageRow | null = null
     if (around) {
       target = await prisma.chatMessage.findFirst({ where: { id: around, ...scope }, include: MESSAGE_INCLUDE })
@@ -95,7 +102,7 @@ export async function GET(req: NextRequest) {
     }
     if (!target) return NextResponse.json({ error: "메시지를 찾을 수 없습니다" }, { status: 404 })
     // 카톡 이식분은 초 단위라 같은 시각이 흔하다 — 시각이 같으면 id 로 앞뒤를 가른다
-    const base = { roomId, ...roomViewWhere(taskId) }
+    const base = { roomId, ...view }
     const t = target.createdAt
     const [older, newer] = await Promise.all([
       prisma.chatMessage.findMany({
@@ -113,7 +120,7 @@ export async function GET(req: NextRequest) {
     ])
     return NextResponse.json({
       targetId: target.id,
-      messages: await shapeMessages(await scrubReplies([...older.reverse(), target, ...newer], session.user.id)),
+      messages: tag(await shapeMessages(await scrubReplies([...older.reverse(), target, ...newer], session.user.id))),
       hasMoreOlder: older.length === AROUND_SIZE,
       hasMoreNewer: newer.length === AROUND_SIZE,
     })
@@ -138,7 +145,7 @@ export async function GET(req: NextRequest) {
   const messages = await prisma.chatMessage.findMany({
     where: {
       roomId,
-      ...roomViewWhere(taskId),
+      ...view,
       // take 를 준 것은 검색 결과 보기의 다음 페이지다 — 겹쳐 읽지 않고 딱 이어 붙인다
       ...(afterCursor ? (takeGiven ? newerThan(afterCursor) : pollSince(afterCursor)) : {}),
       ...(beforeCursor ? olderThan(beforeCursor) : {}),
@@ -150,7 +157,7 @@ export async function GET(req: NextRequest) {
     include: MESSAGE_INCLUDE,
   })
 
-  const shaped = await shapeMessages(await scrubReplies(messages, session.user.id))
+  const shaped = tag(await shapeMessages(await scrubReplies(messages, session.user.id)))
 
   // 폴링이 changes=1 을 실으면 남이 고치거나 지운 글도 함께 — 새 글만 받으면 그 글들이 옛 모습으로 남는다.
   // 받는 모양이 배열에서 객체로 바뀌므로 묻는 화면에만 준다(설치된 앱이 캐시한 옛 번들은 배열을 기대한다)
@@ -161,12 +168,12 @@ export async function GET(req: NextRequest) {
     const since =
       sinceParsed && !Number.isNaN(sinceParsed.getTime()) ? sinceParsed : new Date(checkedAt.getTime() - FIRST_CHANGE_LOOKBACK_MS)
     const changed = await prisma.chatMessage.findMany({
-      where: { roomId, ...roomViewWhere(taskId), ...changedSince(since) },
+      where: { roomId, ...view, ...changedSince(since) },
       orderBy: { changedAt: "asc" },
       take: 200,
       include: MESSAGE_INCLUDE,
     })
-    return NextResponse.json({ messages: shaped, changed: await shapeMessages(await scrubReplies(changed, session.user.id)), checkedAt: checkedAt.toISOString() })
+    return NextResponse.json({ messages: shaped, changed: tag(await shapeMessages(await scrubReplies(changed, session.user.id))), checkedAt: checkedAt.toISOString() })
   }
 
   // 초기 로드·이전 메시지는 desc로 가져왔으므로 화면 표시용 오름차순으로 정렬

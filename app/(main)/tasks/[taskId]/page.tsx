@@ -20,6 +20,8 @@ import { RegisterPanelTask } from "@/components/layout/right-panel-context"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { ACTIVE_MEMBER_WHERE } from "@/lib/active-members"
+import { threadTaskScope } from "@/lib/task-thread-scope-server"
+import { threadTaskWhere } from "@/lib/task-thread-scope"
 
 export const dynamic = "force-dynamic"
 
@@ -41,6 +43,8 @@ export default async function TaskDetailPage({ params }: Props) {
   if (!(await canReadTaskId(taskId, userId))) notFound()
   const messageWhere = intern ? internMessageWhere(userId, intern) : visibleMessageWhere(userId)
   const fileWhere = intern ? internFileWhere(userId, intern) : visibleFileWhere(userId)
+  // 오른쪽 패널 「이 업무」 스레드에는 읽을 수 있는 하위 업무(손자까지) 글도 섞는다(lib/task-thread-scope.ts). 카드 본문의 글은 이 업무 것만
+  const scope = await threadTaskScope(taskId, userId)
 
   const [task, rawMessages, files, projects, users, ancestors, children] = await Promise.all([
     prismaAll.task.findUnique({
@@ -60,7 +64,7 @@ export default async function TaskDetailPage({ params }: Props) {
     }),
     prisma.chatMessage.findMany({
       // 참여자 전용 방의 글이 카드에 연결돼도 그 방 사람에게만
-      where: { taskId, ...NOT_EXTERNAL_WHERE, ...messageWhere },
+      where: { ...threadTaskWhere(scope.ids), ...NOT_EXTERNAL_WHERE, ...messageWhere },
       orderBy: { createdAt: "asc" },
       include: {
         author: { select: { id: true, name: true } },
@@ -93,7 +97,8 @@ export default async function TaskDetailPage({ params }: Props) {
     childrenOf(taskId),
   ])
   // 인턴 — 범위 밖 글을 인용한 답장은 인용을 뺀다(lib/access/where.ts)
-  const feedbackMessages = await scrubReplies(rawMessages, userId)
+  const threadMessages = await scrubReplies(rawMessages, userId)
+  const feedbackMessages = threadMessages.filter((m) => m.taskId === taskId)
 
   if (!task) notFound()
 
@@ -134,7 +139,7 @@ export default async function TaskDetailPage({ params }: Props) {
   }
 
   // 지운 글은 자리만 남긴다 — 본문과 첨부는 넘기지 않는다(채팅 목록 API 와 같은 규칙)
-  const sidebarMessages = feedbackMessages.map((m) => ({
+  const sidebarMessages = threadMessages.map((m) => ({
     id: m.id,
     sourceId: m.sourceId,
     content: m.deletedAt ? CHAT_DELETED_TEXT : m.content,
@@ -142,6 +147,8 @@ export default async function TaskDetailPage({ params }: Props) {
     author: { id: m.author.id, name: m.author.name },
     isTaskInstruction: m.isTaskInstruction,
     kind: m.kind,
+    // 하위 업무 글 — 어느 업무 글인지. 답장은 그 업무에 저장한다
+    thread: (m.taskId && scope.children.get(m.taskId)) || null,
     files: m.deletedAt ? [] : m.files,
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,

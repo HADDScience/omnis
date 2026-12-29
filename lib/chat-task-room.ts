@@ -8,6 +8,8 @@ import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
 import { roomMuted } from "@/lib/chat-prefs"
 import { MEETING_CARD_SELECT, meetingCardOf, meetingCardUserIds } from "@/lib/meeting-card"
+import { threadTaskScope } from "@/lib/task-thread-scope-server"
+import { threadTaskWhere } from "@/lib/task-thread-scope"
 
 export async function loadTaskRoom(taskId: string, userId: string) {
   // 인턴 — 범위 밖 업무는 없는 업무와 같다(이름도 내놓지 않는다)
@@ -15,10 +17,12 @@ export async function loadTaskRoom(taskId: string, userId: string) {
   if (principal.kind === "none" || (principal.kind === "intern" && !principal.scope.taskIds.has(taskId))) return null
   // 「참여자만」 업무는 참여자가 아니면 없는 업무와 같다(lib/task-visibility.ts)
   if (!(await canReadTaskId(taskId, userId))) return null
+  // 하위 업무(손자까지) 가운데 이 사람이 읽을 수 있는 것의 글도 시간순으로 섞는다(lib/task-thread-scope.ts)
+  const scope = await threadTaskScope(taskId, userId)
   const [task, rows, muted] = await Promise.all([
     prisma.task.findUnique({ where: { id: taskId }, select: { id: true, name: true, slug: true, status: true } }),
     prisma.chatMessage.findMany({
-      where: { taskId, ...TASK_THREAD_WHERE },
+      where: { ...threadTaskWhere(scope.ids), ...TASK_THREAD_WHERE },
       orderBy: { createdAt: "asc" },
       include: {
         author: { select: { id: true, name: true } },
@@ -62,6 +66,8 @@ export async function loadTaskRoom(taskId: string, userId: string) {
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,
+    // 하위 업무 글 — 어느 업무 글인지(이름 · 슬러그). 답장은 그 업무에 저장한다
+    thread: (m.taskId && scope.children.get(m.taskId)) || null,
     replyTo: m.replyTo && (!quotable || quotable.has(m.replyTo.id))
       ? {
           id: m.replyTo.id,
