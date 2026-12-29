@@ -1361,6 +1361,17 @@ export async function findTask(
   }
 }
 
+/** findTask 로 찾은 업무를 다시 읽을 때 — 부른 사람이 볼 수 있는 범위(공개 · 참여자)로 읽는다 */
+export async function taskForCaller(id: string, userId: string) {
+  return prismaAll.task.findFirst({
+    where: { id, AND: [taskVisibleWhere(userId)] },
+    select: { id: true, slug: true, name: true },
+  })
+}
+
+/** 업무를 찾았는데 다시 읽지 못했을 때 — task 를 준 쓰기는 전사방 등 다른 자리로 넘기지 않고 여기서 멈춘다 */
+export const TASK_GONE = "업무를 찾지 못했습니다. 글 · 파일은 올리지 않았습니다 — list_tasks 로 확인해 주세요."
+
 /** 이름 → 사용자. 정확히 같은 이름 우선, 없으면 「우창님」「혜린씨」 같은 호칭을 벗긴 부분 일치. */
 export async function findUsers(
   names: string[],
@@ -2228,10 +2239,10 @@ export async function runTool(
       if (str(args.task)) {
         const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
-        const t = await prisma.task.findUnique({
-          where: { id: found.id },
-          select: { id: true, slug: true },
-        })
+        // findTask 가 참여자 범위로 찾은 업무를 같은 범위로 다시 읽는다 — 기본 클라이언트는 「참여자만」 업무를 못 읽어
+        // taskId 가 비고 글이 전사방 맨 글로 올라갔다(2026-12-28 사고)
+        const t = await taskForCaller(found.id, caller.userId)
+        if (!t) return { error: TASK_GONE }
         taskId = t?.id
         slug = t?.slug
       }
@@ -2297,6 +2308,8 @@ export async function runTool(
             "reply_to 글을 전사방에서 찾지 못했습니다 — list_chat 의 글 ID 를 넣으세요.",
         }
       }
+      // task 를 줬는데 업무를 잇지 못했으면 전사방에 쓰지 않는다 — 업무 글이 전 직원에게 보이는 사고를 막는다
+      if (str(args.task) && !taskId) return { error: TASK_GONE }
       // task 를 준 글은 업무방(TASK, id = 업무 id)에 저장한다 — 전사방에 남지 않는다(lib/task-room.ts, 2026-12-28)
       if (taskId) await ensureTaskRoom(taskId)
       const { message, taskUpdate } = await postChatMessage({
@@ -2348,10 +2361,10 @@ export async function runTool(
       if (str(args.task)) {
         const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
-        const t = await prisma.task.findUnique({
-          where: { id: found.id },
-          select: { id: true, slug: true },
-        })
+        // findTask 가 참여자 범위로 찾은 업무를 같은 범위로 다시 읽는다 — 기본 클라이언트는 「참여자만」 업무를 못 읽어
+        // taskId 가 비고 글이 전사방 맨 글로 올라갔다(2026-12-28 사고)
+        const t = await taskForCaller(found.id, caller.userId)
+        if (!t) return { error: TASK_GONE }
         taskId = t?.id ?? null
         slug = t?.slug ?? ""
       }
@@ -2394,10 +2407,10 @@ export async function runTool(
       if (str(args.task)) {
         const found = await findTask(str(args.task), { within: caller.intern?.taskIds, viewer: caller.userId })
         if ("error" in found) return found
-        const t = await prisma.task.findUnique({
-          where: { id: found.id },
-          select: { id: true, slug: true },
-        })
+        // findTask 가 참여자 범위로 찾은 업무를 같은 범위로 다시 읽는다 — 기본 클라이언트는 「참여자만」 업무를 못 읽어
+        // taskId 가 비고 글이 전사방 맨 글로 올라갔다(2026-12-28 사고)
+        const t = await taskForCaller(found.id, caller.userId)
+        if (!t) return { error: TASK_GONE }
         taskId = t?.id ?? null
         slug = t?.slug ?? ""
       }
@@ -2526,8 +2539,8 @@ export async function runTool(
       ]
       const slugs = new Map(
         (
-          await prisma.task.findMany({
-            where: { id: { in: taskIds } },
+          await prismaAll.task.findMany({
+            where: { id: { in: taskIds }, AND: [taskVisibleWhere(caller.userId)] },
             select: { id: true, slug: true },
           })
         ).map((t) => [t.id, t.slug])
@@ -2632,7 +2645,7 @@ export async function runTool(
           parentId = p.id
         }
         if (caller.intern) {
-          const own = await prisma.task.count({
+          const own = await prismaAll.task.count({
             where: {
               id: found.id,
               OR: [
@@ -2766,10 +2779,8 @@ export async function runTool(
       }
       const changed = [...Object.keys(input), ...(parentMove ? ["parent"] : [])]
       if (Object.keys(input).length === 0) {
-        const t = await prisma.task.findUniqueOrThrow({
-          where: { id: found.id },
-          select: { slug: true, name: true },
-        })
+        const t = await taskForCaller(found.id, caller.userId)
+        if (!t) return { error: TASK_GONE }
         return {
           text: `${parentMove?.id ? "옮겼습니다" : "맨 위로 옮겼습니다"}: #${t.slug} ${t.name}`,
         }
@@ -2971,8 +2982,8 @@ export async function runTool(
         parentTaskId = p.id
         parentProjectId =
           (
-            await prisma.task.findUnique({
-              where: { id: p.id },
+            await prismaAll.task.findFirst({
+              where: { id: p.id, AND: [taskVisibleWhere(caller.userId)] },
               select: { projectId: true },
             })
           )?.projectId ?? null

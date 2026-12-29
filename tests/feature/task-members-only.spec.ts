@@ -26,6 +26,7 @@ const INTERN_B = `${tag}인턴B`
 const TOKEN_NAME = `시험 참여자만 ${tag}`
 const ids: Record<string, string> = {}
 let adminToken = ""
+let s1Token = ""
 
 async function loginAs(page: Page, name: string) {
   await hideSurveyBanner(page)
@@ -92,6 +93,10 @@ test.beforeAll(async () => {
   adminToken = `hadd_${randomBytes(24).toString("hex")}`
   const hash = createHash("sha256").update(adminToken).digest("hex")
   await prisma.$executeRaw`INSERT INTO ip.mcp_tokens (user_id, name, token_hash, prefix) VALUES (${lead.id}, ${TOKEN_NAME}, ${hash}, ${adminToken.slice(0, 12)})`
+  // 지시자(사원1) — 참여자로 MCP 에 쓴다
+  s1Token = `hadd_${randomBytes(24).toString("hex")}`
+  const s1Hash = createHash("sha256").update(s1Token).digest("hex")
+  await prisma.$executeRaw`INSERT INTO ip.mcp_tokens (user_id, name, token_hash, prefix) VALUES (${s1.id}, ${TOKEN_NAME}, ${s1Hash}, ${s1Token.slice(0, 12)})`
 })
 
 test.afterAll(async () => {
@@ -172,4 +177,20 @@ test("공개 업무 — 업무방 새 글과 전사방 옛 글이 한 스레드�
   const company = await listIds(page.request, "/api/chat/messages?roomId=default-room&take=100")
   expect(company.ids).toContain(ids.qOld)
   expect(company.ids).not.toContain(ids.qNew)
+})
+
+// 2026-12-28 사고 — MCP post_message(task=「참여자만」 업무)가 업무방이 아니라 전사방에 taskId 없이 올라갔다
+test("MCP post_message — 참여자는 「참여자만」 업무방에 쓰고, 참여자가 아니면 오류만 받고 전사방에도 남지 않는다", async ({ page }) => {
+  const slug = `${tag}-m`.toLowerCase()
+  const mine = `${tag} MCP 참여자 보고`
+  const text = await mcp(page.request, s1Token, "post_message", { task: slug, content: mine })
+  expect(text).toContain("올렸습니다")
+  const rows = await prisma.chatMessage.findMany({ where: { content: { contains: mine } }, select: { roomId: true, taskId: true, threadOnly: true } })
+  expect(rows).toEqual([{ roomId: ids.m, taskId: ids.m, threadOnly: true }])
+
+  // 참여자가 아닌 관리자 — 업무를 못 찾는다는 답만. 어느 방에도 글이 생기지 않는다
+  const theirs = `${tag} MCP 남의 글`
+  const denied = await mcp(page.request, adminToken, "post_message", { task: slug, content: theirs })
+  expect(denied).not.toContain("올렸습니다")
+  expect(await prisma.chatMessage.count({ where: { content: { contains: theirs } } })).toBe(0)
 })

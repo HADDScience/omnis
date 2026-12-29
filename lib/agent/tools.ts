@@ -12,7 +12,8 @@
 //   바로 도는 일(run) — 작업용 컴퓨터. 카드 없이 실행한다(2026-12-14). 읽기만 모드에서는 쓰기처럼 주지 않는다
 //
 // MCP 도구 가운데 열지 않은 것(AGENT_EXCLUDED) — 에이전트가 곧 옴니스라 다시 부를 까닭이 없거나, 셸 클라이언트용이다.
-import { prisma } from "@/lib/db"
+import { prisma, prismaAll } from "@/lib/db"
+import { taskVisibleWhere } from "@/lib/task-visibility"
 import { getIpAccess } from "@/lib/ip-data"
 import { retrieveHybrid, type EmbeddingSource } from "@/lib/embeddings"
 import { checkSearchTypes, processBeforeSearch, TYPES_PROP } from "@/lib/objects/search"
@@ -374,10 +375,11 @@ export async function buildPreview(name: string, args: Record<string, unknown>, 
     // fallthrough — 업무방 글
     case "update_task":
     case "update_checklist": {
-      const found = await findTask(s(args.task), { includeArchived: name === "update_task" && args.archived === false })
+      // 참여자는 「참여자만」 업무도 고르고 쓴다 — 실행(runTool)과 같은 범위로 찾는다
+      const found = await findTask(s(args.task), { includeArchived: name === "update_task" && args.archived === false, viewer: ctx.userId })
       if ("error" in found) return { title: "업무 고치기", target: s(args.task) || "(업무 없음)", changes: [], risk: "", problem: found.error }
-      const t = await prisma.task.findUniqueOrThrow({
-        where: { id: found.id },
+      const t = await prismaAll.task.findFirstOrThrow({
+        where: { id: found.id, AND: [taskVisibleWhere(ctx.userId)] },
         include: {
           project: { select: { name: true } },
           product: { select: { name: true } },
@@ -556,7 +558,7 @@ async function buildMorePreview(name: string, args: Record<string, unknown>, ctx
         ? await prisma.notification.findFirst({ where: { id: s(args.notification), userId: ctx.userId }, select: { title: true, content: true, resolvedAt: true } })
         : null
       if (!n && !s(args.notification) && s(args.task)) {
-        const found = await findTask(s(args.task))
+        const found = await findTask(s(args.task), { viewer: ctx.userId })
         if (!("error" in found)) {
           n = await prisma.notification.findFirst({
             where: { userId: ctx.userId, entityId: found.id, resolvedAt: null, actionType: response === "accept" ? "accept_task" : "confirm_done" },

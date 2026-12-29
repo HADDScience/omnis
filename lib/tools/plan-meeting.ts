@@ -100,7 +100,7 @@ export const planCreateMeetingNote: Planner = async (args, caller: Caller) => {
   if (str(args.task)) {
     if (access.kind !== "COMPANY") return blocked(T, title, "업무 스레드는 전사방에만 있습니다 — task 를 빼거나 room 을 비우세요")
     const { findTask } = await import("@/lib/omnis-mcp")
-    const t = await findTask(str(args.task))
+    const t = await findTask(str(args.task), { viewer: caller.userId })
     if ("error" in t) return blocked(T, title, t.error)
     taskId = t.id
   }
