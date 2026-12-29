@@ -4,6 +4,7 @@ import { visibleBody } from "@/lib/attachment-text"
 import { useRoomListNudge } from "@/hooks/use-room-list-nudge"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { useRouter } from "next/navigation"
+import Link from "next/link"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Badge } from "@/components/ui/badge"
 import { HugeiconsIcon } from "@hugeicons/react"
@@ -55,6 +56,8 @@ interface Message {
   /** 지운 글은 자리만 남는다 */
   deletedAt?: string | null
   replyTo?: { id: string; authorName: string; content: string } | null
+  /** 상위 업무 스레드에 섞인 하위 업무 글 — 어느 업무 글인지(lib/task-thread-scope.ts). 이 업무 글이면 없다 */
+  thread?: { id: string; name: string; slug: string } | null
 }
 
 /** 카톡에서 옮겼지만 첨부 실물이 없는 글 — 지운 글은 자리만 남아 칸을 그리지 않는다 */
@@ -134,13 +137,15 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
   const slug = refs.tasks.find((t) => t.id === taskId)?.slug
   const systemMessages = messages.filter(
     (m) =>
-      m.kind === "TASK_REBUILT" ||
+      !m.thread &&
+      (m.kind === "TASK_REBUILT" ||
       m.kind === "TASK_DONE" ||
       m.kind === "TASK_DONE_PENDING" ||
-      m.kind === "TASK_CREATED"
+      m.kind === "TASK_CREATED")
   )
-  // 재구성 결과도 스레드에 사건 줄로 남긴다 — 응답 뒤에 끝나므로 끝났다는 표시가 스레드에 있어야 한다
-  const threadMessages = messages
+  // 재구성 결과도 스레드에 사건 줄로 남긴다 — 응답 뒤에 끝나므로 끝났다는 표시가 스레드에 있어야 한다.
+  // 하위 업무는 사람 글만 섞는다 — 하위의 생성 · 재구성 · 완료 줄은 그 업무 스레드에 남는다
+  const threadMessages = messages.filter((m) => !m.thread || eventKindOf(m) === null)
   // 연달아 보낸 사진 글은 한 덩어리 격자로(lib/photo-album.ts) — 채팅방과 같다
   const rows = layoutMessages(mergeAlbumRuns(threadMessages, currentUserId).map((m) => ({ ...m, isEvent: eventKindOf(m) !== null })))
   const router = useRouter()
@@ -212,7 +217,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
   const [mountedAt] = useState(() => Date.now())
 
   // 답장 · 고치기 · 지우기 (2026-09-16). 고치는 중인 글은 한 번에 하나다.
-  const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string; content: string } | null>(null)
+  const [replyTarget, setReplyTarget] = useState<{ id: string; authorName: string; content: string; taskId?: string } | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   // 폰 — 줄을 길게 누르면 그 줄의 메뉴(답장 · 수정 · 삭제)를 붙잡아 연다
   const longPress = useLongPressMenu()
@@ -309,6 +314,18 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
     return () => clearTimeout(t)
   }, [threadMessages.length])
 
+  // 하위 업무 글 표시 — 묶음 첫 줄이거나 앞 줄과 업무가 바뀔 때만 단다(같은 업무 글이 이어지면 한 번만)
+  const threadTags = new Map<string, NonNullable<Message["thread"]>>()
+  let lastThread: string | null | undefined
+  for (const row of rows) {
+    if (row.type === "day") {
+      lastThread = undefined
+      continue
+    }
+    const m = row.message
+    if (m.thread && (row.groupStart || lastThread !== m.thread.id)) threadTags.set(row.key, m.thread)
+    lastThread = m.isEvent ? undefined : (m.thread?.id ?? null)
+  }
   return (
     <div className="flex h-full min-h-0 flex-col">
       <Tabs defaultValue="thread" className="flex h-full flex-col">
@@ -343,6 +360,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                 if (row.type === "day") return <DayDivider key={row.key} label={row.label} />
                 const m = row.message
                 const kind = eventKindOf(m)
+                const threadTag = threadTags.get(row.key)
                 if (kind) {
                   const fresh = new Date(m.createdAt).getTime() > mountedAt
                   return (
@@ -393,6 +411,17 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                           <MessageTime iso={m.createdAt} />
                           {m.editedAt && !m.deletedAt && <EditedMark createdAt={m.createdAt} editedAt={m.editedAt} />}
                         </div>
+                      )}
+                      {threadTag && (
+                        <Link
+                          href={`/tasks/${threadTag.id}`}
+                          data-thread-task={threadTag.id}
+                          title={threadTag.name}
+                          className="mb-0.5 inline-flex max-w-full items-center rounded-full border border-primary/15 bg-primary/8 px-2 py-px text-[11px] font-medium text-primary/90 backdrop-blur-sm transition-colors hover:bg-primary/15 in-data-[messenger]:px-2.5 in-data-[messenger]:py-0.5 in-data-[messenger]:text-[13px]"
+                        >
+                          <span className="mr-0.5 opacity-60">#</span>
+                          <span className="truncate">{threadTag.name}</span>
+                        </Link>
                       )}
                       {m.replyTo && (
                         <div
@@ -461,7 +490,8 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                           title="답장"
                           onClick={() => {
                             longPress.closeMenu()
-                            setReplyTarget({ id: m.id, authorName: m.author.name, content: m.content.slice(0, 80) })
+                            // 하위 업무 글에 답하면 그 업무에 저장한다
+                            setReplyTarget({ id: m.id, authorName: m.author.name, content: m.content.slice(0, 80), taskId: m.thread?.id })
                           }}
                           className="rounded p-1 text-muted-foreground in-data-[messenger]:p-2 in-data-[messenger]:[&_svg]:size-[18px] hover:bg-muted"
                         >

@@ -30,11 +30,11 @@ interface ThreadComposerProps extends Partial<ThreadRefs> {
   onPending?: (key: number, content: string | null) => void
   /** 서버가 AI 재구성을 응답 뒤로 미뤘다 — 이 메시지의 재구성이 끝날 때까지 목록에 「갱신 중」 */
   onQueued?: (messageId: string) => void
-  /** 답장 대상 — 목록에서 고른 글. 보내면 비운다 */
-  replyTo?: { id: string; authorName: string; content: string } | null
+  /** 답장 대상 — 목록에서 고른 글. 보내면 비운다. taskId 는 상위 스레드에 섞인 하위 업무 글일 때 — 답장은 그 업무에 저장한다 */
+  replyTo?: { id: string; authorName: string; content: string; taskId?: string } | null
   onClearReply?: () => void
   /** 보내지 못했다 — 답장 대상을 되돌린다 */
-  onRestoreReply?: (reply: { id: string; authorName: string; content: string }) => void
+  onRestoreReply?: (reply: { id: string; authorName: string; content: string; taskId?: string }) => void
   /** 메신저 업무방 키(task:) — loading 입력창에 쓴 글을 이어받는다(lib/chat-entry.ts) */
   handoffKey?: string
 }
@@ -143,7 +143,8 @@ export function ThreadComposer({
       const res = await fetch(apiUrl("/api/chat/messages"), {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ roomId, content, taskId, fileIds, replyToId: reply?.id }),
+        // 하위 업무 글에 단 답장은 그 업무로 — 상위 스레드에는 하위 글로 섞여 다시 보인다(lib/task-thread-scope.ts)
+        body: JSON.stringify({ roomId, content, taskId: reply?.taskId ?? taskId, fileIds, replyToId: reply?.id }),
       })
       if (res.status === 401) throw new SessionExpired()
       if (!res.ok) {
@@ -152,7 +153,8 @@ export function ThreadComposer({
         throw new Error(err?.error ?? "전송 실패")
       }
       const saved = (await res.json().catch(() => null)) as { id?: string; _rebuild?: string | null } | null
-      if (saved?.id && saved._rebuild === "queued") onQueued?.(saved.id)
+      // 「갱신 중」 줄은 이 업무의 재구성만 기다린다 — 하위 업무에 단 답장의 재구성은 그 업무 카드 몫이다
+      if (saved?.id && saved._rebuild === "queued" && !reply?.taskId) onQueued?.(saved.id)
       if (onSent) onSent()
       else router.refresh()
     } catch (e) {

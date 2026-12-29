@@ -41,7 +41,9 @@ test("전사방 서버 첫 화면 · 방 서랍도 threadOnly 를 뺀다(2026-12
 
 test("전사방 화면 읽기 — 목록 · 폴링 · 검색 · 미리보기 · 안 읽음이 threadOnly 를 뺀다", () => {
   const route = src("app/api/chat/messages/route.ts")
-  assert.equal((route.match(/roomViewWhere\(taskId\)/g) ?? []).length, 4, "around · at · 목록 · 바뀐 글")
+  // 범위는 한 번 만든다(업무 스레드면 하위 업무까지 — lib/task-thread-scope.ts) — 업무가 아닌 방은 roomViewWhere(taskId) 그대로
+  assert.match(route, /const view = thread \? \{ \.\.\.roomViewWhere\(taskId\), \.\.\.threadTaskWhere\(thread\.ids\) \} : roomViewWhere\(taskId\)/)
+  assert.equal((route.match(/\.\.\.view\b/g) ?? []).length, 4, "around · at · 목록 · 바뀐 글")
   assert.doesNotMatch(route, /\.\.\.\(taskId \? \{ taskId \} : \{\}\)/)
   const search = src("app/api/chat/search/route.ts")
   assert.match(search, /\.\.\.roomViewWhere\(taskId\)/)
