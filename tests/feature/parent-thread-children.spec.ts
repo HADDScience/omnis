@@ -188,8 +188,8 @@ test.describe("화면 — 하위 글 표시 · 답장 @tasks @chat", () => {
     await box.press("Enter")
     await expect.poll(async () => (await prisma.chatMessage.findFirst({ where: { content: own }, select: { taskId: true } }))?.taskId, { timeout: 30_000 }).toBe(ids.r)
 
-    // 표시를 누르면 그 업무로
-    await chip.click()
+    // 표시를 누르면 그 업무로 — 답장으로 C 표시가 하나 더 생겼으니 C1 줄의 것을 누른다
+    await log.locator(`[data-message-id="${ids.C1}"] [data-thread-task="${ids.c}"]`).click()
     await page.waitForURL(`**/tasks/${ids.c}`, { timeout: 30_000 })
   })
 
@@ -216,8 +216,9 @@ test.describe("화면 — 하위 글 표시 · 답장 @tasks @chat", () => {
     const tab = panel.getByRole("button", { name: /이 업무/ }).or(panel.getByRole("tab", { name: /이 업무/ }))
     if (await tab.count()) await tab.first().click()
     const log = panel.getByRole("log", { name: "업무 스레드" })
-    await expect(log.getByText(text("C1"))).toBeVisible({ timeout: 30_000 })
-    await expect(log.locator(`[data-thread-task="${ids.c}"]`)).toBeVisible()
+    // 앞 시험의 답장이 C1 을 인용한다 — 본문만 정확히
+    await expect(log.getByText(text("C1"), { exact: true })).toBeVisible({ timeout: 30_000 })
+    await expect(log.locator(`[data-message-id="${ids.C1}"] [data-thread-task="${ids.c}"]`)).toBeVisible()
     await expect(log.getByText(text("HG1"))).toHaveCount(0)
   })
 })
