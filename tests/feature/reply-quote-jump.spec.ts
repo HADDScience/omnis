@@ -68,6 +68,12 @@ for (const [name, use] of [
       // 한 번에 불러오는 30건의 두 쪽 밖으로 밀어낸다 — 방을 연 뒤 맨 위에 닿아 한 쪽을 더 불러와도 원글은 아직 밖이다
       for (let i = 0; i < 70; i++) await post(page, COMPANY, `${w} 사이 글 ${i}`)
       const reply = await post(page, COMPANY, `${w} 답장`, original)
+      // 폴링은 최근 10초 글을 겹쳐 받는다(POLL_OVERLAP_MS) — 빠른 CI 에서는 위 글이 모두 10초 안에 생겨 원글까지 딸려 온다(2026-12-30).
+      // 여기서는 원글이 불러온 범위 밖에 있어야 하므로 폴링에 새 글이 없다고 답한다
+      await page.route(
+        (url) => url.pathname.endsWith("/api/chat/messages") && url.searchParams.get("roomId") === COMPANY && url.searchParams.get("changes") === "1",
+        (route) => route.fulfill({ json: { messages: [], changed: [], checkedAt: new Date().toISOString() } })
+      )
       const quote = await openRoom(page, COMPANY, reply)
       let around = 0
       page.on("request", (r) => {
