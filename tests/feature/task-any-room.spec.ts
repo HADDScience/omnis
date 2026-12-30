@@ -27,7 +27,10 @@ const roomIds = async (page: Page, roomId: string, taskId?: string) => {
   return (Array.isArray(data) ? data : data.messages).map((m) => m.id)
 }
 
+// 만든 업무는 보관해 둔다 — 남기면 뒤에 도는 시험의 관계도가 길어져 맨 위 업무가 도구 막대에 깔린다
+const MADE = ["ZQ 단톡 지시 ", "ZQ 사람방 ", "ZQ 전사방 지시 ", "ZQ 끼어들기 ", "ZQ 참여자만 ", "ZQ 근거 ", "ZQ MCP 방 ", "ZQ 폰 단톡 "]
 test.afterAll(async () => {
+  await prisma?.task.updateMany({ where: { OR: MADE.map((name) => ({ name: { startsWith: name } })) }, data: { archived: true } })
   await prisma?.$disconnect()
 })
 
