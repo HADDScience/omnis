@@ -3,6 +3,8 @@
  * 서버(lib/room-drawer-server.ts · /api/chat/drawer)와 화면(components/messenger/room-drawer.tsx)이 같은 답을 쓴다.
  */
 
+import { trimUrlTail } from "./url-tail"
+
 export type DrawerTab = "photos" | "files" | "links" | "members" | "settings"
 export type DrawerPeriod = "week" | "month" | "all"
 /** 종류 필터 — 사진 탭은 photo · gif, 파일 탭은 나머지 */
@@ -197,12 +199,11 @@ export function missingListText(roomName: string, missing: MissingItem[]): strin
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`]+/gi
 
-/** 글 본문의 링크 — 끝의 문장부호 · 닫는 괄호(여는 괄호가 없으면)를 뗀다. 같은 글 안 중복은 한 번 */
+/** 글 본문의 링크 — 끝에 붙은 문장부호 · 괄호 · 조사를 뗀다(lib/url-tail.ts). 같은 글 안 중복은 한 번 */
 export function extractLinks(content: string): string[] {
   const out: string[] = []
   for (const m of content.matchAll(URL_RE)) {
-    let url = m[0].replace(/[.,;:!?。、」』）]+$/u, "")
-    while (url.endsWith(")") && (url.match(/\(/g)?.length ?? 0) < (url.match(/\)/g)?.length ?? 0)) url = url.slice(0, -1)
+    const url = trimUrlTail(m[0])
     try {
       new URL(url)
     } catch {
