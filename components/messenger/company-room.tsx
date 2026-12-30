@@ -91,7 +91,7 @@ export function CompanyRoom({
           onSlashTaskCommand={(raw) => setTaskModalRaw(raw)}
         />
       </div>
-      <TaskCmdModal open={taskModalRaw !== null} rawCommand={taskModalRaw ?? ""} onClose={() => setTaskModalRaw(null)} />
+      <TaskCmdModal roomId={roomId} open={taskModalRaw !== null} rawCommand={taskModalRaw ?? ""} onClose={() => setTaskModalRaw(null)} />
     </div>
   )
 }

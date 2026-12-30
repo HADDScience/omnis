@@ -333,11 +333,12 @@ export async function buildPreview(name: string, args: Record<string, unknown>, 
       if (list(args.checklist).length) changes.push({ label: "체크리스트", before: null, after: list(args.checklist).map((c) => `· ${c}`).join("\n") })
       if (s(args.instruction)) changes.push({ label: "지시 원문", before: null, after: clip(s(args.instruction)) })
       if (s(args.visibility) === "members") changes.push({ label: "공개 범위", before: null, after: "참여자만(지시자 · 담당자만 봅니다)" })
+      if (s(args.room)) changes.push({ label: "지시 글을 올릴 방", before: null, after: s(args.room) })
       return {
         title: "새 업무 만들기",
         target: s(args.name) || "(이름 없음)",
         changes,
-        risk: "업무가 생기고 담당자에게 수락 알림이 갑니다. 업무방에 지시 원문과 업무 카드가 내 이름으로 올라갑니다.",
+        risk: `업무가 생기고 담당자에게 수락 알림이 갑니다. ${s(args.room) ? "그 방" : "업무방"}에 지시 원문과 업무 카드가 내 이름으로 올라갑니다.`,
         ...(list(args.assignees).length === 0 ? { problem: "담당자가 없습니다" } : {}),
       }
     }

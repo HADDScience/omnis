@@ -18,13 +18,12 @@ test("업무에 쓰는 길은 모두 threadOnly 를 켠다 — 화면 업무방 
   assert.match(route, /threadOnly: !!taskRef/)
   assert.match(route, /roomId: targetRoomId/)
   const mcp = src("lib/omnis-mcp.ts")
-  // create_task 의 지시 원문 · 카드 둘, post_message(task) 하나
-  assert.equal((mcp.match(/threadOnly: true/g) ?? []).length, 3, "MCP create_task 원문 · 카드 · post_message")
-  assert.equal((src("app/api/tasks/route.ts").match(/threadOnly: true/g) ?? []).length, 2, "POST /api/tasks 원문 · 카드")
+  assert.equal((mcp.match(/threadOnly: true/g) ?? []).length, 1, "MCP post_message(task)")
   assert.match(src("lib/meeting-notes.ts"), /roomId: taskId \?\? roomId, content, taskId, fileIds, pushText, threadOnly: !!taskId/)
-  // 업무 만들기 · MCP 는 업무방에 저장한다
-  assert.match(src("app/api/tasks/route.ts"), /const roomId = task\.id/)
-  assert.match(mcp, /const roomId = task\.id/)
+  // 업무 만들기(화면 · MCP)는 lib/task-origin.ts 한 곳 — 지시한 방이 없으면 업무방에 저장하고, 업무방에 올린 글에만 threadOnly 를 켠다
+  const origin = src("lib/task-origin.ts")
+  assert.match(origin, /const roomId = room\?\.id \?\? task\.id/)
+  assert.match(origin, /threadOnly: to === task\.id/)
   assert.match(mcp, /roomId: taskId \?\? "default-room"/)
   assert.match(src("app/api/chat/messages/[messageId]/route.ts"), /threadOnly: message\.threadOnly/)
   const post = src("lib/chat-post.ts")

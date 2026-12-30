@@ -104,7 +104,8 @@ export function internMessageWhere(userId: string, scope: InternScope): Prisma.C
     OR: [
       { room: { kind: { in: [...ROOM_KINDS_WITH_MEMBERS] }, members: { some: { userId } } } },
       { roomId: { in: [...scope.grantedRoomIds] } },
-      { taskId: { in: [...scope.taskIds] } },
+      // 업무 스레드(전사방 · 업무방)만 — 단톡방 · 1:1 에서 업무에 이은 글은 그 방 참여자만 읽는다(직원의 visibleMessageWhere 와 같다)
+      { taskId: { in: [...scope.taskIds] }, room: { kind: { in: ["COMPANY", "TASK"] } } },
     ],
   }
 }

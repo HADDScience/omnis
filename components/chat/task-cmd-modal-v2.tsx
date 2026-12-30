@@ -44,6 +44,10 @@ interface TaskCmdModalV2Props {
   open: boolean
   rawCommand: string
   onClose: () => void
+  /** 지시한 방 — 지시 글과 카드가 이 방에 올라간다. 업무 탭처럼 방이 없으면 업무방 */
+  roomId?: string
+  /** 그 방 참여자 — 담당자 칩에서 먼저 보인다 */
+  memberIds?: string[]
 }
 
 interface UserOption {
@@ -105,7 +109,7 @@ const PRIORITY_LABEL: Record<z.infer<typeof PrioritySchema>, string> = {
 /** /api/ai/structure-task · /api/ai/revise-task-draft 응답. 두 경로가 같은 모양을 돌려준다. */
 type AiDraftResponse = TaskAiDraft & { _fallback?: boolean; message?: string }
 
-export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Props) {
+export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }: TaskCmdModalV2Props) {
   const router = useRouter()
   const parsed = useMemo(() => parseSlashTask(rawCommand), [rawCommand])
 
@@ -437,8 +441,9 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
           instruction: values.background,
           checklist: values.checklist.filter((c) => c.trim() !== ""),
           rawCommand,
-          // 규칙: #전체 게시는 v0 잔재로 폐기. 항상 채팅에 게시 (postToChat=true) — 업무방에 저장된다
+          // 규칙: #전체 게시는 v0 잔재로 폐기. 항상 채팅에 게시 (postToChat=true) — 지시한 방, 방이 없으면 업무방
           postToChat: true,
+          roomId,
           visibility: membersOnly ? "MEMBERS" : "PUBLIC",
         }),
       })
@@ -446,7 +451,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
 
       // 서버가 실제로 만든 것만 알린다 — 같은 이름이 이미 있으면 새로 만들지 않고 이어붙인다.
       const created = (await res.json().catch(() => null)) as
-        | { _created?: { product?: { name: string; reused: boolean } | null; project?: { name: string; reused: boolean } | null } }
+        | { _postedIn?: "origin" | "task" | null; _created?: { product?: { name: string; reused: boolean } | null; project?: { name: string; reused: boolean } | null } }
         | null
       const madeNew = [
         created?._created?.project?.reused === false && "프로젝트",
@@ -462,6 +467,8 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
       } else {
         toast.success("업무 생성 완료")
       }
+      // 「참여자만」 업무는 다른 사람이 있는 방에 올리지 않는다(lib/task-origin.ts) — 방에 카드가 없는 까닭을 알린다
+      if (roomId && created?._postedIn === "task") toast.info("참여자만 보는 업무라 업무방에 올렸습니다")
       close()
       router.refresh()
     } catch {
@@ -546,7 +553,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
                   [0, 1, 2, 3].map((i) => (
                     <span key={i} aria-hidden className="h-11 w-24 animate-pulse rounded-full border border-input bg-muted/60" />
                   ))
-                ) : users.map((u) => {
+                ) : roomFirst(users, memberIds).map((u) => {
                   const on = ownerIds.includes(u.id)
                   return (
                     <button
@@ -957,6 +964,12 @@ export function TaskCmdModalV2({ open, rawCommand, onClose }: TaskCmdModalV2Prop
       </DialogContent>
     </Dialog>
   )
+}
+
+/** 이 방 참여자를 앞으로 — 나머지 차례는 그대로 */
+function roomFirst(users: UserOption[], memberIds?: string[]): UserOption[] {
+  if (!memberIds?.length) return users
+  return [...users.filter((u) => memberIds.includes(u.id)), ...users.filter((u) => !memberIds.includes(u.id))]
 }
 
 /** AI 가 채우는 동안 칸을 옅게 두고 손대지 못하게 한다 — 채워지면 ai-fill-glow 로 어디가 바뀌었는지 보인다 */

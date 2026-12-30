@@ -71,8 +71,9 @@ interface ChatPanelProps {
   /** 단축키(⌘⇧F)를 누를 때마다 오른다 — 검색칸을 다시 고른다 */
   searchFocus?: number
   /**
-   * 사람끼리 방(1:1 · 단톡) — @ 후보는 그 방 참여자만, `/` 명령 · # 업무 · 첨부는 끈다.
-   * 이 방 글은 업무에 붙지 않고(서버가 업무 연결을 하지 않는다) 파일 목록은 방을 가리지 않아서다
+   * 사람끼리 방(1:1 · 단톡) — @ 후보는 그 방 참여자만, # 업무 · 파일 후보는 끈다.
+   * 이 방 글은 업무에 붙지 않고(서버가 업무 연결을 하지 않는다) 파일 목록은 방을 가리지 않아서다.
+   * `/업무` · 「업무 지시」 는 onSlashTaskCommand 를 준 방에서만 켠다(2026-12-30)
    */
   people?: { members: User[] }
   /** 메신저 방 키 — loading 입력창에 쓴 글을 이어받는다(lib/chat-entry.ts). 오른쪽 패널은 비운다 */
@@ -522,6 +523,30 @@ export function ChatPanel({
       .then(setUploadedFiles)
       .catch(() => {})
   }, [peopleMembers])
+
+  // 사람끼리 방의 「업무 지시」 폼 — 참여자는 바로 보이고, 방 밖 사람과 관련 업무는 폼을 열 때 받는다
+  const [formExtra, setFormExtra] = useState<{ users: User[]; tasks: typeof NO_TASKS } | null>(null)
+  const [formLoading, setFormLoading] = useState(false)
+  const loadFormExtra = useCallback(async () => {
+    setFormLoading(true)
+    const list = <T,>(url: string) => fetch(apiUrl(url)).then((r) => (r.ok ? (r.json() as Promise<T[]>) : [])).catch(() => [] as T[])
+    const [everyone, openTasks] = await Promise.all([list<User>("/api/users"), list<(typeof NO_TASKS)[number]>("/api/tasks")])
+    setFormExtra({ users: everyone, tasks: openTasks })
+    setFormLoading(false)
+  }, [])
+  const taskForm = useMemo(() => {
+    if (!peopleMembers) return undefined
+    // @ 후보에 끼운 옴니스는 담당이 될 수 없다
+    const members = peopleMembers.filter((m) => m.id !== "omnis")
+    const ids = new Set(members.map((m) => m.id))
+    return {
+      users: [...members, ...(formExtra?.users ?? []).filter((u) => !ids.has(u.id))],
+      tasks: formExtra?.tasks ?? NO_TASKS,
+      memberIds: [...ids],
+      loading: formLoading,
+      onOpen: () => void loadFormExtra(),
+    }
+  }, [peopleMembers, formExtra, formLoading, loadFormExtra])
 
   function fetchTasks() {
     fetch(apiUrl("/api/tasks"))
@@ -1169,7 +1194,8 @@ export function ChatPanel({
             users={users}
             tasks={NO_TASKS}
             files={NO_FILES}
-            commands={false}
+            commands={!!onSlashTaskCommand}
+            taskForm={taskForm}
             taskMentions={false}
             placeholder="메시지 입력...  @ 사람"
             handoffKey={handoffKey}

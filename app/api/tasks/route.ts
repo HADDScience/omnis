@@ -1,5 +1,6 @@
 import { randomBytes } from "crypto"
 import { ensureTaskRoom } from "@/lib/task-room"
+import { loadTaskOrigin, postTaskInstruction } from "@/lib/task-origin"
 import { NextRequest, NextResponse } from "next/server"
 import { prisma, prismaAll } from "@/lib/db"
 import { taskVisibleWhere } from "@/lib/task-visibility"
@@ -123,6 +124,8 @@ interface CreateTaskBody {
   checklist?: string[]
   rawCommand?: string
   postToChat?: boolean
+  /** 지시한 방 — 지시 글과 카드가 이 방에 올라간다. 없으면 업무방(lib/task-origin.ts) */
+  roomId?: string
   instruction?: string
   /**
    * 신규 제품·프로젝트 초안. 예전에는 클라이언트가 /api/products → /api/projects → /api/tasks
@@ -133,6 +136,19 @@ interface CreateTaskBody {
   newProject?: { name?: string; purpose?: string; goal?: string }
   /** 상위 업무. 주면 하위 업무가 되고, 프로젝트를 따로 주지 않으면 상위의 프로젝트를 따른다 */
   parentTaskId?: string | null
+}
+
+/** 원문 묶음에서 공개 방 글만 남긴다. 어느 글인지 모르는 줄은 함께 온 messageIds 가 모두 공개일 때만 둔다 */
+async function publicSourceMessages(source: Prisma.InputJsonValue | undefined, messageIds: string[] | undefined): Promise<Prisma.InputJsonValue | undefined> {
+  if (!Array.isArray(source) || source.length === 0) return undefined
+  const rows = source as { id?: unknown }[]
+  const idOf = (x: { id?: unknown } | null) => (x && typeof x.id === "string" ? x.id : null)
+  const given = Array.isArray(messageIds) ? messageIds : []
+  const ids = [...new Set([...given, ...rows.map(idOf).filter((v): v is string => !!v)])]
+  const open = new Set((await prisma.chatMessage.findMany({ where: { id: { in: ids }, ...PUBLIC_MESSAGE_WHERE }, select: { id: true } })).map((m) => m.id))
+  const allOpen = given.length > 0 && given.every((id) => open.has(id))
+  const kept = rows.filter((x) => { const id = idOf(x); return id ? open.has(id) : allOpen })
+  return kept.length ? (kept as Prisma.InputJsonValue) : undefined
 }
 
 export async function POST(req: NextRequest) {
@@ -156,6 +172,9 @@ export async function POST(req: NextRequest) {
     body.messageIds = undefined
     body.postToChat = false
   }
+  // 지시한 방 — 부른 사람이 읽을 수 있는 방만. 업무를 만들기 전에 본다
+  const origin = body.postToChat && body.roomId ? await loadTaskOrigin(String(body.roomId), session.user.id) : null
+  if (body.postToChat && body.roomId && !origin) return apiError(404, "방을 찾을 수 없습니다")
   const parentTaskId = typeof body.parentTaskId === "string" && body.parentTaskId ? body.parentTaskId : null
   let parentProjectId: string | null = null
   // 인턴은 범위 안 업무의 하위로만 만든다 — 상위 없이 만들면 범위 밖 뿌리가 생긴다(lib/task-tree.ts)
@@ -174,9 +193,10 @@ export async function POST(req: NextRequest) {
     background,
     productId,
     priority,
-    sourceMessages,
     messageIds,
   } = body
+  // 카드에 실리는 원문(sourceMessages)도 공개 글만 — 단톡방 · 1:1 의 말이 방 밖 사람이 보는 카드로 새지 않게
+  const sourceMessages = await publicSourceMessages(body.sourceMessages, messageIds)
   let { checklists, projectId } = body
   const { ownerIds, ownerNames, projectName, deadlineLabel, checklist, rawCommand, postToChat, instruction, newProduct, newProject } = body
   // 공개 범위 — 「참여자만」(MEMBERS)은 카드 · 업무방 대화 · 첨부를 지시자 · 담당자만 본다(lib/task-visibility.ts). 만들 때만 정한다
@@ -292,7 +312,7 @@ export async function POST(req: NextRequest) {
           parentTaskId,
           priority: priority || "NORMAL",
           background: background || instruction || null,
-          sourceMessages: sourceMessages ?? undefined,
+          sourceMessages,
           deadline: deadline || null,
           status: "TODO",
           checklists: checklists?.length
@@ -367,38 +387,17 @@ export async function POST(req: NextRequest) {
   // 업무방(TASK, id = 업무 id)과 참여자(지시 · 담당)를 만든다 — 업무 글은 이 방에 저장한다(lib/task-room.ts, 2026-12-28)
   await ensureTaskRoom(task.id)
 
-  // TaskCmdModal의 postToChat=true → 두 메시지(원본 /업무 + 생성 카드) 게시 — 업무방에 저장한다(전사방에 남지 않는다)
-  if (postToChat && rawCommand) {
-    const roomId = task.id
-    const raw = await prisma.chatMessage.create({
-      data: {
-        roomId,
-        authorId: session.user.id,
-        content: rawCommand,
-        taskId: task.id,
-        kind: "NORMAL",
-        // 업무를 만든 글은 업무방 글이다 — 전사방 화면에서 뺀다(업무방 입력창과 같은 규칙, ChatMessage.threadOnly)
-        threadOnly: true,
-      },
-    })
-    const card = await prisma.chatMessage.create({
-      data: {
-        roomId,
-        authorId: session.user.id,
-        content: `__TASK_CREATED__:${task.id}`,
-        taskId: task.id,
-        kind: "TASK_CREATED",
-        threadOnly: true,
-      },
-    })
-    // 멘션 추출
-    const { persistMentions } = await import("@/lib/mentions")
-    await persistMentions(raw.id, rawCommand).catch(() => {})
-    await persistMentions(card.id, `#${task.slug}`).catch(() => {})
-    // 수집 입구 — 업무 지시 원문도 채팅 글이다
-    const { queueCollect } = await import("@/lib/objects/collect")
-    queueCollect(raw.id)
-  }
+  // TaskCmdModal의 postToChat=true → 지시 글과 카드를 올린다. 지시한 방이 있으면 그 방, 없으면 업무방(lib/task-origin.ts)
+  const postedIn =
+    postToChat && rawCommand
+      ? await postTaskInstruction({
+          task: { id: task.id, slug: task.slug, visibility },
+          author: { id: instructorId, name: instructorName ?? "" },
+          assigneeIds,
+          text: rawCommand,
+          origin,
+        })
+      : null
 
   await syncEmbeddingsSafe("TASK", task.id, session.user.id)
   await writeActivity({
@@ -412,7 +411,7 @@ export async function POST(req: NextRequest) {
   // 클라이언트가 "신규 프로젝트 생성" 대신 "기존 프로젝트에 연결"이라고
   // 정확히 알릴 수 있도록 무엇을 새로 만들고 무엇을 재사용했는지 함께 돌려준다.
   return NextResponse.json(
-    { ...task, _created: { product: createdProduct, project: createdProject } },
+    { ...task, _created: { product: createdProduct, project: createdProject }, _postedIn: postedIn },
     { status: 201 }
   )
 }
