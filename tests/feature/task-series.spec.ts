@@ -55,7 +55,10 @@ async function passDays(seriesId: string, days: number) {
 }
 const daysUntil = (ymd: string) => Math.round((Date.parse(ymd) - Date.parse(seoulToday())) / 86400_000)
 
+// 만든 업무는 보관해 둔다 — 남기면 뒤에 도는 시험의 관계도가 길어져 맨 위 업무가 도구 막대에 깔린다
+const MADE = ["ZQ 칼럼 초안 ", "ZQ 크론 반복 ", "ZQ 끊김 ", "ZQ 비활성 ", "ZQ 거부 ", "ZQ MCP 반복 ", "ZQ 폰 칼럼 "]
 test.afterAll(async () => {
+  await prisma?.task.updateMany({ where: { OR: MADE.map((name) => ({ name: { startsWith: name } })) }, data: { archived: true } })
   await prisma?.$disconnect()
 })
 
