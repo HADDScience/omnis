@@ -6,6 +6,9 @@ interface TaskCmdModalProps {
   open: boolean
   rawCommand: string
   onClose: () => void
+  /** 지시한 방과 그 참여자 — 지시 글 · 카드가 이 방에 올라간다(lib/task-origin.ts) */
+  roomId?: string
+  memberIds?: string[]
 }
 
 /**

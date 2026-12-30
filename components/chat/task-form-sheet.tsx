@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 // CRM 의 「한 번에 하나씩 묻는 칸」 — 가져다 쓰기만 한다(맞춤 화면 경로는 고치지 않는다)
@@ -31,12 +32,18 @@ export function TaskFormSheet({
   onOpenChange,
   users,
   tasks,
+  memberIds,
+  loadingUsers,
   initialWhat,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   users: { id: string; name: string }[]
+  /** 이 방 참여자 — 주면 담당 고르기에서 먼저 보인다. 전사방은 비운다 */
+  memberIds?: string[]
+  /** 방 밖 사람을 받는 중 — 참여자는 이미 보인다 */
+  loadingUsers?: boolean
   tasks: TaskOption[]
   /** 입력창에 쓰던 글 — 「무엇을」 의 처음 값 */
   initialWhat: string
@@ -45,7 +52,7 @@ export function TaskFormSheet({
 }) {
   return (
     <StepSheet open={open} onOpenChange={onOpenChange} title="업무 지시" marker="data-task-sheet">
-      {({ phone }) => <TaskForm users={users} tasks={tasks} initialWhat={initialWhat} autoFocus={!phone} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />}
+      {({ phone }) => <TaskForm users={users} tasks={tasks} memberIds={memberIds} loadingUsers={loadingUsers} initialWhat={initialWhat} autoFocus={!phone} onSubmit={onSubmit} onDone={() => onOpenChange(false)} />}
     </StepSheet>
   )
 }
@@ -53,12 +60,16 @@ export function TaskFormSheet({
 function TaskForm({
   users,
   tasks,
+  memberIds,
+  loadingUsers,
   initialWhat,
   autoFocus,
   onSubmit,
   onDone,
 }: {
   users: { id: string; name: string }[]
+  memberIds?: string[]
+  loadingUsers?: boolean
   tasks: TaskOption[]
   initialWhat: string
   autoFocus: boolean
@@ -113,6 +124,20 @@ function TaskForm({
     const pool = q ? tasks.filter((t) => t.name.toLowerCase().includes(q) || t.slug.toLowerCase().includes(q)) : tasks
     return [...pool].sort((a, b) => Number(a.status === "DONE") - Number(b.status === "DONE")).slice(0, 8)
   }, [tasks, taskQuery])
+  // 담당 — 이 방 참여자를 먼저, 방 밖 사람은 그 아래
+  const inRoom = memberIds ? users.filter((u) => memberIds.includes(u.id)) : users
+  const outside = memberIds ? users.filter((u) => !memberIds.includes(u.id)) : []
+  const person = (u: { id: string; name: string }) => (
+    <Pill
+      key={u.id}
+      small
+      data-task-person={u.name}
+      pressed={owners.includes(u.id)}
+      onClick={() => setOwners((s) => (s.includes(u.id) ? s.filter((x) => x !== u.id) : [...s, u.id]))}
+    >
+      {u.name}
+    </Pill>
+  )
   const relatedName = related ? (tasks.find((t) => t.slug === related)?.name ?? related) : ""
 
   const deadlineText = !deadline ? "건너뜀" : "word" in deadline ? deadline.word : deadline.date
@@ -150,19 +175,18 @@ function TaskForm({
         {reached(2) && !expanded(2) && <Folded n={2} label="② 누구에게 맡길까요?" text={summary[2]} onOpen={() => setEditing(2)} />}
         <Step show={expanded(2)} autoFocus={autoFocus} label="② 누구에게 맡길까요?">
           <div data-task-step="2" className="flex flex-col gap-2">
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="담당">
-              {users.map((u) => (
-                <Pill
-                  key={u.id}
-                  small
-                  data-task-person={u.name}
-                  pressed={owners.includes(u.id)}
-                  onClick={() => setOwners((s) => (s.includes(u.id) ? s.filter((x) => x !== u.id) : [...s, u.id]))}
-                >
-                  {u.name}
-                </Pill>
-              ))}
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label={memberIds ? "담당 — 이 방" : "담당"}>
+              {inRoom.map(person)}
             </div>
+            {memberIds && (outside.length > 0 || loadingUsers) && (
+              <div className="flex flex-col gap-1.5 border-t pt-2">
+                <span className="text-[12px] text-muted-foreground">방 밖</span>
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="담당 — 방 밖" aria-busy={loadingUsers}>
+                  {outside.map(person)}
+                  {loadingUsers && [0, 1, 2].map((i) => <Skeleton key={i} className="h-7 w-16 rounded-full" />)}
+                </div>
+              </div>
+            )}
             <NextButton disabled={!valid[2]} onClick={() => finish(2)} />
           </div>
         </Step>

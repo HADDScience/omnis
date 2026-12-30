@@ -97,7 +97,14 @@ export default async function TaskDetailPage({ params }: Props) {
     childrenOf(taskId),
   ])
   // 인턴 — 범위 밖 글을 인용한 답장은 인용을 뺀다(lib/access/where.ts)
-  const threadMessages = await scrubReplies(rawMessages, userId)
+  // 단톡방 · 1:1 에서 지시한 업무는 그 방과 업무방에 카드가 하나씩 있다(lib/task-origin.ts) — 업무마다 하나만 보인다
+  const carded = new Set<string>()
+  const threadMessages = (await scrubReplies(rawMessages, userId)).filter((m) => {
+    if (m.kind !== "TASK_CREATED" || !m.taskId) return true
+    if (carded.has(m.taskId)) return false
+    carded.add(m.taskId)
+    return true
+  })
   const feedbackMessages = threadMessages.filter((m) => m.taskId === taskId)
 
   if (!task) notFound()

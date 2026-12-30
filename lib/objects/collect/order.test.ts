@@ -24,9 +24,9 @@ test("수집 입구 — 사람이 쓰는 채팅 글 길에 queueCollect 가 있�
   const people = src("lib/chat-people.ts")
   const pbody = people.slice(people.indexOf("export async function postPeopleMessage"))
   assert.match(pbody, /queueCollect\(message\.id\)/)
-  // 업무 만들기 — 지시 원문 글
-  assert.match(src("app/api/tasks/route.ts"), /queueCollect\(raw\.id\)/)
-  assert.match(src("lib/omnis-mcp.ts"), /queueCollect\(raw\.id\)/)
+  // 업무 만들기 — 지시 원문 글. 화면 · MCP 가 같은 함수로 올린다
+  assert.match(src("lib/task-origin.ts"), /queueCollect\(raw\.id\)/)
+  for (const p of ["app/api/tasks/route.ts", "lib/omnis-mcp.ts"]) assert.match(src(p), /await postTaskInstruction\(/)
   // 옴니스에게 묻는 글(옴니스 1:1 — 원천 밖이라 거르기에서 빠지지만 입구는 같다)
   for (const p of ["app/api/agent/rooms/route.ts", "app/api/agent/rooms/[roomId]/route.ts"]) assert.match(src(p), /collectAfterPost\(r\.question\.id\)/)
 })

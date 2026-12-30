@@ -43,6 +43,11 @@ interface MessageInputProps {
   users?: { id: string; name: string }[]
   /** `/업무` 명령과 「업무 지시」 메뉴. 업무 스레드처럼 명령을 받을 곳이 없으면 끈다. */
   commands?: boolean
+  /**
+   * 「업무 지시」 폼이 쓰는 사람 · 업무 — 사람끼리 방은 @ 후보(참여자)와 폼의 후보(참여자 먼저, 방 밖 사람도)가 다르다.
+   * 폼을 열 때 onOpen 으로 받는다. 없으면 users · tasks 를 그대로 쓴다
+   */
+  taskForm?: { users: { id: string; name: string }[]; tasks: { id: string; name: string; slug: string; status?: string }[]; memberIds: string[]; loading: boolean; onOpen: () => void }
   /** 파일 업로드 · NAS 연결 · 붙여넣기 · 끌어 놓기 */
   attachments?: boolean
   /** + 메뉴의 「업무 언급(#)」. 사람끼리 방은 업무 목록을 받지 않아 끈다 */
@@ -97,6 +102,7 @@ export function MessageInput({
   files = NO_FILES,
   users = NO_USERS,
   commands = true,
+  taskForm: taskFormData,
   attachments = true,
   taskMentions = true,
   placeholder = "메시지 입력...  / 명령 · @ 사람 · # 업무",
@@ -283,6 +289,7 @@ export function MessageInput({
   /** + 메뉴: 업무 지시 — "/업무 "를 문장 맨 앞에 붙인다. */
   function openTaskForm() {
     openTrigger(null)
+    taskFormData?.onOpen()
     setTaskForm((f) => ({ open: true, seq: f.seq + 1, what: whatFromDraft(content), source: content.trim() }))
   }
 
@@ -471,7 +478,7 @@ export function MessageInput({
     />
     {meetingOn && meetingNote && (
       <MeetingNoteSheet
-        key={meeting.seq}
+        key={`meeting-${meeting.seq}`}
         open={meetingOpen}
         onOpenChange={setMeetingOpen}
         target={{
@@ -489,11 +496,13 @@ export function MessageInput({
     )}
     {commands && (
       <TaskFormSheet
-        key={taskForm.seq}
+        key={`task-${taskForm.seq}`}
         open={taskForm.open}
         onOpenChange={(open) => setTaskForm((f) => ({ ...f, open }))}
-        users={users}
-        tasks={tasks}
+        users={taskFormData?.users ?? users}
+        tasks={taskFormData?.tasks ?? tasks}
+        memberIds={taskFormData?.memberIds}
+        loadingUsers={taskFormData?.loading}
         initialWhat={taskForm.what}
         onSubmit={async (raw) => {
           // 입력창에서 보낸 것과 같은 길 — 방이 /업무 를 받아 업무 등록 창을 연다(chat-panel onSlashTaskCommand)

@@ -78,7 +78,7 @@ interface Message {
     status?: string
     priority?: string
     deadline?: string | null
-    owner?: { id: string; name: string } | null
+    assignees?: { user: { id: string; name: string } }[]
     _count?: { checklists: number }
   } | null
   files?: FileInfo[]
@@ -1212,6 +1212,7 @@ function TaskCreatedCard({
   const statusLabel = task?.status ? TASK_STATUS_LABELS[task.status] ?? task.status : null
   const deadlineLabel = task?.deadline ? format(new Date(task.deadline), "M월 d일") : null
   const checklistCount = task?._count?.checklists ?? 0
+  const owners = (task?.assignees ?? []).map((a) => a.user.name).join(", ")
 
   return (
     <div className="flex flex-col items-center gap-1 py-1">
@@ -1252,9 +1253,9 @@ function TaskCreatedCard({
           )}
         </div>
 
-        {(task?.owner || deadlineLabel || checklistCount > 0) && (
+        {(owners || deadlineLabel || checklistCount > 0) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[10.5px] text-muted-foreground in-data-[messenger]:text-[13px]">
-            {task?.owner && <span>담당 {task.owner.name}</span>}
+            {owners && <span>담당 {owners}</span>}
             {deadlineLabel && <span>마감 {deadlineLabel}</span>}
             {checklistCount > 0 && <span>체크리스트 {checklistCount}개</span>}
           </div>

@@ -15,7 +15,7 @@
 import { amountText, rowProductLabel } from "@/lib/crm-gel"
 import { ACTIVE_MEMBER_WHERE, isActiveMember } from "@/lib/active-members"
 import { NOT_EXTERNAL_WHERE } from "@/lib/external-speaker"
-import { visibleMessageWhere } from "@/lib/chat-rooms"
+import { COMPANY_ROOM_ID, visibleMessageWhere } from "@/lib/chat-rooms"
 import { listTasksWhere } from "@/lib/task-unassigned"
 import { ancestorsOf, breadcrumbFor, childrenOf, internMoveError, setParent } from "@/lib/task-tree"
 import { internFileWhere as internTaskFileWhere, internMessageWhere as internTaskMessageWhere } from "@/lib/access/principal"
@@ -40,7 +40,7 @@ import { migrateContent } from "@/lib/omnis-types"
 import { askOmnis, buildCrmOverview, SOURCE_LABEL } from "@/lib/omnis-ask"
 import { postChatMessage } from "@/lib/chat-post"
 import { ensureTaskRoom } from "@/lib/task-room"
-import { queueCollect } from "@/lib/objects/collect"
+import { loadTaskOrigin, postTaskInstruction, type TaskOrigin } from "@/lib/task-origin"
 import {
   listWeeklyReports,
   updateWeeklyReport,
@@ -72,6 +72,7 @@ import {
 } from "@/lib/chat-room-pick"
 import {
   loadPeopleRoom,
+  openSelfRoom,
   startPeopleRoom,
   postPeopleMessage,
 } from "@/lib/chat-people"
@@ -82,7 +83,6 @@ import { ATTACH_MAX_MB } from "@/lib/large-upload/rules"
 import type { Prisma } from "@/generated/prisma/client"
 import { createNotification } from "@/lib/notifications"
 import { getIpAccess, type IpMembership } from "@/lib/ip-data"
-import { persistMentions } from "@/lib/mentions"
 import { TOOL_POLICY, legacyDescription } from "@/lib/tools/registry"
 import { quoteTotals, QUOTE_STATUS_LABEL } from "@/lib/crm"
 import {
@@ -643,7 +643,7 @@ export const OMNIS_TOOLS = [
       "새 업무를 만든다. 지시자는 사용자 본인, 담당자는 1명 이상 필수(정식 이름 — list_members 로 확인).",
       "같은 일이 이미 있는지 list_tasks 로 먼저 본다. 프로젝트는 있는 것에만 붙인다(list_projects) — 없으면 비워 두면 '기타' 가 아니라 프로젝트 없음이다.",
       "마감은 대화에 명시된 날짜만 넣는다. 지어낸 마감은 화면에 잘못된 '지연' 으로 뜬다.",
-      "만들면 담당자에게 수락 알림이 가고 채팅에 지시 원문과 카드가 올라간다.",
+      "만들면 담당자에게 수락 알림이 가고 채팅에 지시 원문과 카드가 올라간다. room 을 주면 그 방에만, 안 주면 업무방에 올라간다.",
     ].join(" "),
     inputSchema: {
       type: "object",
@@ -660,6 +660,11 @@ export const OMNIS_TOOLS = [
         instruction: {
           type: "string",
           description: "사용자가 한 지시 원문. 채팅에 그대로 올라간다.",
+        },
+        room: {
+          type: "string",
+          description:
+            "지시 원문과 카드를 올릴 방 — 이름 일부나 방 ID(list_rooms), 「전사방」, 「나와의 대화」. 사용자가 방을 말했을 때만. 내가 참여자인 방만 되고, 담당자가 그 방에 없어도 된다(업무 알림과 업무방으로 받는다)",
         },
         visibility: {
           type: "string",
@@ -2970,6 +2975,26 @@ export async function runTool(
       if (caller.intern && !str(args.parent))
         return { error: "상위 업무(parent)를 골라야 합니다 — 맡은 업무의 하위로만 만들 수 있습니다." }
 
+      // 지시한 방 — 업무를 만들기 전에 찾는다. 안 주면 업무방에 올린다
+      let origin: TaskOrigin | null = null
+      if (str(args.room)) {
+        // 인턴이 만든 업무는 원문 · 카드를 올리지 않는다(화면과 같다)
+        if (caller.intern) return { error: "방(room)은 고를 수 없습니다." }
+        const target = pickPostTarget(await readableRooms(caller.userId), str(args.room), caller.userId)
+        const bad = roomPickError(str(args.room), target)
+        if (bad) return bad
+        const roomId =
+          target.kind === "company"
+            ? COMPANY_ROOM_ID
+            : target.kind === "room"
+              ? target.room.id
+              : target.kind === "self"
+                ? (target.room?.id ?? (await openSelfRoom({ id: caller.userId })).roomId)
+                : ""
+        origin = await loadTaskOrigin(roomId, caller.userId)
+        if (!origin) return { error: `「${str(args.room)}」 방에 쓸 수 없습니다.` }
+      }
+
       // 상위 업무 — 인턴은 범위 안 업무만 고른다. project 를 안 주면 상위의 프로젝트를 따른다
       let parentTaskId: string | null = null
       let parentProjectId: string | null = null
@@ -3104,39 +3129,21 @@ export async function runTool(
           text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}`,
         }
       }
-      // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다. 업무방에 저장한다(전사방에 남지 않는다)
-      const roomId = task.id
+      // 채팅에 지시 원문과 카드를 올린다 — 채팅이 기록의 원본이다. 방을 줬으면 그 방, 아니면 업무방(lib/task-origin.ts)
       const instruction =
         str(args.instruction) || `${task.name} — 담당 ${names.join(", ")}`
-      const raw = await prisma.chatMessage.create({
-        data: {
-          roomId,
-          authorId: caller.userId,
-          content: instruction,
-          taskId: task.id,
-          kind: "NORMAL",
-          // 업무를 만든 글은 업무방 글이다 — 전사방 화면에서 뺀다(화면 업무방 입력창 · POST /api/tasks 와 같은 규칙)
-          threadOnly: true,
-        },
+      const postedIn = await postTaskInstruction({
+        task: { id: task.id, slug: task.slug, visibility },
+        author: { id: caller.userId, name: caller.name },
+        assigneeIds,
+        text: instruction,
+        origin,
       })
-      const card = await prisma.chatMessage.create({
-        data: {
-          roomId,
-          authorId: caller.userId,
-          content: `__TASK_CREATED__:${task.id}`,
-          taskId: task.id,
-          kind: "TASK_CREATED",
-          threadOnly: true,
-        },
-      })
-      await persistMentions(raw.id, instruction).catch(() => {})
-      await persistMentions(card.id, `#${task.slug}`).catch(() => {})
-      // 수집 입구 — 업무 지시 원문도 채팅 글이다
-      queueCollect(raw.id)
+      const where = origin ? (postedIn === "origin" ? `\n지시 글과 카드: 「${origin.name}」` : "\n지시 글과 카드: 업무방(「참여자만」 업무라 그 방에는 올리지 않았습니다)") : ""
       await syncEmbeddingsSafe("TASK", task.id, caller.userId)
 
       return {
-        text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}`,
+        text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}${where}`,
       }
     }
 

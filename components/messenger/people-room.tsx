@@ -20,6 +20,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { ChatPanel } from "@/components/chat/chat-panel"
+import { TaskCmdModal } from "@/components/chat/task-cmd-modal"
+import { useCurrentUser } from "@/components/layout/current-user"
 import { AuthorAvatar } from "@/components/chat/message-parts"
 import { apiUrl } from "@/lib/base-path"
 import { PEOPLE_ROOM_NAME_MAX } from "@/lib/chat-people-rules"
@@ -36,7 +38,7 @@ type Messages = ComponentProps<typeof ChatPanel>["initialMessages"]
 
 /**
  * 사람끼리 방 — 1:1 · 단톡방. 대화 칸은 전사방과 같은 ChatPanel(폴링 · 검색 · 답장 · 고치기)을 쓰고,
- * @ 후보를 참여자로 좁히고 업무 명령 · 첨부를 끈다(people). 옴니스는 이 방에 없다.
+ * @ 후보를 참여자로 좁힌다(people). 「업무 지시」 · `/업무` 는 전사방과 같다 — 지시 글과 카드는 이 방에만 올라간다(lib/task-origin.ts).
  * 단톡방은 머리의 이름이나 참여자 버튼에서 초대 · 이름 바꾸기 · 나가기. 1:1 에는 그 버튼이 없다.
  */
 export function PeopleRoom({
@@ -62,6 +64,9 @@ export function PeopleRoom({
   const drawer = useRoomDrawer(room.title)
   const [membersOpen, setMembersOpen] = useState(false)
   const group = room.kind === "GROUP"
+  // 인턴은 맡은 업무의 하위로만 업무를 만든다(업무 화면) — 상위를 고를 수 없는 이 길은 열지 않는다
+  const { intern } = useCurrentUser()
+  const [taskModalRaw, setTaskModalRaw] = useState<string | null>(null)
 
   async function refresh() {
     const res = await fetch(apiUrl(`/api/chat/people-rooms/${room.id}`))
@@ -144,8 +149,16 @@ export function PeopleRoom({
           onSearchOpenChange={setSearchOpen}
           people={mentionables}
           handoffKey={`room:${room.id}`}
+          onSlashTaskCommand={intern ? undefined : setTaskModalRaw}
         />
       </div>
+      <TaskCmdModal
+        roomId={room.id}
+        memberIds={room.activeMembers.map((m) => m.id)}
+        open={taskModalRaw !== null}
+        rawCommand={taskModalRaw ?? ""}
+        onClose={() => setTaskModalRaw(null)}
+      />
       {group && (
         <MembersDialog
           open={membersOpen}
