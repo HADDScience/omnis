@@ -474,7 +474,8 @@ export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssi
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={pointerFirst} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+    // id 를 정해 둔다 — 비우면 dnd-kit 이 매기는 번호(DndDescribedBy-n)가 서버와 어긋나 hydration 오류가 난다
+    <DndContext id="tasks-board" sensors={sensors} collisionDetection={pointerFirst} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       {/* 폰·좁은 창: 가로로 넘기면 한 화면에 한 컬럼 반밖에 안 보였다 — 네 상태를 탭으로 한눈에 두고
           고른 컬럼 하나를 꽉 채워 보여 준다 */}
       {/* 넓은 화면은 네 열을 한 줄에(가로 스크롤 없이 나눠 갖는다) — 가로 스크롤 칸이 있으면 열 머리가 위에 붙지 않는다 */}

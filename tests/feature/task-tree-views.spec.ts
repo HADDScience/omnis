@@ -18,7 +18,6 @@ import { login } from "./_setup"
 
 const LOCAL_DB = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "")
 test.skip(!LOCAL_DB, "시험 DB 에 업무를 만든다 — 로컬 DB 에서만")
-test.describe.configure({ mode: "serial" })
 test.setTimeout(120_000)
 
 const shots = process.env.E2E_SHOTS
@@ -72,6 +71,8 @@ async function open(page: Page, user: "팀장" | "사원2" | "사원3", view: "l
   await login(page, user)
   await page.goto(url)
   await expect(page.locator("[data-task-count]")).toBeVisible({ timeout: 30_000 })
+  // 서버는 보드로 그리고 저장한 보기로 바꾼다 — 목록이 뜬 뒤에 본다
+  if (view === "list") await expect(page.getByPlaceholder("업무명 / 담당자 / 제품 검색")).toBeVisible()
 }
 
 const row = (page: Page, k: string) => page.locator(`[data-task-row="${ids[k]}"]`)
@@ -183,7 +184,12 @@ test.describe("목록 @tasks", () => {
     await open(page, "팀장", "list")
     const raw = await (await page.request.get("/tasks?scope=company")).text()
     expect(raw).toContain(ids.HC)
-    expect(raw).not.toContain(ids.H)
+    // 화면으로 넘긴 상위 id 에 없다
+    const parentIds = [...raw.matchAll(/parentId\\*":\\*"([0-9a-f-]{36})/g)].map((m) => m[1])
+    expect(parentIds).toContain(ids.R)
+    expect(parentIds).not.toContain(ids.H)
+    // 응답 전체에도 없다. 개발 서버(next dev)는 디버그용으로 DB 응답 원본을 끼워 넣어 볼 수 없다 — CI 는 프로덕션 빌드다
+    if (!raw.includes("webpack-internal")) expect(raw).not.toContain(ids.H)
     expect(raw).not.toContain(`${nameOf("H")}"`)
     await page.getByPlaceholder("업무명 / 담당자 / 제품 검색").fill(nameOf("HC"))
     await expect(row(page, "HC")).toBeVisible()
