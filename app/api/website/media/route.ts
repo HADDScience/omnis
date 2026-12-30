@@ -1,6 +1,5 @@
 import { NextRequest } from "next/server"
 
-import { assertOwnDraftMedia, DraftError } from "@/lib/column/draft"
 import { PostIdSchema } from "@/lib/schemas/website"
 import { MAX_UPLOAD_BYTES } from "@/lib/storage"
 import { requireWebsiteUser, websiteJson, websiteOptions } from "@/lib/website-auth"
@@ -25,14 +24,6 @@ export async function POST(req: NextRequest) {
 
   const postId = req.headers.get("x-post-id") ?? ""
   if (!PostIdSchema.safeParse(postId).success) return websiteJson({ error: "bad_post_id" }, 400, origin)
-  if (authed.user.isIntern) {
-    try {
-      await assertOwnDraftMedia(postId, authed.user.id)
-    } catch (e) {
-      if (e instanceof DraftError) return websiteJson({ error: e.code, message: e.message }, e.status, origin)
-      throw e
-    }
-  }
 
   const contentType = (req.headers.get("content-type") ?? "").split(";")[0].trim()
   if (!extensionFor(contentType)) return websiteJson({ error: "unsupported_type" }, 415, origin)

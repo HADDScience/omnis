@@ -124,21 +124,16 @@ audience 격리, 만료, 1회용 강제. `verify-sso-live.ts` 는 배포본이 �
   임시 비밀번호 안내는 권하기만 하고 막지 않는다(2026-11-06 핫픽스).
 - 인증 기록(`auth.*`)은 `/api/activity` 에 내보내지 않는다.
 
-## 인턴의 SSO — 홈페이지 칼럼만 (2026-12-30)
+## 인턴의 SSO — 홈페이지 관리만 (2026-12-30)
 
 인턴은 홈페이지 관리(`website-admin*`)로만 넘어간다. 허브 등 다른 앱은 `/sso/authorize` 가 403 으로 끝내고,
 `redeem` · `verify` 도 같은 규칙(`ssoAccountAllowed`)으로 다시 본다. 끝나는 날(`accessUntil`)이 지나면 남은 세션도 끊긴다.
 
-`/api/website/*` 는 `requireWebsiteUser` 가 인턴을 기본 거부하고, `lib/access/intern-policy.ts` 의
-`INTERN_WEBSITE_API` 에 적힌 경로 · 메서드만 연다. 새 라우트는 표에 넣기 전까지 닫힌다.
+그 안에서는 **직원과 똑같이 쓴다** — 통계 · 콘텐츠 · 번역 · 사진 · 칼럼. 칼럼 승인 · 수정 요청은 직원과 같이 검토자만 한다.
 
-| 인턴에게 열림 | 닫힘 |
-|---|---|
-| 키워드 보기 · 수집 · 예약 · 예약 풀기 | 키워드 버리기 · 되살리기 · 근거 빼기 |
-| 초안 목록 · 보기 · 만들기, 본인 초안 고치기 · 버리기 | 남의 초안 고치기 · 버리기, 검토 요청 · 승인 · 게시 |
-| 본인이 고치고 있는 초안의 사진 올리기 | 그 밖의 기사 id 로 사진 올리기, 글 쓰기 · 고치기 · 삭제 · 고정 · 순서, 통계, 번역 |
-
-시험: `lib/website-auth.test.ts`(라우트 전부를 찾아 실제 핸들러를 부른다), `lib/access/intern-policy.test.ts`.
+여는 길은 `lib/access/intern-policy.ts` 의 `INTERN_WEBSITE_API` 에 적는다. `requireWebsiteUser` 를 부르는 새 라우트는
+표에 적기 전까지 인턴에게 403 이고, `lib/website-auth.test.ts` 의 「인턴 = 직원」 이 실패해 알려 준다.
+문의 · 채용 지원서 접수는 SSO 가 아니라 공유 비밀로 열리는 길이라 이 표와 무관하다.
 
 ## 인턴 화면 막기 (2026-12-14)
 

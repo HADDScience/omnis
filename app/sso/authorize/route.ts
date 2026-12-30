@@ -60,9 +60,9 @@ export async function GET(req: NextRequest) {
   }
 
   const session = await auth()
-  // 인턴은 홈페이지 관리(칼럼) 말고 다른 사내 앱으로 넘기지 않는다 — 로그인으로 돌려보내면 다시 이리 와서 돈다
+  // 인턴은 홈페이지 관리 말고 다른 사내 앱으로 넘기지 않는다 — 로그인으로 돌려보내면 다시 이리 와서 돈다
   if ((session?.user as { role?: string } | undefined)?.role === "INTERN" && !internSsoAppAllowed(app.id)) {
-    return fail(403, "이 계정으로는 열 수 없습니다", "인턴 계정은 옴니스 채팅 · 업무와 홈페이지 칼럼만 씁니다.")
+    return fail(403, "이 계정으로는 열 수 없습니다", "인턴 계정은 옴니스 채팅 · 업무와 홈페이지 관리만 씁니다.")
   }
   if (!session?.user?.id) {
     // 로그인 화면으로 보냈다가 이 요청을 그대로 다시 태운다.

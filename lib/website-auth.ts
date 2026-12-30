@@ -11,8 +11,8 @@ import { isAllowedOrigin, resolveApp, ssoEnabled, verifySession } from "@/lib/ss
  * 여기서 서명·audience 에 더해 DB 의 isActive 까지 본다(/api/sso/verify 와 같은 순서) —
  * 퇴사 처리가 토큰 수명을 기다리지 않고 다음 요청에 먹힌다.
  *
- * 인턴은 기본 거부다. lib/access/intern-policy.ts INTERN_WEBSITE_API 에 적힌 경로 · 메서드만 지난다 —
- * 새 라우트가 이 함수를 부르면 인턴에게는 저절로 닫힌다.
+ * 인턴도 직원과 같은 일을 한다. 다만 lib/access/intern-policy.ts INTERN_WEBSITE_API 에 적힌 경로 · 메서드만 지난다 —
+ * 새 라우트가 이 함수를 부르면 표에 적기 전까지 인턴에게는 닫힌다.
  *
  * Origin 은 있을 때만 앱의 오리진과 대조한다. 같은 도메인(haddscience.vercel.app/admin →
  * /omnis/api/…)의 GET 은 브라우저가 Origin 을 붙이지 않는다. 자격은 어차피 토큰이 증명하고
@@ -23,8 +23,6 @@ export interface WebsiteUser {
   id: string
   name: string
   email: string | null
-  /** 인턴 — 칼럼 라우트가 본인 초안인지 한 번 더 본다 */
-  isIntern: boolean
 }
 
 export function websiteCors(origin: string | null): Record<string, string> {
@@ -47,10 +45,6 @@ export function websiteJson(body: unknown, status: number, origin: string | null
 
 export function websiteOptions(req: NextRequest) {
   return new NextResponse(null, { status: 204, headers: websiteCors(req.headers.get("origin")) })
-}
-
-export function internDenied(origin: string | null) {
-  return websiteJson({ error: "intern_not_allowed", message: "인턴 계정으로는 할 수 없습니다" }, 403, origin)
 }
 
 export async function requireWebsiteUser(
@@ -80,8 +74,9 @@ export async function requireWebsiteUser(
   })
   if (!user || !ssoAccountAllowed(app.id, user)) return { error: websiteJson({ error: "account_inactive" }, 403, origin) }
 
-  const isIntern = user.role === "INTERN"
-  if (isIntern && !internWebsiteApiAllowed(req.nextUrl.pathname, req.method)) return { error: internDenied(origin) }
+  if (user.role === "INTERN" && !internWebsiteApiAllowed(req.nextUrl.pathname, req.method)) {
+    return { error: websiteJson({ error: "intern_not_allowed", message: "인턴 계정으로는 할 수 없습니다" }, 403, origin) }
+  }
 
-  return { user: { id: user.id, name: user.name, email: user.email, isIntern } }
+  return { user: { id: user.id, name: user.name, email: user.email } }
 }

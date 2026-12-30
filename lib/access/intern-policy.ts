@@ -84,19 +84,23 @@ export const INTERN_API: readonly Rule[] = [
 ]
 
 /**
- * 홈페이지 관리 API(앞의 /api/website 는 뺀다) 중 인턴에게 여는 것 — 칼럼 초안을 쓰는 데 필요한 것만(2026-12-30 정우창 결정).
+ * 홈페이지 관리 API(앞의 /api/website 는 뺀다) — 인턴도 직원과 똑같이 쓴다(2026-12-30 정우창 결정).
  * 옴니스 쿠키가 아니라 SSO 토큰으로 들어오는 문이라 INTERN_API 와 표를 나눈다. 보는 곳은 lib/website-auth.ts requireWebsiteUser 하나다.
- * 검토 요청 · 승인 · 게시(column/drafts/<id>/<action>)와 글 · 통계 · 번역은 넣지 않는다.
+ * 새 라우트는 여기 적기 전까지 인턴에게 닫히고, lib/website-auth.test.ts 가 직원과 달라졌다고 실패한다 — 열지 닫을지 그때 정한다.
+ * 칼럼 승인 · 수정 요청은 직원과 같이 검토자만 한다(lib/column/draft.ts decide).
  */
 export const INTERN_WEBSITE_API: readonly Rule[] = [
   { path: "column/keywords", methods: ["GET", "POST"] },
-  // 예약 · 예약 풀기만 — internKeywordActionAllowed
   { path: "column/keywords/*", methods: ["POST"] },
   { path: "column/drafts", methods: ["GET", "POST"] },
-  // 고치기 · 버리기는 본인 초안만 — lib/column/draft.ts assertOwnDraft
   { path: "column/drafts/*", methods: ["GET", "PUT", "DELETE"] },
-  // 본인 초안에 넣을 사진만 — lib/column/draft.ts assertOwnDraftMedia
+  { path: "column/drafts/*/*", methods: ["POST"] },
   { path: "media", methods: ["POST"] },
+  { path: "posts/*", methods: ["PUT", "DELETE"] },
+  { path: "posts/*/pin", methods: ["PUT"] },
+  { path: "posts/order", methods: ["PUT"] },
+  { path: "stats", methods: ["GET"] },
+  { path: "translate", methods: ["POST"] },
 ]
 
 /** 인턴이 여는 화면. 업무 상세 · 카드 · NAS 는 화면이 범위를 한 번 더 본다 */
@@ -193,9 +197,6 @@ export function internWebsiteApiAllowed(apiPath: string, method: string): boolea
   if (seg[0] !== "api" || seg[1] !== "website") return false
   return allowedBy(INTERN_WEBSITE_API, seg.slice(2).join("/"), method)
 }
-
-/** 칼럼 키워드 손질 — 인턴은 예약과 예약 풀기만. 버리기 · 되살리기 · 근거 빼기는 모두가 보는 보드를 바꾼다 */
-export const internKeywordActionAllowed = (action: string) => action === "reserve" || action === "release"
 
 /** 홈페이지 관리 앱인가(lib/sso.ts 의 website-admin*) */
 export const isWebsiteAdminApp = (appId: string) => appId === "website-admin" || appId.startsWith("website-admin-")

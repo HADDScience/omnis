@@ -2,7 +2,7 @@ import { NextRequest } from "next/server"
 import { z } from "zod"
 
 import { columnDraftView } from "@/lib/column/board"
-import { assertOwnDraft, DraftError, discardDraft, isReviewer, reviewProblems, updateDraft } from "@/lib/column/draft"
+import { DraftError, discardDraft, isReviewer, reviewProblems, updateDraft } from "@/lib/column/draft"
 import { ImageSuggestionsSchema } from "@/lib/column/image-suggest"
 import { PostBlockSchema } from "@/lib/schemas/website"
 import { requireWebsiteUser, websiteJson, websiteOptions } from "@/lib/website-auth"
@@ -46,7 +46,6 @@ export async function PUT(req: NextRequest, { params }: Props) {
     return websiteJson({ error: "invalid_body", issues: body.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`) }, 400, origin)
   }
   try {
-    if (authed.user.isIntern) await assertOwnDraft(id, authed.user.id)
     const d = await updateDraft(id, body.data)
     return websiteJson({ draft: d, problems: reviewProblems(d) }, 200, origin)
   } catch (e) {
@@ -60,7 +59,6 @@ export async function DELETE(req: NextRequest, { params }: Props) {
   if ("error" in authed) return authed.error
   const { id } = await params
   try {
-    if (authed.user.isIntern) await assertOwnDraft(id, authed.user.id)
     await discardDraft(id)
     return websiteJson({ ok: true }, 200, origin)
   } catch (e) {
