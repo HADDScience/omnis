@@ -2,7 +2,7 @@
 // 폼은 업무를 직접 만들지 않는다. 이 글을 입력창에서 보낸 것과 똑같이 보내, 채팅의 /업무 길(chat-panel → 업무 등록 창
 // TaskCmdModalV2 → POST /api/tasks)을 그대로 탄다. 그래서 폼으로 만든 것과 `/업무 …` 를 직접 쓴 것의 결과가 같다.
 // 글은 /업무 해석(components/chat/slash-command-parser.ts parseSlashTask)이 읽는 모양으로 쓴다:
-//   /업무 @담당 [@담당2 …] <마감>까지 <할 일> [결과물: …] [거래처: …] [#관련업무]
+//   /업무 @담당 [@담당2 …] <마감>까지 [(매주 반복 7회)] <할 일> [결과물: …] [거래처: …] [#관련업무]
 // - 담당: parseSlashTask 는 첫 @ 를 담당으로 읽는다. 둘째부터는 글에 남아 AI 자동완성(ownerHints)이 읽는다 — 직접 쓸 때와 같다
 // - 마감: 낱말(오늘 · 내일 · 이번 주 · 다음 주 · 이번 달) 또는 YYYY-MM-DD. 할 일 앞에 둬서 할 일 속 「내일」 보다 먼저 읽히게 한다
 // - #관련업무: 채팅에서 업무를 가리키는 # 그대로. parseSlashTask 는 첫 # 를 프로젝트 이름으로 읽는다(맞는 프로젝트가 없으면 비운다)
@@ -22,6 +22,8 @@ export interface TaskCommandInput {
   client?: string
   /** 관련 업무 슬러그 — #슬러그 로 붙는다 */
   relatedSlug?: string | null
+  /** 반복 — 「매주 반복 7회」 처럼 사람이 읽는 말. 값은 이 글이 아니라 TaskPlan(lib/task-series.ts)으로 넘어간다 */
+  repeat?: string | null
 }
 
 const one = (s: string) => s.replace(/\s+/g, " ").trim()
@@ -38,6 +40,7 @@ export function composeTaskCommand(input: TaskCommandInput): string {
   const parts = ["/업무", ...input.owners.map(mention).filter((m) => m.length > 1)]
   const due = deadlineToken(input.deadline)
   if (due) parts.push(due)
+  if (input.repeat) parts.push(`(${input.repeat})`)
   parts.push(one(input.what))
   if (input.result && one(input.result)) parts.push(`결과물: ${one(input.result)}`)
   if (input.client && one(input.client)) parts.push(`거래처: ${one(input.client)}`)

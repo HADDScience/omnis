@@ -304,6 +304,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "tasks/[taskId] PATCH": ["update_task"],
   "tasks/[taskId] DELETE": ["update_task"],
   "tasks/[taskId]/start GET": system(UI),
+  "task-series/[seriesId] PATCH": ["update_task_series"],
+  "task-series GET": ["list_task_series"],
   "tasks GET": ["list_tasks"],
   "tasks POST": ["create_task"],
   "ui-metrics/events POST": system(TELEMETRY),

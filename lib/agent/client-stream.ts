@@ -226,6 +226,8 @@ export const TOOL_LABEL: Record<string, string> = {
   read_conversation: "이 대화 앞 글 다시 읽기",
   list_rooms: "내 대화방",
   create_task: "업무 만들기 제안",
+  list_task_series: "반복 업무",
+  update_task_series: "반복 업무 고치기 제안",
   update_task: "업무 고치기 제안",
   update_checklist: "체크리스트 제안",
   post_message: "글 올리기 제안",

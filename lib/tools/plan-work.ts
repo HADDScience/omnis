@@ -17,6 +17,9 @@ import { mergeProjects } from "@/lib/project-merge"
 import { getRoomCollect, setRoomCollect } from "@/lib/room-collect"
 import { collectLabel } from "@/lib/room-collect-rules"
 import { blocked, clip, kstDate, str, type Planner, type WritePlan } from "./planned"
+import { SeriesPatchSchema, type SeriesPatch } from "@/lib/schemas/task-series"
+import { SERIES_FREQ_LABEL } from "@/lib/task-series"
+import { listSeries, updateSeries } from "@/lib/task-series-server"
 import type { WorkReadName, WorkWriteName } from "./defs-work"
 
 const kstTime = (d: Date | string) => new Date(d).toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 16)
@@ -41,6 +44,16 @@ export async function runWorkRead(name: WorkReadName, args: Record<string, unkno
       const logs = await listActivity({ entity: str(args.entity) || undefined, entityId: str(args.entity_id) || undefined, take: Number(args.limit) || 10 })
       if (logs.length === 0) return { text: "활동 기록이 없습니다." }
       return { text: [`활동 ${logs.length}건(최근 것부터)`, ...logs.map((l) => `- ${kstTime(l.createdAt)} · ${l.user?.name ?? "시스템"} · ${l.action} · ${l.title}${l.entityId ? ` · ${l.entity} ${l.entityId}` : ""}`)].join("\n") }
+    }
+    case "list_task_series": {
+      const rows = await listSeries(caller.userId, { includeStopped: args.include_stopped === true })
+      if (rows.length === 0) return { text: "반복 업무가 없습니다." }
+      return {
+        text: rows.map((s) => [
+          `「${s.name}」 ${SERIES_FREQ_LABEL[s.freq]}${s.rotate ? " · 담당 차례로" : ""} · 지시 ${s.instructor.name}${s.stopped ? " · 멈춤" : ""} · 반복 ID ${s.id}`,
+          ...s.rounds.map((r) => `  ${r.seq}. 마감 ${r.dueDate} · ${r.assignees.map((a) => a.name).join(", ") || "담당 없음"}${r.created ? ` · 만듦${r.taskId ? ` (업무 ${r.taskId})` : ""}` : r.skipped ? " · 건너뜀" : ""}`),
+        ].join("\n")).join("\n\n"),
+      }
     }
     case "list_room_files": {
       const ref = str(args.room)
@@ -330,6 +343,47 @@ const planDeleteWeeklyReport: Planner = async (args, caller) => {
   }
 }
 
+/** 반복 업무 — 남은 회차 고치기 · 멈추기. 확인 · 권한은 화면과 같은 updateSeries */
+const planUpdateTaskSeries: Planner = async (args, caller) => {
+  const title = args.stop === true ? "반복 업무 멈추기" : "반복 업무 고치기"
+  const id = str(args.series)
+  const rounds: NonNullable<SeriesPatch["rounds"]> = []
+  for (const raw of Array.isArray(args.rounds) ? (args.rounds as Record<string, unknown>[]) : []) {
+    let assigneeIds: string[] | undefined
+    if (Array.isArray(raw.assignees)) {
+      const found = await usersByName(raw.assignees.map(String))
+      if (found.missing.length) return blocked(title, id, `모르거나 재직 중이 아닌 이름: ${found.missing.join(", ")}`)
+      assigneeIds = found.ids
+    }
+    rounds.push({ seq: Number(raw.seq), ...(str(raw.due) ? { dueDate: str(raw.due) } : {}), ...(assigneeIds ? { assigneeIds } : {}), ...(typeof raw.skip === "boolean" ? { skipped: raw.skip } : {}) })
+  }
+  const parsed = SeriesPatchSchema.safeParse({ ...(args.stop === true ? { stop: true } : {}), ...(rounds.length ? { rounds } : {}) })
+  if (!parsed.success) return blocked(title, id, parsed.error.issues[0]?.message ?? "입력을 읽지 못했습니다")
+  const check = await updateSeries(id, caller.userId, parsed.data, { dryRun: true })
+  if (!check.ok) return blocked(title, id, check.error)
+  const people = new Map((await prisma.user.findMany({ where: { id: { in: rounds.flatMap((r) => r.assigneeIds ?? []) } }, select: { id: true, name: true } })).map((u) => [u.id, u.name]))
+  const left = check.view.rounds.filter((r) => !r.created && !r.skipped).length
+  return {
+    title,
+    target: check.view.name,
+    changes: [
+      ...rounds.map((r) => {
+        const now = check.view.rounds.find((x) => x.seq === r.seq)!
+        const line = (due: string, who: string, skip: boolean) => `${due} · ${who}${skip ? " · 건너뜀" : ""}`
+        const names = now.assignees.map((a) => a.name).join(", ")
+        return { label: `${r.seq}회차`, before: line(now.dueDate, names, now.skipped), after: line(r.dueDate ?? now.dueDate, r.assigneeIds?.map((x) => people.get(x) ?? x).join(", ") ?? names, r.skipped ?? now.skipped) }
+      }),
+      ...(args.stop === true ? [{ label: "반복", before: `남은 회차 ${left}번`, after: "멈춤" }] : []),
+    ],
+    risk: args.stop === true ? "남은 회차는 만들어지지 않습니다. 이미 만든 업무는 그대로 남습니다." : "아직 만들지 않은 회차만 바뀝니다. 차례가 지난 회차는 바로 업무로 만들어지고 담당자에게 알림이 갑니다.",
+    ...(args.stop === true ? { confirmLabel: "멈추기" } : {}),
+    run: async () => {
+      const r = await updateSeries(id, caller.userId, parsed.data)
+      return r.ok ? { ok: true, id, text: args.stop === true ? "반복을 멈췄습니다." : "고쳤습니다." } : { ok: false, error: r.error }
+    },
+  }
+}
+
 export const WORK_PLANNERS: Record<WorkWriteName, Planner> = {
   create_project: planCreateProject,
   merge_projects: planMergeProjects,
@@ -338,6 +392,7 @@ export const WORK_PLANNERS: Record<WorkWriteName, Planner> = {
   set_notification_prefs: planNotificationPrefs,
   delete_weekly_report: planDeleteWeeklyReport,
   create_meeting_note: planCreateMeetingNote,
+  update_task_series: planUpdateTaskSeries,
 }
 
 export type { WritePlan }

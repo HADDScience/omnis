@@ -7,9 +7,9 @@ import { z } from "zod"
 
 /**
  * 어디서 바꿨나. web·notification 은 사람이 화면에서, mcp 는 사용자 토큰을 쥔 에이전트가,
- * chat-ai·import 는 사람 손 없이 바꾼 것이다. KPI 는 경로별로 따로 센다.
+ * chat-ai·import·series(반복 업무의 회차)는 사람 손 없이 바꾼 것이다. KPI 는 경로별로 따로 센다.
  */
-export const TASK_EVENT_VIA = ["web", "mcp", "chat-ai", "notification", "import"] as const
+export const TASK_EVENT_VIA = ["web", "mcp", "chat-ai", "notification", "import", "series"] as const
 export const TaskEventViaSchema = z.enum(TASK_EVENT_VIA)
 export type TaskEventVia = z.infer<typeof TaskEventViaSchema>
 

@@ -39,6 +39,8 @@ import { parseSlashTask, resolveDeadline } from "./slash-command-parser"
 import { PrioritySchema, type TaskAiDraft } from "@/lib/schemas/task-ai"
 import { matchUserByName } from "@/lib/name-match"
 import { apiUrl } from "@/lib/base-path"
+import { SeriesRounds } from "@/components/tasks/series-rounds"
+import { roundsProblem, SERIES_FREQ_LABEL, type SeriesPlan, type TaskPlan } from "@/lib/task-series"
 
 interface TaskCmdModalV2Props {
   open: boolean
@@ -48,6 +50,8 @@ interface TaskCmdModalV2Props {
   roomId?: string
   /** 그 방 참여자 — 담당자 칩에서 먼저 보인다 */
   memberIds?: string[]
+  /** 「업무 지시」 폼에서 온 여러 담당 · 반복 — `/업무 …` 를 직접 쓴 것에는 없다 */
+  plan?: TaskPlan
 }
 
 interface UserOption {
@@ -109,7 +113,7 @@ const PRIORITY_LABEL: Record<z.infer<typeof PrioritySchema>, string> = {
 /** /api/ai/structure-task · /api/ai/revise-task-draft 응답. 두 경로가 같은 모양을 돌려준다. */
 type AiDraftResponse = TaskAiDraft & { _fallback?: boolean; message?: string }
 
-export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }: TaskCmdModalV2Props) {
+export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds, plan }: TaskCmdModalV2Props) {
   const router = useRouter()
   const parsed = useMemo(() => parseSlashTask(rawCommand), [rawCommand])
 
@@ -130,6 +134,9 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
   const [submitting, setSubmitting] = useState(false)
   // 「참여자만」 — 카드 · 업무방 대화 · 첨부를 지시자 · 담당자만 본다(Task.visibility MEMBERS). 만들 때만 고른다
   const [membersOnly, setMembersOnly] = useState(false)
+  // 반복 — 담당 · 마감은 회차마다 있어 아래 두 칸 대신 회차 목록으로 고친다
+  const [series, setSeries] = useState<SeriesPlan | null>(null)
+  const seriesBad = series ? roundsProblem(series.rounds) : null
   const [glowFields, setGlowFields] = useState<Set<string>>(new Set())
   const glowTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -211,9 +218,11 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
           ? projectList.find((p: ProjectOption) => p.name === parsed.projectName)
           : null
         setMembersOnly(false)
+        setSeries(plan?.series ?? null)
+        const planOwners = (plan?.ownerIds ?? []).filter((id) => (userList as UserOption[]).some((u) => u.id === id))
         reset({
-          name: parsed?.title ?? "",
-          ownerIds: ownerByName ? [ownerByName.id] : [],
+          name: plan?.title || (parsed?.title ?? ""),
+          ownerIds: planOwners.length ? planOwners : ownerByName ? [ownerByName.id] : [],
           projectId: projectByName?.id ?? null,
           productId: projectByName?.product?.id ?? null,
           priority: "NORMAL",
@@ -242,7 +251,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
     return () => {
       cancelled = true
     }
-  }, [open, parsed, reset, flashGlow, rawCommand])
+  }, [open, parsed, plan, reset, flashGlow, rawCommand])
 
   // 담당자가 비어 있으면 모달의 첫 포커스를 담당자에 둔다.
   // 안내 문구도 필수 표시도 아니고, 커서가 이미 그 자리에 있는 것뿐이다.
@@ -276,7 +285,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
         setValue("priority", ai.priority, { shouldDirty: false })
         filled.push("priority")
       }
-      if (may("ownerIds") && ai.ownerHints.length > 0) {
+      if (!series && may("ownerIds") && ai.ownerHints.length > 0) {
         // 존칭("우창님")·약칭("우창")도 흡수해 팀원과 매칭
         // 여러 명을 지목한 지시("인턴들 각자 ~")면 모두 채운다
         const found = (ai.ownerHints as string[])
@@ -315,7 +324,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
           filled.push("productId")
         }
       }
-      if (may("deadline") && ai.deadlineHint) {
+      if (!series && may("deadline") && ai.deadlineHint) {
         // ISO(YYYY-MM-DD)면 그대로, 한국어 상대표현이면 날짜로 변환
         let ymd: string | null = null
         if (/^\d{4}-\d{2}-\d{2}$/.test(ai.deadlineHint)) {
@@ -336,7 +345,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
       flashGlow(filled)
       return filled
     },
-    [dirtyFields, setValue, users, flashGlow]
+    [dirtyFields, setValue, users, flashGlow, series]
   )
 
   async function runAi() {
@@ -444,10 +453,15 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
           // 규칙: #전체 게시는 v0 잔재로 폐기. 항상 채팅에 게시 (postToChat=true) — 지시한 방, 방이 없으면 업무방
           postToChat: true,
           roomId,
+          series: series ?? undefined,
           visibility: membersOnly ? "MEMBERS" : "PUBLIC",
         }),
       })
-      if (!res.ok) throw new Error("업무 생성 실패")
+      if (!res.ok) {
+        const why = (await res.json().catch(() => null)) as { error?: string } | null
+        toast.error(why?.error ?? "업무 생성 실패")
+        return
+      }
 
       // 서버가 실제로 만든 것만 알린다 — 같은 이름이 이미 있으면 새로 만들지 않고 이어붙인다.
       const created = (await res.json().catch(() => null)) as
@@ -533,7 +547,22 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
               실측상 지시의 68%가 담당자 미정으로 흘렀다 — 제목부터 쓰게 하면 담당자는 마지막에 밀리고,
               마지막에 밀린 항목은 비워진 채 제출된다. 첫 동작이 사람 선택이면 미정이 구조적으로 생기지 않는다.
             */}
-            <div className="sm:col-span-2">
+            {series && (
+              <div className="sm:col-span-2" data-task-series-plan>
+                <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">
+                  {SERIES_FREQ_LABEL[series.freq]} 반복 {series.rounds.length}회
+                </span>
+                <SeriesRounds
+                  rounds={series.rounds.map((r, i) => ({ seq: i + 1, ...r }))}
+                  users={roomFirst(users, memberIds)}
+                  single={series.rotate || series.rounds.every((r) => r.assigneeIds.length === 1)}
+                  onChange={(seq, change) => setSeries((s) => s && { ...s, rounds: s.rounds.map((r, i) => (i === seq - 1 ? { ...r, ...change } : r)) })}
+                />
+                {seriesBad && <p role="alert" className="mt-1 text-[11px] text-destructive">{seriesBad}</p>}
+              </div>
+            )}
+
+            <div className={series ? "hidden" : "sm:col-span-2"}>
               <label className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">
                 담당자 <span className="text-destructive">*</span>
               </label>
@@ -602,7 +631,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
               )}
             </div>
 
-            <div>
+            <div className={series ? "hidden" : undefined}>
               <label htmlFor="task-deadline" className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">
                 마감일
               </label>
@@ -946,7 +975,7 @@ export function TaskCmdModalV2({ open, rawCommand, onClose, roomId, memberIds }:
             type="submit"
             form="task-cmd-modal-v2-form"
             size="sm"
-            disabled={submitting}
+            disabled={submitting || !!seriesBad}
             className="gap-1.5"
             onClick={(e) => {
               // 빨간 에러로 막는 대신 비어 있는 첫 자리로 데려간다.

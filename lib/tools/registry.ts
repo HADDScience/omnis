@@ -171,6 +171,9 @@ export const TOOL_POLICY = {
   create_project: PW,
   merge_projects: PW,
   manage_room: PW,
+  // 반복 업무(2026-12-30)
+  list_task_series: R_NO_ASK("내가 지시 · 담당인 반복만 — 질문 경로의 답은 여러 사람이 볼 수 있는 자리에 붙는다"),
+  update_task_series: { ...PW, ask: false, why: "지시한 사람만 고친다 — 질문 경로의 미리보기도 여러 사람이 볼 수 있는 자리에 붙는다" },
   manage_notifications: PW,
   set_notification_prefs: PW,
   delete_weekly_report: PW,

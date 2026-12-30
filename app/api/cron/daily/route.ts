@@ -16,6 +16,7 @@ import { DEFAULT_TENANT, runForTenant } from "@/lib/tenant"
 import { crawlNas } from "@/lib/nas-index"
 import { IS_DEMO } from "@/lib/demo"
 import { importGovgrants } from "@/lib/govgrants-sync"
+import { runTaskSeries } from "@/lib/task-series-server"
 import { collectWatch } from "@/lib/objects/collect/watch"
 
 /**
@@ -63,6 +64,17 @@ export async function GET(req: Request) {
     // 버퍼는 STAGING 에 남아 다음 날 다시 집는다
     console.error("[cron/daily] 방문 옮기기 실패 — 버퍼에 남겨 둔다", e)
     out.visits = { ok: false }
+  }
+
+  try {
+    // 반복 업무 — 앞 회차 마감이 지난 회차를 만든다. 사람이 기다리는 일이라 오래 걸리는 AI 단계보다 먼저 한다.
+    // 두 번 돌아도 회차마다 업무는 하나고, 하루 빠지면 다음 날 밀린 것까지 만든다(lib/task-series-server.ts)
+    const r = await runTaskSeries()
+    console.log(`[cron/daily] 반복 업무 — 만듦 ${r.created} · 못 만듦 ${r.blocked} · 이어서 알림 ${r.resumed} · 실패 ${r.failed}`)
+    out.taskSeries = { ok: r.failed === 0, ...r }
+  } catch (e) {
+    console.error("[cron/daily] 반복 업무 실패", e)
+    out.taskSeries = { ok: false }
   }
 
   // 옴니스 코어 분류(OMNIS_CLASSIFY) — on 이면 아래 옛 하루치 연혁 추출을 대신한다. off · dry 에서는 옛 추출이 그대로 돈다

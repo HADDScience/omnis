@@ -40,6 +40,8 @@ import { migrateContent } from "@/lib/omnis-types"
 import { askOmnis, buildCrmOverview, SOURCE_LABEL } from "@/lib/omnis-ask"
 import { postChatMessage } from "@/lib/chat-post"
 import { ensureTaskRoom } from "@/lib/task-room"
+import { buildRounds, deadlineAt, isYmd, SERIES_FREQ_LABEL, type SeriesPlan } from "@/lib/task-series"
+import { firstRound, saveSeries, seriesProblem } from "@/lib/task-series-server"
 import { loadTaskOrigin, postTaskInstruction, type TaskOrigin } from "@/lib/task-origin"
 import {
   listWeeklyReports,
@@ -681,6 +683,18 @@ export const OMNIS_TOOLS = [
         deadline: {
           type: "string",
           description: "YYYY-MM-DD (KST). 명시된 경우만",
+        },
+        repeat: {
+          type: "object",
+          description:
+            "반복 — 사용자가 매주 · 격주 · 매월로 말했을 때만. deadline 이 첫 마감이고, 업무는 차례가 오면(앞 회차 마감 다음 날) 하나씩 만들어진다. count 나 until 중 하나로 끝을 정한다(끝을 말하지 않았으면 물어본다). 만든 뒤 회차별 담당 · 날짜는 update_task_series",
+          properties: {
+            every: { type: "string", enum: ["week", "2weeks", "month"] },
+            count: { type: "integer", description: "모두 몇 번(최대 60)" },
+            until: { type: "string", description: "마지막 날짜 YYYY-MM-DD(포함)" },
+            rotate: { type: "boolean", description: "true 면 assignees 순서대로 회차마다 한 명씩, 아니면 모두 함께" },
+          },
+          required: ["every"],
         },
         priority: { type: "string", enum: ["LOW", "NORMAL", "HIGH"] },
         project: {
@@ -2951,7 +2965,7 @@ export async function runTool(
 
     case "create_task": {
       const taskName = str(args.name)
-      const names = Array.isArray(args.assignees)
+      let names = Array.isArray(args.assignees)
         ? args.assignees.map(String)
         : []
       if (!taskName) return { error: "name 이 비어 있습니다." }
@@ -2964,7 +2978,8 @@ export async function runTool(
           error:
             "담당자가 1명 이상 필요합니다. list_members 로 정식 이름을 확인하세요.",
         }
-      const { ids: assigneeIds, missing } = await findUsers(names)
+      const { ids: everyoneIds, missing } = await findUsers(names)
+      let assigneeIds = everyoneIds
       if (missing.length)
         return {
           error: `모르거나 재직 중이 아닌 이름: ${missing.join(", ")}. list_members 로 확인하세요.`,
@@ -2993,6 +3008,26 @@ export async function runTool(
                 : ""
         origin = await loadTaskOrigin(roomId, caller.userId)
         if (!origin) return { error: `「${str(args.room)}」 방에 쓸 수 없습니다.` }
+      }
+
+      // 반복 — 화면(POST /api/tasks 의 series)과 같은 확인 · 저장을 지난다
+      let series: SeriesPlan | null = null
+      if (args.repeat && typeof args.repeat === "object") {
+        if (caller.intern) return { error: "반복 업무는 만들 수 없습니다." }
+        const rep = args.repeat as Record<string, unknown>
+        const freq = ({ week: "WEEKLY", "2weeks": "BIWEEKLY", month: "MONTHLY" } as const)[str(rep.every)]
+        if (!freq) return { error: "repeat.every 는 week · 2weeks · month 중 하나입니다." }
+        if (!isYmd(str(args.deadline))) return { error: "반복하려면 첫 마감일(deadline, YYYY-MM-DD)이 있어야 합니다." }
+        const count = Number(rep.count)
+        const until = str(rep.until)
+        if (!(count >= 1) && !isYmd(until)) return { error: "반복의 끝을 count(횟수)나 until(날짜)로 정해야 합니다." }
+        const rotate = rep.rotate === true && assigneeIds.length > 1
+        series = { freq, rotate, rounds: buildRounds({ start: str(args.deadline), freq, end: count >= 1 ? { count } : { until }, owners: assigneeIds, rotate }) }
+        const badSeries = await seriesProblem(series)
+        if (badSeries) return { error: `${badSeries}.` }
+        assigneeIds = firstRound(series).assigneeIds
+        const first = await prisma.user.findMany({ where: { id: { in: assigneeIds } }, select: { name: true } })
+        names = first.map((u) => u.name)
       }
 
       // 상위 업무 — 인턴은 범위 안 업무만 고른다. project 를 안 주면 상위의 프로젝트를 따른다
@@ -3043,9 +3078,11 @@ export async function runTool(
             )
           ).product.id
         : null
-      const deadline = /^\d{4}-\d{2}-\d{2}$/.test(str(args.deadline))
-        ? new Date(`${str(args.deadline)}T23:59:59+09:00`)
-        : null
+      const deadline = series
+        ? deadlineAt(firstRound(series).dueDate)
+        : /^\d{4}-\d{2}-\d{2}$/.test(str(args.deadline))
+          ? new Date(`${str(args.deadline)}T23:59:59+09:00`)
+          : null
       const priority = ["LOW", "NORMAL", "HIGH"].includes(str(args.priority))
         ? (str(args.priority) as "LOW" | "NORMAL" | "HIGH")
         : "NORMAL"
@@ -3069,22 +3106,40 @@ export async function runTool(
         const slug =
           attempt === 0 ? base : `${base}-${randomBytes(3).toString("hex")}`
         try {
-          task = await prisma.task.create({
-            data: {
-              name: taskName.slice(0, 120),
-              slug,
-              instructorId: caller.userId,
-              visibility,
-              projectId,
-              productId,
-              parentTaskId,
-              priority,
-              deadline,
-              background: str(args.background) || null,
-              assignees: { create: assigneeIds.map((userId) => ({ userId })) },
-              checklists: { create: items.map((n) => ({ name: n })) },
-            },
-            select: { id: true, slug: true, name: true },
+          task = await prisma.$transaction(async (tx) => {
+            const made = await tx.task.create({
+              data: {
+                name: taskName.slice(0, 120),
+                slug,
+                instructorId: caller.userId,
+                visibility,
+                projectId,
+                productId,
+                parentTaskId,
+                priority,
+                deadline,
+                background: str(args.background) || null,
+                assignees: { create: assigneeIds.map((userId) => ({ userId })) },
+                checklists: { create: items.map((n) => ({ name: n })) },
+              },
+              select: { id: true, slug: true, name: true },
+            })
+            if (series)
+              await saveSeries(tx, {
+                plan: series,
+                taskId: made.id,
+                name: made.name,
+                instructorId: caller.userId,
+                roomId: origin?.id ?? null,
+                visibility,
+                projectId,
+                productId,
+                parentTaskId,
+                priority,
+                background: str(args.background) || null,
+                checklist: items,
+              })
+            return made
           })
         } catch (e) {
           const code = (e as { code?: string }).code
@@ -3139,11 +3194,12 @@ export async function runTool(
         text: instruction,
         origin,
       })
+      const repeated = series ? `\n${SERIES_FREQ_LABEL[series.freq]} 반복 ${series.rounds.length}회 — 첫 회차를 만들었고 나머지는 차례가 오면 만듭니다. 회차 보기 · 고치기: list_task_series · update_task_series` : ""
       const where = origin ? (postedIn === "origin" ? `\n지시 글과 카드: 「${origin.name}」` : "\n지시 글과 카드: 업무방(「참여자만」 업무라 그 방에는 올리지 않았습니다)") : ""
       await syncEmbeddingsSafe("TASK", task.id, caller.userId)
 
       return {
-        text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}${where}`,
+        text: `만들었습니다: #${task.slug} ${task.name}\n담당 ${names.join(", ")}${deadline ? ` · 마감 ${kst(deadline)}` : ""}${items.length ? `\n체크리스트 ${items.length}개` : ""}${visibility === "MEMBERS" ? "\n공개 범위: 참여자만(지시자 · 담당자만 봅니다)" : ""}${repeated}${where}`,
       }
     }
 

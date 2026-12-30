@@ -46,8 +46,49 @@ export const WORK_TOOLS = [
       required: ["room"],
     },
   },
+  {
+    name: "list_task_series",
+    description: [
+      "반복 업무 목록 — 내가 지시했거나 담당인 회차가 있는 것. 회차마다 마감일 · 담당 · 만들어졌는지 · 건너뜀을 보여 준다.",
+      "고치기 · 멈추기는 update_task_series 에 반복 ID 를 준다.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: { include_stopped: { type: "boolean", description: "멈춘 반복도 본다. 기본 false" } },
+    },
+  },
 
   // ─── 쓰기(계획 → 확인) ───
+  {
+    name: "update_task_series",
+    description: [
+      "반복 업무의 남은 회차(아직 업무로 만들지 않은 것)의 담당 · 마감일 · 건너뛰기를 고치거나 반복을 멈춘다. **지시한 사람만** 된다.",
+      "stop=true 면 남은 회차를 만들지 않는다. 이미 만든 업무는 그대로다. 멈춘 반복은 다시 이을 수 없다.",
+      "두 회차의 담당을 맞바꾸려면 rounds 에 두 회차를 함께 준다. 회차 번호는 list_task_series 로 본다.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        series: { type: "string", description: "반복 ID(list_task_series)" },
+        stop: { type: "boolean", description: "true 면 반복을 멈춘다" },
+        rounds: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              seq: { type: "integer", description: "회차 번호" },
+              due: { type: "string", description: "새 마감일 YYYY-MM-DD" },
+              assignees: { type: "array", items: { type: "string" }, description: "새 담당자 정식 이름들(통째로 바꾼다)" },
+              skip: { type: "boolean", description: "true 건너뛰기 · false 되살리기" },
+            },
+            required: ["seq"],
+          },
+        },
+        confirm: CONFIRM_PROP,
+      },
+      required: ["series"],
+    },
+  },
   {
     name: "create_project",
     description: [
@@ -206,6 +247,6 @@ export const WORK_TOOLS = [
   },
 ] as const
 
-export const WORK_READ_NAMES = ["list_task_products", "list_activity", "list_room_files"] as const
+export const WORK_READ_NAMES = ["list_task_products", "list_activity", "list_room_files", "list_task_series"] as const
 export type WorkReadName = (typeof WORK_READ_NAMES)[number]
 export type WorkWriteName = Exclude<(typeof WORK_TOOLS)[number]["name"], WorkReadName>
