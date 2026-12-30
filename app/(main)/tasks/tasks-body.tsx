@@ -16,6 +16,7 @@ import { instructedOnly, matchesTasksView, tasksHref } from "@/lib/tasks-view"
 import { UnassignedSnackbar } from "./unassigned-snackbar"
 import { withAssignOverrides } from "@/lib/quick-assign"
 import { useListQuickAssign } from "@/components/tasks/list-quick-assign"
+import type { GroupParents } from "@/lib/task-groups"
 
 /** 업무 한 건 + 필터가 보는 값. 「오늘 마감」 은 서버 시계로 미리 잰다 */
 export interface FilterableTask {
@@ -74,6 +75,12 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
     ).map((c) => (c.instructedByMe && c.owners?.some((o) => o.id === currentUserId) ? { ...c, instructedByMe: false } : c))
     return unassignedView ? [...list].sort(byDeadlineFirst) : list
   }, [filtered, unassignedView, quick.overrides, currentUserId])
+  // 묶음의 상위 — 필터에 걸리지 않은 상위도 이름을 단다. 받은 업무 안에서만 찾으므로 볼 수 없는 상위는 없다.
+  // 미배정 보기는 급한 순서가 먼저라 묶지 않는다
+  const parents = useMemo<GroupParents | undefined>(
+    () => (unassignedView ? undefined : new Map(tasks.map(({ card }) => [card.id, { id: card.id, name: card.name, parentId: card.parentId ?? null }]))),
+    [tasks, unassignedView]
+  )
   // 스낵바의 미배정 — 범위 · 필터와 상관없이 받은 업무 전체에서
   const unassigned = useMemo(
     () => withAssignOverrides(tasks.map((t) => t.card).filter((c) => c.unassigned), quick.overrides).filter((c) => c.unassigned).sort(byDeadlineFirst),
@@ -92,6 +99,7 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
         projectName: t.projectName,
         productName: t.productName,
         productColor: t.productColor,
+        parentId: t.parentId ?? null,
         parentPath: t.parentPath ?? null,
         deadline: t.deadline,
         completedAt: t.completedAt ?? null,
@@ -108,11 +116,13 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
     <>
       <TasksViews
         boardTasks={boardTasks}
+        parents={parents}
         members={scoped ? undefined : members}
         onAssign={scoped ? undefined : quick.assign}
         listSlot={
           <TaskRowsView
             tasks={cards}
+            parents={parents}
             members={scoped ? undefined : members}
             onAssign={scoped ? undefined : quick.assign}
             keepOrder={unassignedView}

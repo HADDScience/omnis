@@ -35,6 +35,7 @@ export async function loadTasksOverview(viewerId: string) {
         updatedAt: true,
         instructorId: true,
         productId: true,
+        parentTaskId: true,
         assignees: { select: { user: { select: { id: true, name: true } } } },
         project: {
           select: {

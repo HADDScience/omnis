@@ -242,6 +242,8 @@ test("업무 탭 — 직원과 같은 화면을 범위 안 업무로만 받고, 
   await expect(root.getByRole("link", { name: "프로젝트 정리" })).toHaveCount(0)
   await expect(root.locator('a[href*="assignee="]')).toHaveCount(0)
   // 위계 — 하위 E 카드에 상위 D 가 상세 빵부스러기와 같은 꼴로 보인다
+  // 하위는 상위 D 카드 밑에 접혀 있다(2026-12-30 위계 묶기)
+  await root.locator(`[data-tree-toggle="${ids.d}"]`).click()
   await expect(root.locator("[data-task-path]", { hasText: `${tag} 맡은D` }).first()).toBeVisible()
   expect(bodies.filter((b) => ["a", "b", "x"].some((k) => b.includes(ids[k])))).toEqual([])
 
@@ -260,6 +262,7 @@ test("업무 탭 — 직원과 같은 화면을 범위 안 업무로만 받고, 
   await dialog.getByRole("button", { name: "만들기" }).click()
   await expect(dialog).toBeHidden({ timeout: 15_000 })
   await expect.poll(async () => (await prisma.task.findFirst({ where: { name: `${tag} 화면에서G` }, select: { parentTaskId: true } }))?.parentTaskId, { timeout: 10_000 }).toBe(ids.e)
+  await root.locator(`[data-tree-toggle="${ids.e}"]`).click({ timeout: 15_000 })
   await expect(root.getByText(`${tag} 화면에서G`).first()).toBeVisible({ timeout: 15_000 })
 })
 
