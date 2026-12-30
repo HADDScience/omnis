@@ -182,6 +182,21 @@ export async function generateDraft(keywordId: string, userId: string) {
 
 const EDITABLE: DraftStatus[] = ["draft", "changes_requested"]
 
+/** 인턴은 본인이 만든 초안만 고치고 버린다 */
+export async function assertOwnDraft(id: string, userId: string): Promise<void> {
+  const d = await prisma.columnDraft.findUnique({ where: { id }, select: { createdById: true } })
+  if (!d) throw new DraftError("not_found", "초안을 찾지 못했습니다", 404)
+  if (d.createdById !== userId) throw new DraftError("not_owner", "본인이 만든 초안만 고치거나 버릴 수 있습니다", 403)
+}
+
+/** 인턴이 사진을 올릴 수 있는 기사 id 인가 — 본인 초안이 고칠 수 있는 상태일 때만. 게시된 글 · 남의 초안 폴더에는 못 올린다 */
+export async function assertOwnDraftMedia(postId: string, userId: string): Promise<void> {
+  const d = await prisma.columnDraft.findUnique({ where: { postId }, select: { createdById: true, status: true } })
+  if (!d || d.createdById !== userId || !EDITABLE.includes(d.status as DraftStatus)) {
+    throw new DraftError("not_owner", "본인이 고치고 있는 초안에만 사진을 올릴 수 있습니다", 403)
+  }
+}
+
 /** `imageSuggestions` 를 안 보내면(옛 편집기) 저장된 제안을 그대로 둔다. */
 export async function updateDraft(
   id: string,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 
+import { ssoAccountAllowed } from "@/lib/access/intern-policy"
 import { prisma } from "@/lib/db"
 import {
   consumeGrant,
@@ -62,9 +63,9 @@ export async function POST(req: NextRequest) {
   // (그럴 수는 없지만) 최신 상태가 나가고, 퇴사 처리가 즉시 반영된다.
   const user = await prisma.user.findUnique({
     where: { id: claims.userId },
-    select: { id: true, name: true, email: true, role: true, isActive: true },
+    select: { id: true, name: true, email: true, role: true, isActive: true, accessUntil: true },
   })
-  if (!user || !user.isActive) return json({ error: "account_inactive" }, 403, origin)
+  if (!user || !ssoAccountAllowed(app.id, user)) return json({ error: "account_inactive" }, 403, origin)
 
   const { token, expiresAt } = await issueSession(app, user)
   return json(

@@ -1,8 +1,9 @@
 import { NextRequest } from "next/server"
 import { z } from "zod"
 
+import { internKeywordActionAllowed } from "@/lib/access/intern-policy"
 import { keywordAction } from "@/lib/column/board"
-import { requireWebsiteUser, websiteJson, websiteOptions } from "@/lib/website-auth"
+import { internDenied, requireWebsiteUser, websiteJson, websiteOptions } from "@/lib/website-auth"
 
 /**
  * 키워드 하나에 대한 손질(POST). 누른 사람만 기록한다(2026-10-16 결정 — 로테이션 없음).
@@ -32,6 +33,7 @@ export async function POST(req: NextRequest, { params }: Props) {
   const { id } = await params
   const body = BodySchema.safeParse(await req.json().catch(() => null))
   if (!body.success) return websiteJson({ error: "invalid_body" }, 400, origin)
+  if (authed.user.isIntern && !internKeywordActionAllowed(body.data.action)) return internDenied(origin)
 
   // 규칙은 lib/column/board.ts keywordAction(도구 column_keyword_action 와 같다)
   const r = await keywordAction(id, authed.user.id, body.data)

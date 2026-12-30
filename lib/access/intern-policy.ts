@@ -83,6 +83,22 @@ export const INTERN_API: readonly Rule[] = [
   { path: "workspace-layout" },
 ]
 
+/**
+ * 홈페이지 관리 API(앞의 /api/website 는 뺀다) 중 인턴에게 여는 것 — 칼럼 초안을 쓰는 데 필요한 것만(2026-12-30 정우창 결정).
+ * 옴니스 쿠키가 아니라 SSO 토큰으로 들어오는 문이라 INTERN_API 와 표를 나눈다. 보는 곳은 lib/website-auth.ts requireWebsiteUser 하나다.
+ * 검토 요청 · 승인 · 게시(column/drafts/<id>/<action>)와 글 · 통계 · 번역은 넣지 않는다.
+ */
+export const INTERN_WEBSITE_API: readonly Rule[] = [
+  { path: "column/keywords", methods: ["GET", "POST"] },
+  // 예약 · 예약 풀기만 — internKeywordActionAllowed
+  { path: "column/keywords/*", methods: ["POST"] },
+  { path: "column/drafts", methods: ["GET", "POST"] },
+  // 고치기 · 버리기는 본인 초안만 — lib/column/draft.ts assertOwnDraft
+  { path: "column/drafts/*", methods: ["GET", "PUT", "DELETE"] },
+  // 본인 초안에 넣을 사진만 — lib/column/draft.ts assertOwnDraftMedia
+  { path: "media", methods: ["POST"] },
+]
+
 /** 인턴이 여는 화면. 업무 상세 · 카드 · NAS 는 화면이 범위를 한 번 더 본다 */
 export const INTERN_PAGES: readonly Rule[] = [
   { path: "chat/**" },
@@ -169,6 +185,32 @@ export function internApiAllowed(apiPath: string, method: string): boolean {
   const seg = segments(apiPath)
   if (seg[0] !== "api") return false
   return allowedBy(INTERN_API, seg.slice(1).join("/"), method)
+}
+
+/** /api/website/… 경로 — 인턴에게 열렸나. 표에 없으면 닫힌다(새 라우트도) */
+export function internWebsiteApiAllowed(apiPath: string, method: string): boolean {
+  const seg = segments(apiPath)
+  if (seg[0] !== "api" || seg[1] !== "website") return false
+  return allowedBy(INTERN_WEBSITE_API, seg.slice(2).join("/"), method)
+}
+
+/** 칼럼 키워드 손질 — 인턴은 예약과 예약 풀기만. 버리기 · 되살리기 · 근거 빼기는 모두가 보는 보드를 바꾼다 */
+export const internKeywordActionAllowed = (action: string) => action === "reserve" || action === "release"
+
+/** 홈페이지 관리 앱인가(lib/sso.ts 의 website-admin*) */
+export const isWebsiteAdminApp = (appId: string) => appId === "website-admin" || appId.startsWith("website-admin-")
+
+/** 인턴이 SSO 로 넘어갈 수 있는 사내 앱 — 홈페이지 관리만 */
+export const internSsoAppAllowed = isWebsiteAdminApp
+
+/** 이 계정이 이 앱의 SSO 를 쓸 수 있나 — 비활성 · 끝나는 날 지남 · 인턴에게 닫힌 앱이면 false */
+export function ssoAccountAllowed(
+  appId: string,
+  user: { isActive: boolean; role: string; accessUntil: Date | null } | null,
+  now = new Date()
+): boolean {
+  if (!user || !user.isActive || accessExpired(user.accessUntil, now)) return false
+  return user.role !== "INTERN" || internSsoAppAllowed(appId)
 }
 
 /** 화면 경로 — 인턴에게 열렸나 */
