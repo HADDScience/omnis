@@ -5,15 +5,18 @@ import { test } from "node:test"
 import assert from "node:assert/strict"
 import fs from "node:fs"
 import path from "node:path"
+import { SSO_APPS } from "../sso"
 import {
   accessExpired,
   internAgentToolAllowed,
   internApiAllowed,
   internPageAllowed,
   internPageGated,
+  internSsoAppAllowed,
   internToolAllowed,
   nasPathAllowed,
   pathMatches,
+  ssoAccountAllowed,
   untilFromSeoulDate,
 } from "./intern-policy"
 
@@ -86,4 +89,20 @@ test("도구 — 인턴 표 밖은 닫힌다", () => {
     assert.equal(internToolAllowed(closed), false, closed)
   assert.equal(internAgentToolAllowed("draft_document"), true)
   assert.equal(internAgentToolAllowed("propose_records"), false)
+})
+
+test("SSO — 인턴은 홈페이지 관리 앱으로만 넘어가고, 직원은 등록된 앱 전부", () => {
+  const now = new Date("2026-12-30T00:00:00Z")
+  const base = { isActive: true, accessUntil: null }
+  const open = SSO_APPS.filter((a) => internSsoAppAllowed(a.id)).map((a) => a.id)
+  assert.deepEqual(open.filter((id) => !id.endsWith("-dev")), ["website-admin", "website-admin-vercel", "website-admin-com"])
+  for (const a of SSO_APPS) {
+    assert.equal(ssoAccountAllowed(a.id, { ...base, role: "INTERN" }, now), open.includes(a.id), a.id)
+    for (const role of ["MEMBER", "ADMIN"]) assert.equal(ssoAccountAllowed(a.id, { ...base, role }, now), true, a.id)
+  }
+  assert.equal(internSsoAppAllowed("website-administrator"), false)
+  // 끝나는 날 지난 인턴 · 비활성 · 없는 계정
+  assert.equal(ssoAccountAllowed("website-admin-com", { ...base, role: "INTERN", accessUntil: now }, now), false)
+  assert.equal(ssoAccountAllowed("website-admin-com", { ...base, role: "MEMBER", isActive: false }, now), false)
+  assert.equal(ssoAccountAllowed("website-admin-com", null, now), false)
 })

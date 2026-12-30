@@ -124,6 +124,17 @@ audience 격리, 만료, 1회용 강제. `verify-sso-live.ts` 는 배포본이 �
   임시 비밀번호 안내는 권하기만 하고 막지 않는다(2026-11-06 핫픽스).
 - 인증 기록(`auth.*`)은 `/api/activity` 에 내보내지 않는다.
 
+## 인턴의 SSO — 홈페이지 관리만 (2026-12-30)
+
+인턴은 홈페이지 관리(`website-admin*`)로만 넘어간다. 허브 등 다른 앱은 `/sso/authorize` 가 403 으로 끝내고,
+`redeem` · `verify` 도 같은 규칙(`ssoAccountAllowed`)으로 다시 본다. 끝나는 날(`accessUntil`)이 지나면 남은 세션도 끊긴다.
+
+그 안에서는 **직원과 똑같이 쓴다** — 통계 · 콘텐츠 · 번역 · 사진 · 칼럼. 칼럼 승인 · 수정 요청은 직원과 같이 검토자만 한다.
+
+여는 길은 `lib/access/intern-policy.ts` 의 `INTERN_WEBSITE_API` 에 적는다. `requireWebsiteUser` 를 부르는 새 라우트는
+표에 적기 전까지 인턴에게 403 이고, `lib/website-auth.test.ts` 의 「인턴 = 직원」 이 실패해 알려 준다.
+문의 · 채용 지원서 접수는 SSO 가 아니라 공유 비밀로 열리는 길이라 이 표와 무관하다.
+
 ## 인턴 화면 막기 (2026-12-14)
 
 인턴에게 닫힌 화면은 **`proxy.ts` 에서 page 를 그리기 전에** `/chat` 으로 307 보낸다(HTML · RSC 요청 모두).
