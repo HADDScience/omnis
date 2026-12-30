@@ -45,6 +45,7 @@ import { attachAwareText, visibleBody } from "@/lib/attachment-text"
 import type { MeetingCard } from "@/lib/meeting-card"
 import { MeetingNoteCard } from "@/components/chat/meeting-card"
 import { riseFromComposer } from "@/components/chat/rise-from-composer"
+import { trimUrlTail } from "@/lib/url-tail"
 export interface FileInfo {
   id: string
   name: string
@@ -1129,7 +1130,7 @@ export function MessageContent({ content, tasks, isMe = false }: { content: stri
 
     // 바깥 링크 — 새 탭에서 연다
     if (/^https?:\/\//i.test(token)) {
-      const url = trimPathTail(token)
+      const url = trimUrlTail(token)
       parts.push(
         <a
           key={match.index}
