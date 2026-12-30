@@ -6,6 +6,7 @@ import { Skeleton } from "@/components/ui/skeleton"
 import { ViewToggle, type TasksView } from "./view-toggle"
 import { TasksBoard, type KanbanTask } from "./tasks-board"
 import type { WorkspaceViewProps } from "./overview/workspace-view"
+import type { GroupParents } from "@/lib/task-groups"
 
 // 관계도는 React Flow 를 통째로 싣는다 — 목록·보드만 보는 사람이 그 무게를 내려받지 않게 고를 때 불러온다
 const WorkspaceView = dynamic(
@@ -23,6 +24,8 @@ const WorkspaceView = dynamic(
 
 interface TasksViewsProps {
   boardTasks: KanbanTask[]
+  /** 보드 묶음의 상위(lib/task-groups.ts) — 없으면 묶지 않는다 */
+  parents?: GroupParents
   /** 보드 카드의 「담당 지정」 후보와 고른 뒤 할 일 */
   members?: { id: string; name: string }[]
   /** 담당 바꾸기 — 고른 사람 전체(여러 명) */
@@ -38,7 +41,7 @@ interface TasksViewsProps {
 const STORAGE_KEY = "omnis:tasks-view"
 const VIEWS: readonly TasksView[] = ["list", "board", "graph"]
 
-export function TasksViews({ boardTasks, members, onAssign, listSlot, workspace, toolbarStart, toolbarEnd }: TasksViewsProps) {
+export function TasksViews({ boardTasks, parents, members, onAssign, listSlot, workspace, toolbarStart, toolbarEnd }: TasksViewsProps) {
   // 저장된 보기는 마운트 뒤에 읽는다 — 첫 렌더에서 읽으면 서버(보드)와 어긋나 hydration 이 깨진다
   const [view, setView] = useState<TasksView>("board")
   useEffect(() => {
@@ -73,7 +76,7 @@ export function TasksViews({ boardTasks, members, onAssign, listSlot, workspace,
       {view === "list" ? (
         listSlot
       ) : view === "board" ? (
-        <TasksBoard initialTasks={boardTasks} members={members} onAssign={onAssign} />
+        <TasksBoard initialTasks={boardTasks} parents={parents} members={members} onAssign={onAssign} />
       ) : (
         // 관계도는 캔버스라 제 높이가 있어야 한다 — 제목줄 · 툴바 · 하단 nav 를 뺀 화면 높이
         <div className="h-[calc(var(--app-vh)-var(--demo-banner-height,0px)-var(--tasks-top,3rem)-3.5rem-var(--nav-offset-bottom))] min-h-[420px]">

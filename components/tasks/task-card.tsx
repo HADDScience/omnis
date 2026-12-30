@@ -33,6 +33,8 @@ export interface TaskCardData {
   /** 미완료인데 담당자가 없다 — lib/task-unassigned.ts */
   unassigned?: boolean
   projectName: string | null
+  /** 보이는 상위 업무 id — 목록 · 보드가 위계끼리 묶는다(lib/task-groups.ts) */
+  parentId?: string | null
   /** 범위 안 상위 업무 이름(A › B) — 상세 빵부스러기와 같은 꼴. 인턴 화면만 채운다 */
   parentPath?: string | null
   productName: string | null
@@ -70,6 +72,8 @@ interface TaskCardProps extends VariantProps<typeof cardVariants> {
   actions?: ReactNode
   /** actions 안에 담당 지정 칩이 있다 */
   assignInActions?: boolean
+  /** list 행 아래 한 줄 — 링크 밖, 행 테두리 안(하위 업무 펼치기). actions 가 있는 행에만 그린다 */
+  footer?: ReactNode
 }
 
 function formatDeadline(deadline: string | null, isDone: boolean) {
@@ -101,7 +105,7 @@ function CardSurface({ readOnly, href, className, children }: { readOnly: boolea
   return readOnly ? <div className={cn(className, "cursor-default")}>{children}</div> : <Link href={href} className={className}>{children}</Link>
 }
 
-export function TaskCard({ task, variant = "board", className, readOnly = false, actions, assignInActions = false }: TaskCardProps) {
+export function TaskCard({ task, variant = "board", className, readOnly = false, actions, assignInActions = false, footer }: TaskCardProps) {
   const isDone = task.status === "DONE"
   const deadlineInfo = formatDeadline(task.deadline, isDone)
   const overdue = deadlineInfo?.overdue ?? false
@@ -164,13 +168,14 @@ export function TaskCard({ task, variant = "board", className, readOnly = false,
     )
     if (actions && !readOnly) {
       return (
-        <div className={cn(rowClass, "gap-1.5 py-0 pr-1 md:pr-2")} data-task-row={task.id}>
+        <div className={cn(rowClass, "gap-1.5 py-0 pr-1 md:pr-2", footer && "flex-wrap gap-y-0")} data-task-row={task.id}>
           <Link href={`/tasks/${task.id}`} className="flex min-w-0 flex-1 items-center gap-3 self-stretch py-2">
             {content}
           </Link>
           <div data-task-row-actions className="flex shrink-0 items-center gap-0.5">
             {actions}
           </div>
+          {footer && <div className="basis-full pb-2">{footer}</div>}
         </div>
       )
     }

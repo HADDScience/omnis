@@ -2,7 +2,7 @@
 
 import { InstructedChip } from "@/components/tasks/instructed-chip"
 import { UNASSIGNED_LABEL } from "@/lib/task-unassigned"
-import { useEffect, useMemo, useState, type SyntheticEvent } from "react"
+import { useEffect, useMemo, useState, type ReactNode, type SyntheticEvent } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -28,11 +28,18 @@ import { AssigneeStack } from "@/components/tasks/assignee-stack"
 import { StartWithOmnisIcon } from "@/components/tasks/start-with-omnis"
 import { useProgressiveCount } from "@/hooks/use-progressive-count"
 import { CompletedAt } from "@/components/tasks/completed-at"
+import { TreeHead, TreeIndent, TreeToggle } from "@/components/tasks/task-tree-row"
+import { useTaskTreeOpen } from "@/components/tasks/use-task-tree-open"
+import { ancestorIds, groupRows, restTasks, type GroupParents, type GroupRow } from "@/lib/task-groups"
 import { addMove, applyMoves, dropMove, pruneMoves, type BoardMoves } from "@/lib/board-moves"
 
 /** 열마다 처음 그리는 카드 수 · 내릴 때 더 그리는 수 — 폰 한 화면이 카드 8~9장이다 */
 const COLUMN_FIRST = 30
 const COLUMN_STEP = 40
+
+const NO_PARENTS: GroupParents = new Map()
+/** 다른 열에 있는 상위의 머리를 접은 기록 — 같은 상위라도 열마다 따로 접는다 */
+const foldKey = (status: Status, id: string) => `${status}/${id}`
 
 type Status = "TODO" | "IN_PROGRESS" | "REVIEW" | "DONE"
 
@@ -54,6 +61,8 @@ export interface KanbanTask {
   /** 미완료인데 담당자가 없다 — lib/task-unassigned.ts */
   unassigned?: boolean
   projectName: string | null
+  /** 보이는 상위 업무 id — 같은 열 안에서 위계끼리 묶는다 */
+  parentId?: string | null
   /** 범위 안 상위 업무 이름(A › B) — 인턴 화면만 채운다 */
   parentPath?: string | null
   /** 1-hop project.product (CLAUDE.md 규칙 21) */
@@ -132,7 +141,7 @@ function dragOnlyFromCard(listeners: ReturnType<typeof useDraggable>["listeners"
   return out
 }
 
-function TaskCard({ task, members, onAssign }: { task: KanbanTask; members?: Person[]; onAssign?: AssignFn }) {
+function TaskCard({ task, members, onAssign, footer }: { task: KanbanTask; members?: Person[]; onAssign?: AssignFn; footer?: ReactNode }) {
   // 끌리는 모양은 DragOverlay 가 그린다. 원본까지 transform 으로 옮기면 overflow-auto 컬럼 안에서
   // 스크롤 영역이 늘었다 줄며 자동 스크롤이 튀었다 — 원본은 제자리에 흐리게만 남긴다.
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({
@@ -222,6 +231,7 @@ function TaskCard({ task, members, onAssign }: { task: KanbanTask; members?: Per
           <StartWithOmnisIcon taskId={task.id} taskName={task.name} />
         </span>
       </div>
+      {footer && <div className="mt-2">{footer}</div>}
     </div>
   )
 }
@@ -231,6 +241,9 @@ function KanbanColumn({
   label,
   color,
   tasks,
+  rows,
+  tree,
+  inBoard,
   active,
   members,
   onAssign,
@@ -239,6 +252,11 @@ function KanbanColumn({
   label: string
   color: string
   tasks: KanbanTask[]
+  /** 이 열에 그릴 줄 — 카드와, 상위가 이 열에 없는 묶음의 머리 */
+  rows: GroupRow<KanbanTask>[]
+  tree: ReturnType<typeof useTaskTreeOpen>
+  /** 어느 열에든 있는 업무 — 상위가 필터에 걸리지 않은 머리는 접지 않는다 */
+  inBoard: ReadonlySet<string>
   members?: Person[]
   onAssign?: AssignFn
   /** 좁은 화면에서는 탭으로 고른 컬럼 하나만 보인다 */
@@ -246,7 +264,7 @@ function KanbanColumn({
 }) {
   const { isOver, setNodeRef } = useDroppable({ id: status, data: { status } })
   // 숨은 열(폰은 탭 하나만 보인다)까지 전부 그리면 뒤로 가기마다 수백 장을 새로 만든다 — 앞부분만 그리고 내릴 때 잇는다
-  const { count: shown, more, rest, observe, showAll } = useProgressiveCount(tasks.length, COLUMN_FIRST, COLUMN_STEP)
+  const { count: shown, more, observe, showAll } = useProgressiveCount(rows.length, COLUMN_FIRST, COLUMN_STEP)
   return (
     <div
       ref={setNodeRef}
@@ -268,8 +286,30 @@ function KanbanColumn({
         </span>
       </div>
       <div className="flex flex-col gap-1.5">
-        {tasks.slice(0, shown).map((t) => (
-          <TaskCard key={t.id} task={t} members={members} onAssign={onAssign} />
+        {rows.slice(0, shown).map((r) => (
+          <TreeIndent key={r.id} depth={r.depth} step="board">
+            {r.kind === "task" ? (
+              <TaskCard
+                task={r.task}
+                members={members}
+                onAssign={onAssign}
+                footer={
+                  r.below > 0 ? (
+                    <TreeToggle id={r.id} name={r.task.name} below={r.below} overdue={r.overdueBelow} open={r.open} onToggle={() => tree.toggleOpen(r.id)} />
+                  ) : undefined
+                }
+              />
+            ) : (
+              <TreeHead
+                id={r.id}
+                name={r.name}
+                below={r.below}
+                overdue={r.overdueBelow}
+                open={r.open}
+                onToggle={inBoard.has(r.id) ? () => tree.toggleFolded(foldKey(status, r.id)) : undefined}
+              />
+            )}
+          </TreeIndent>
         ))}
         {more && (
           <button
@@ -278,7 +318,7 @@ function KanbanColumn({
             onClick={showAll}
             className="shrink-0 rounded-md border border-dashed p-2.5 text-center text-[10.5px] text-muted-foreground hover:bg-muted/50"
           >
-            {rest}건 더 보기
+            {restTasks(rows, shown)}건 더 보기
           </button>
         )}
         {tasks.length === 0 && (
@@ -339,12 +379,14 @@ const pointerFirst: CollisionDetection = (args) => {
 
 interface TasksBoardProps {
   initialTasks: KanbanTask[]
+  /** 묶음의 상위(lib/task-groups.ts) — 없으면 묶지 않는다 */
+  parents?: GroupParents
   /** 담당 미배정 카드의 「담당 지정」 후보 · 고른 뒤 할 일(낙관적 갱신은 부모가 한다). 없으면 「미배정」 표만 */
   members?: Person[]
   onAssign?: AssignFn
 }
 
-export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps) {
+export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssign }: TasksBoardProps) {
   // 옮긴 카드는 서버 목록과 따로 들고 있다가 서버가 같은 상태를 내리면 걷는다(lib/board-moves.ts).
   // 서버 목록을 통째로 상태에 복사해 두면, 받은 목록이 바뀔 때(필터 · 다른 저장 뒤 새로고침) 옮긴 카드가 옛 칸으로 돌아갔다
   const [moves, setMoves] = useState<BoardMoves<Status>>({})
@@ -374,6 +416,25 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
     return map
   }, [tasks])
 
+  const tree = useTaskTreeOpen()
+  const inBoard = useMemo(() => new Set(tasks.map((t) => t.id)), [tasks])
+  // 상위 카드의 하위는 접힌 채로 시작한다. 상위가 다른 열에 있으면 그 자리를 대신할 카드가 없으니 펼친 채로 시작한다
+  const rowsByStatus = useMemo(() => {
+    const open = new Set(tree.open)
+    const folded = new Set(tree.folded)
+    const now = new Date()
+    return new Map(
+      COLUMNS.map(({ key }) => [
+        key,
+        groupRows(byStatus.get(key) ?? [], parents, {
+          order: "received",
+          isOpen: (id, kind) => (kind === "task" ? open.has(id) : !inBoard.has(id) || !folded.has(foldKey(key, id))),
+          now,
+        }),
+      ]),
+    )
+  }, [byStatus, parents, inBoard, tree.open, tree.folded])
+
   function onDragStart(e: DragStartEvent) {
     const t = tasks.find((x) => x.id === e.active.id)
     setDragging(t ?? null)
@@ -389,6 +450,13 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
 
     // 받은 열 맨 앞으로 — 응답을 기다리지 않는다
     setMoves((m) => addMove(m, taskId, newStatus))
+    // 받은 열에서 접힌 묶음에 들어가면 놓은 카드가 보이지 않는다 — 그 열의 상위를 편다
+    const up = ancestorIds(taskId, parents)
+    const statusOf = new Map(tasks.map((t) => [t.id, t.status]))
+    tree.reveal(
+      up.filter((id) => statusOf.get(id) === newStatus),
+      up.map((id) => foldKey(newStatus, id)),
+    )
 
     const res = await fetch(apiUrl(`/api/tasks/${taskId}`), {
       method: "PATCH",
@@ -406,7 +474,8 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
   }
 
   return (
-    <DndContext sensors={sensors} collisionDetection={pointerFirst} onDragStart={onDragStart} onDragEnd={onDragEnd}>
+    // id 를 정해 둔다 — 비우면 dnd-kit 이 매기는 번호(DndDescribedBy-n)가 서버와 어긋나 hydration 오류가 난다
+    <DndContext id="tasks-board" sensors={sensors} collisionDetection={pointerFirst} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       {/* 폰·좁은 창: 가로로 넘기면 한 화면에 한 컬럼 반밖에 안 보였다 — 네 상태를 탭으로 한눈에 두고
           고른 컬럼 하나를 꽉 채워 보여 준다 */}
       {/* 넓은 화면은 네 열을 한 줄에(가로 스크롤 없이 나눠 갖는다) — 가로 스크롤 칸이 있으면 열 머리가 위에 붙지 않는다 */}
@@ -436,6 +505,9 @@ export function TasksBoard({ initialTasks, members, onAssign }: TasksBoardProps)
             label={c.label}
             color={c.color}
             tasks={byStatus.get(c.key) ?? []}
+            rows={rowsByStatus.get(c.key) ?? []}
+            tree={tree}
+            inBoard={inBoard}
             active={activeStatus === c.key}
             members={members}
             onAssign={onAssign}

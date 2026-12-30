@@ -13,6 +13,7 @@ import { loadTasksOverview } from "./overview/load-overview"
 import { HeaderProgress } from "./header-progress"
 import { TasksScopePicker } from "./tasks-scope-picker"
 import { ownersOf } from "@/lib/tasks-view"
+import { visibleParentIds } from "@/lib/task-groups"
 import { TasksBody, type FilterableTask } from "./tasks-body"
 
 export const dynamic = "force-dynamic"
@@ -29,7 +30,8 @@ export default async function TasksPage() {
   const principal = await principalFor(currentUserId)
   if (principal.kind === "intern") {
     const mine = await loadInternTasksOverview(principal.scope)
-    const tasks = mine.allTasks.map((t) => toFilterable(t, mine.now, mine.stalledIds))
+    const parentIds = visibleParentIds(mine.allTasks)
+    const tasks = mine.allTasks.map((t) => toFilterable(t, mine.now, mine.stalledIds, parentIds.get(t.id) ?? null))
     // 「더보기」 의 구성원 — 받은 업무에 담당으로 걸린 사람만(범위 밖 사람을 따로 받지 않는다)
     const people = ownersOf(tasks.map((t) => t.card))
     return (
@@ -63,7 +65,8 @@ export default async function TasksPage() {
 
   const overview = await loadTasksOverview(currentUserId)
   const { now, allTasks, stalledIds } = overview
-  const tasks: FilterableTask[] = allTasks.map((t) => toFilterable({ ...t, parentPath: null }, now, stalledIds))
+  const parentIds = visibleParentIds(allTasks)
+  const tasks: FilterableTask[] = allTasks.map((t) => toFilterable({ ...t, parentPath: null }, now, stalledIds, parentIds.get(t.id) ?? null))
   const members = overview.users.map((u) => ({ id: u.id, name: u.name }))
 
   return (
@@ -147,8 +150,8 @@ type MinimalRow = Omit<TaskRow, "project" | "productId"> & {
   project: { id: string; name: string; product: { id: string; name: string; color: string | null } | null } | null
 }
 
-/** 업무 한 줄 → 목록 · 보드 · 관계도가 쓰는 모양. 직원 · 인턴 화면이 같은 함수를 쓴다 */
-function toFilterable(t: MinimalRow, now: Date, stalledIds: ReadonlySet<string>): FilterableTask {
+/** 업무 한 줄 → 목록 · 보드 · 관계도가 쓰는 모양. 직원 · 인턴 화면이 같은 함수를 쓴다. parentId 는 받은 업무 안의 상위만(visibleParentIds) */
+function toFilterable(t: MinimalRow, now: Date, stalledIds: ReadonlySet<string>, parentId: string | null): FilterableTask {
   const dayStart = new Date(now)
   dayStart.setHours(0, 0, 0, 0)
   const dayEnd = new Date(now)
@@ -167,6 +170,7 @@ function toFilterable(t: MinimalRow, now: Date, stalledIds: ReadonlySet<string>)
       projectName: t.project?.name ?? null,
       productName: t.project?.product?.name ?? null,
       productColor: t.project?.product?.color ?? null,
+      parentId,
       parentPath: t.parentPath,
       deadline: t.deadline?.toISOString() ?? null,
       completedAt: t.completedAt?.toISOString() ?? null,
