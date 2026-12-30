@@ -79,6 +79,10 @@ test.describe("옴니스 답의 사진 묶음", () => {
     await page.goto(`/chat/${roomId}`)
     const album = page.getByLabel("사진 10장", { exact: true })
     await album.waitFor({ timeout: 30_000 })
+    // 서버가 그린 묶음은 화면이 준비되기 전에도 보인다 — 그때 누르면 클릭이 사라진다(2026-12-30 CI)
+    await expect
+      .poll(() => album.getByRole("button").first().evaluate((el) => Object.keys(el).some((k) => k.startsWith("__reactProps"))), { timeout: 30_000 })
+      .toBe(true)
     return album
   }
 
