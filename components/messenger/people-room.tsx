@@ -20,6 +20,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { ChatPanel } from "@/components/chat/chat-panel"
+import type { TaskPlan } from "@/lib/task-series"
 import { TaskCmdModal } from "@/components/chat/task-cmd-modal"
 import { useCurrentUser } from "@/components/layout/current-user"
 import { AuthorAvatar } from "@/components/chat/message-parts"
@@ -66,7 +67,7 @@ export function PeopleRoom({
   const group = room.kind === "GROUP"
   // 인턴은 맡은 업무의 하위로만 업무를 만든다(업무 화면) — 상위를 고를 수 없는 이 길은 열지 않는다
   const { intern } = useCurrentUser()
-  const [taskModalRaw, setTaskModalRaw] = useState<string | null>(null)
+  const [taskModal, setTaskModal] = useState<{ raw: string; plan?: TaskPlan } | null>(null)
 
   async function refresh() {
     const res = await fetch(apiUrl(`/api/chat/people-rooms/${room.id}`))
@@ -149,15 +150,15 @@ export function PeopleRoom({
           onSearchOpenChange={setSearchOpen}
           people={mentionables}
           handoffKey={`room:${room.id}`}
-          onSlashTaskCommand={intern ? undefined : setTaskModalRaw}
+          onSlashTaskCommand={intern ? undefined : (raw, plan) => setTaskModal({ raw, plan })}
         />
       </div>
       <TaskCmdModal
         roomId={room.id}
         memberIds={room.activeMembers.map((m) => m.id)}
-        open={taskModalRaw !== null}
-        rawCommand={taskModalRaw ?? ""}
-        onClose={() => setTaskModalRaw(null)}
+        open={taskModal !== null}
+        rawCommand={taskModal?.raw ?? ""} plan={taskModal?.plan}
+        onClose={() => setTaskModal(null)}
       />
       {group && (
         <MembersDialog

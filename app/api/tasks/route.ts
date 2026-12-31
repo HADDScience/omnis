@@ -1,5 +1,8 @@
 import { randomBytes } from "crypto"
 import { ensureTaskRoom } from "@/lib/task-room"
+import { SeriesPlanSchema } from "@/lib/schemas/task-series"
+import { deadlineAt } from "@/lib/task-series"
+import { firstRound, saveSeries, seriesProblem } from "@/lib/task-series-server"
 import { loadTaskOrigin, postTaskInstruction } from "@/lib/task-origin"
 import { NextRequest, NextResponse } from "next/server"
 import { prisma, prismaAll } from "@/lib/db"
@@ -136,6 +139,8 @@ interface CreateTaskBody {
   newProject?: { name?: string; purpose?: string; goal?: string }
   /** 상위 업무. 주면 하위 업무가 되고, 프로젝트를 따로 주지 않으면 상위의 프로젝트를 따른다 */
   parentTaskId?: string | null
+  /** 반복 — 회차 목록(SeriesPlanSchema). 담당 · 마감은 첫 회차의 것을 쓴다(lib/task-series.ts) */
+  series?: unknown
 }
 
 /** 원문 묶음에서 공개 방 글만 남긴다. 어느 글인지 모르는 줄은 함께 온 messageIds 가 모두 공개일 때만 둔다 */
@@ -171,6 +176,17 @@ export async function POST(req: NextRequest) {
     // 채팅 글을 업무에 잇거나 전사방에 올리지 않는다 — 범위 밖 글이 업무 스레드로 들어온다
     body.messageIds = undefined
     body.postToChat = false
+  }
+  // 반복 — 첫 회차만 지금 만들고 나머지는 차례가 오면 만든다. 인턴은 상위 업무 아래로만 만들 수 있어 열지 않는다
+  const seriesIn = body.series ? SeriesPlanSchema.safeParse(body.series) : null
+  if (seriesIn && intern) return apiError(403, "반복 업무는 만들 수 없습니다")
+  if (seriesIn && !seriesIn.success) return apiError(400, seriesIn.error.issues[0]?.message ?? "반복 값이 잘못되었습니다")
+  const series = seriesIn?.data ?? null
+  if (series) {
+    const bad = await seriesProblem(series)
+    if (bad) return apiError(400, bad)
+    body.ownerIds = firstRound(series).assigneeIds
+    body.ownerNames = undefined
   }
   // 지시한 방 — 부른 사람이 읽을 수 있는 방만. 업무를 만들기 전에 본다
   const origin = body.postToChat && body.roomId ? await loadTaskOrigin(String(body.roomId), session.user.id) : null
@@ -254,7 +270,7 @@ export async function POST(req: NextRequest) {
     checklists = checklist.map((n: string) => ({ name: n }))
   }
 
-  const deadline = resolveDeadlineLabel(deadlineLabel)
+  const deadline = series ? deadlineAt(firstRound(series).dueDate) : resolveDeadlineLabel(deadlineLabel)
 
   // 고유 slug 생성.
   // 조회 후 삽입(check-then-insert)은 동시 요청에서 둘 다 "없음"을 보고 같은 slug를 넣어
@@ -330,6 +346,22 @@ export async function POST(req: NextRequest) {
       await recordTaskEvents(created.id, instructorId, "web", [
         { field: "created", before: null, after: { status: created.status, assignees: assigneeIds, deadline: created.deadline } },
       ], tx)
+      if (series) {
+        await saveSeries(tx, {
+          plan: series,
+          taskId: created.id,
+          name: created.name,
+          instructorId,
+          roomId: origin?.id ?? null,
+          visibility,
+          projectId: created.projectId,
+          productId: created.productId,
+          parentTaskId,
+          priority: created.priority,
+          background: created.background,
+          checklist: (checklists ?? []).map((c) => c.name),
+        })
+      }
 
       return { task: created, createdProduct, createdProject }
     })

@@ -6,6 +6,7 @@ import { MessageList } from "@/components/chat/message-list"
 import { TodayEntry } from "@/components/today-sheet/today-entry"
 import type { MeetingNoteTarget } from "@/components/chat/meeting-note-sheet"
 import { useCollectMarks } from "@/components/collect/use-collect-marks"
+import type { TaskPlan } from "@/lib/task-series"
 import { MessageInput } from "@/components/chat/message-input"
 import { CHAT_DELETED_TEXT, CHAT_PAGE_SIZE } from "@/lib/constants"
 import { apiUrl, BASE_PATH } from "@/lib/base-path"
@@ -62,7 +63,8 @@ interface ChatPanelProps {
   initialMessages: Message[]
   currentUserId: string
   onTaskUpdated?: () => void
-  onSlashTaskCommand?: (raw: string) => void
+  /** `/업무` — plan 은 「업무 지시」 폼에서 온 것만 있다 */
+  onSlashTaskCommand?: (raw: string, plan?: TaskPlan) => void
   /** ?taskId= URL 필터 — 해당 업무 관련 메시지만 노출 */
   filterTaskId?: string | null
   /** 검색창 — 여는 버튼은 패널 머리(right-panel)에 있다 */
@@ -1196,6 +1198,7 @@ export function ChatPanel({
             files={NO_FILES}
             commands={!!onSlashTaskCommand}
             taskForm={taskForm}
+            onTaskForm={onSlashTaskCommand}
             taskMentions={false}
             placeholder="메시지 입력...  @ 사람"
             handoffKey={handoffKey}
@@ -1203,7 +1206,7 @@ export function ChatPanel({
             meetingNote={meetingNote}
           />
         ) : (
-          <MessageInput onSend={handleSend} tasks={tasks} files={uploadedFiles} users={users} handoffKey={handoffKey} onPickFiles={sendFilesNow} meetingNote={meetingNote} />
+          <MessageInput onSend={handleSend} onTaskForm={onSlashTaskCommand} tasks={tasks} files={uploadedFiles} users={users} handoffKey={handoffKey} onPickFiles={sendFilesNow} meetingNote={meetingNote} />
         )}
       </div>
 

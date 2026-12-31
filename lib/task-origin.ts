@@ -46,10 +46,12 @@ export interface TaskInstruction {
   /** 지시 글. 비우면 카드만 올린다 */
   text: string | null
   origin: TaskOrigin | null
+  /** 방 사람에게 푸시하지 않는다 — 새벽 크론이 만드는 반복 업무 */
+  quiet?: boolean
 }
 
 /** 지시 글 · 카드를 올린다. 업무방(ensureTaskRoom)은 부르는 쪽이 먼저 만든다. 어디에 올렸는지 돌려준다 */
-export async function postTaskInstruction({ task, author, assigneeIds, text, origin }: TaskInstruction): Promise<"origin" | "task"> {
+export async function postTaskInstruction({ task, author, assigneeIds, text, origin, quiet }: TaskInstruction): Promise<"origin" | "task"> {
   const inOrigin = !!origin && canPostInOrigin(origin, task.visibility, [author.id, ...assigneeIds])
   const room = inOrigin ? origin : null
   const isPrivate = !!room && room.kind !== "COMPANY"
@@ -71,7 +73,7 @@ export async function postTaskInstruction({ task, author, assigneeIds, text, ori
     if (raw && text) await persistMentions(raw.id, text).catch(() => {})
     await persistMentions(card.id, `#${task.slug}`).catch(() => {})
   }
-  if (room) {
+  if (room && !quiet) {
     // 그 방의 보통 글처럼 알린다 — 담당자는 업무 알림(task_assigned)을 따로 받으므로 뺀다
     queueChatPush({
       room: room.kind === "COMPANY" ? { kind: "COMPANY", id: room.id, name: room.name } : { kind: room.kind, id: room.id, name: room.name, memberIds: room.memberIds },

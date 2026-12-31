@@ -6,6 +6,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import { Search01Icon } from "@hugeicons/core-free-icons"
 import { Button } from "@/components/ui/button"
 import { ChatPanel } from "@/components/chat/chat-panel"
+import type { TaskPlan } from "@/lib/task-series"
 import { TaskCmdModal } from "@/components/chat/task-cmd-modal"
 import { RoomHeader } from "./room-header"
 import { RoomMuteButton } from "./room-mute-button"
@@ -49,7 +50,7 @@ export function CompanyRoom({
     setSearchOpen(true)
     setSearchFocus((n) => n + 1)
   }, [searchRequest])
-  const [taskModalRaw, setTaskModalRaw] = useState<string | null>(null)
+  const [taskModal, setTaskModal] = useState<{ raw: string; plan?: TaskPlan } | null>(null)
 
   return (
     <div data-chat-room-chrome className="relative flex min-h-0 flex-1 flex-col">
@@ -88,10 +89,10 @@ export function CompanyRoom({
           searchOpen={searchOpen}
           onSearchOpenChange={setSearchOpen}
           searchFocus={searchFocus}
-          onSlashTaskCommand={(raw) => setTaskModalRaw(raw)}
+          onSlashTaskCommand={(raw, plan) => setTaskModal({ raw, plan })}
         />
       </div>
-      <TaskCmdModal roomId={roomId} open={taskModalRaw !== null} rawCommand={taskModalRaw ?? ""} onClose={() => setTaskModalRaw(null)} />
+      <TaskCmdModal roomId={roomId} open={taskModal !== null} rawCommand={taskModal?.raw ?? ""} plan={taskModal?.plan} onClose={() => setTaskModal(null)} />
     </div>
   )
 }

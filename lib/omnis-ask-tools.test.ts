@@ -16,7 +16,7 @@ const WRITE_TOOLS = [
   // #248 묶음 1 — 질문 경로에는 미리보기로만
   "create_project", "merge_projects", "manage_room", "manage_notifications", "set_notification_prefs", "delete_weekly_report",
   // 회의록 만들기(2026-12-10) — 질문 경로에는 미리보기로만
-  "create_meeting_note",
+  "create_meeting_note", "update_task_series",
   "update_shipment", "delete_shipment", "delete_stock_move", "delete_payment", "settle_payments",
   "create_contact", "decide_inquiry", "link_tax_invoice", "delete_tax_invoice", "import_tax_invoice",
   "delete_omnis_card", "manage_omnis_category", "restore_omnis_card", "decide_card_proposal", "manage_bookmarks",
@@ -55,7 +55,7 @@ test("웍스 일정 읽기(list_calendar)는 질문 경로 · 에이전트 읽�
 test("MCP 의 도구는 읽기 목록이나 쓰기 목록 중 하나에 있다 — 새 도구가 생기면 어느 쪽인지 정해야 한다", () => {
   // list_rooms — 읽기지만 질문 경로에는 열지 않는다(아래 방 보기 시험)
   // list_room_files — 방 서랍도 같은 까닭으로 질문 경로 밖
-  const known = new Set<string>([...ROUTE_READ_TOOLS, ...WRITE_TOOLS, "search_knowledge", "list_rooms", "list_room_files", "list_my_questions", "ai_budget", "get_flags", "list_feature_requests", "ai_survey_results", "list_applications", "get_interview_pack", "change_application_stage", "update_job_posting", "ip_records", "list_files", "describe_type", "list_objects", "get_object", "list_proposals", "list_prompts", "search_mail", "read_mail_thread", "draft_mail"])
+  const known = new Set<string>([...ROUTE_READ_TOOLS, ...WRITE_TOOLS, "search_knowledge", "list_rooms", "list_room_files", "list_task_series", "list_my_questions", "ai_budget", "get_flags", "list_feature_requests", "ai_survey_results", "list_applications", "get_interview_pack", "change_application_stage", "update_job_posting", "ip_records", "list_files", "describe_type", "list_objects", "get_object", "list_proposals", "list_prompts", "search_mail", "read_mail_thread", "draft_mail"])
   // search_mail · read_mail_thread · draft_mail — 내 메일. 여러 사람이 보는 질문 경로에는 넣지 않는다
   // describe_type · list_objects · get_object — 옴니스 코어 일반 읽기, 질문 경로는 P6
   // list_proposals — 옴니스 코어 제안 목록(P7). 옛 list_record_proposals · list_card_proposals 가 질문 경로에 있다

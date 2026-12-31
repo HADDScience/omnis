@@ -15,6 +15,7 @@ import { useChatDraft } from "@/hooks/use-chat-draft"
 import { reportIncident } from "@/lib/report-client-error"
 import { AttachChips, ComposerPlus, RoomComposer, type PickedFile } from "./room-composer"
 import { MeetingNoteSheet, type MeetingNoteTarget } from "./meeting-note-sheet"
+import type { TaskPlan } from "@/lib/task-series"
 import { TaskFormSheet } from "./task-form-sheet"
 import { apiUrl } from "@/lib/base-path"
 import { meetingCommandBody, type MeetingDraft } from "@/lib/meeting-draft"
@@ -43,6 +44,8 @@ interface MessageInputProps {
   users?: { id: string; name: string }[]
   /** `/업무` 명령과 「업무 지시」 메뉴. 업무 스레드처럼 명령을 받을 곳이 없으면 끈다. */
   commands?: boolean
+  /** 「업무 지시」 폼을 보냈다 — 글과 함께 여러 담당 · 반복을 넘긴다. 없으면 글만 onSend 로 보낸다 */
+  onTaskForm?: (raw: string, plan: TaskPlan) => void
   /**
    * 「업무 지시」 폼이 쓰는 사람 · 업무 — 사람끼리 방은 @ 후보(참여자)와 폼의 후보(참여자 먼저, 방 밖 사람도)가 다르다.
    * 폼을 열 때 onOpen 으로 받는다. 없으면 users · tasks 를 그대로 쓴다
@@ -103,6 +106,7 @@ export function MessageInput({
   users = NO_USERS,
   commands = true,
   taskForm: taskFormData,
+  onTaskForm,
   attachments = true,
   taskMentions = true,
   placeholder = "메시지 입력...  / 명령 · @ 사람 · # 업무",
@@ -504,9 +508,10 @@ export function MessageInput({
         memberIds={taskFormData?.memberIds}
         loadingUsers={taskFormData?.loading}
         initialWhat={taskForm.what}
-        onSubmit={async (raw) => {
+        onSubmit={async (raw, plan) => {
           // 입력창에서 보낸 것과 같은 길 — 방이 /업무 를 받아 업무 등록 창을 연다(chat-panel onSlashTaskCommand)
-          await onSend(raw)
+          if (onTaskForm) onTaskForm(raw, plan)
+          else await onSend(raw)
           const src = taskForm.source
           if (src) setContent((c) => (c.trim() === src ? "" : c))
         }}

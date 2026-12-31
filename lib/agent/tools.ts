@@ -324,6 +324,12 @@ export async function buildPreview(name: string, args: Record<string, unknown>, 
         { label: "담당", before: null, after: list(args.assignees).join(", ") || "(없음)" },
       ]
       if (s(args.deadline)) changes.push({ label: "마감", before: null, after: s(args.deadline) })
+      const rep = args.repeat as { every?: string; count?: number; until?: string; rotate?: boolean } | undefined
+      if (rep?.every) {
+        const every = ({ week: "매주", "2weeks": "격주", month: "매월" } as Record<string, string>)[rep.every] ?? rep.every
+        const end = rep.count ? `${rep.count}회` : rep.until ? `${rep.until} 까지` : "(끝 없음)"
+        changes.push({ label: "반복", before: null, after: `${every} · ${end}${rep.rotate ? " · 담당 차례로" : ""}` })
+      }
       if (s(args.priority)) changes.push({ label: "우선순위", before: null, after: PRIORITY_LABELS[s(args.priority)] ?? s(args.priority) })
       if (s(args.project)) changes.push({ label: "프로젝트", before: null, after: s(args.project) })
       if (s(args.product)) {

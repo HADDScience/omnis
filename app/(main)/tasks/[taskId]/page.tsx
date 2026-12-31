@@ -20,6 +20,8 @@ import { RegisterPanelTask } from "@/components/layout/right-panel-context"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { ACTIVE_MEMBER_WHERE } from "@/lib/active-members"
+import { TaskSeriesPanel } from "@/components/tasks/task-series-panel"
+import { seriesOfTask } from "@/lib/task-series-server"
 import { threadTaskScope } from "@/lib/task-thread-scope-server"
 import { threadTaskWhere } from "@/lib/task-thread-scope"
 
@@ -46,7 +48,7 @@ export default async function TaskDetailPage({ params }: Props) {
   // 오른쪽 패널 「이 업무」 스레드에는 읽을 수 있는 하위 업무(손자까지) 글도 섞는다(lib/task-thread-scope.ts). 카드 본문의 글은 이 업무 것만
   const scope = await threadTaskScope(taskId, userId)
 
-  const [task, rawMessages, files, projects, users, ancestors, children] = await Promise.all([
+  const [task, rawMessages, files, projects, users, ancestors, children, series] = await Promise.all([
     prismaAll.task.findUnique({
       where: { id: taskId },
       include: {
@@ -95,6 +97,7 @@ export default async function TaskDetailPage({ params }: Props) {
     }),
     ancestorsOf(taskId),
     childrenOf(taskId),
+    seriesOfTask(taskId, userId, intern?.taskIds),
   ])
   // 인턴 — 범위 밖 글을 인용한 답장은 인용을 뺀다(lib/access/where.ts)
   // 단톡방 · 1:1 에서 지시한 업무는 그 방과 업무방에 카드가 하나씩 있다(lib/task-origin.ts) — 업무마다 하나만 보인다
@@ -105,7 +108,8 @@ export default async function TaskDetailPage({ params }: Props) {
     carded.add(m.taskId)
     return true
   })
-  const feedbackMessages = threadMessages.filter((m) => m.taskId === taskId)
+  // 「새 업무」 카드는 표식(__TASK_CREATED__)뿐이라 피드백이 아니다
+  const feedbackMessages = threadMessages.filter((m) => m.taskId === taskId && m.kind !== "TASK_CREATED")
 
   if (!task) notFound()
 
@@ -225,6 +229,11 @@ export default async function TaskDetailPage({ params }: Props) {
             </nav>
           )}
           <TaskDetail task={serialized} projects={projects} users={users} hideProject={!!intern} />
+          {series && (
+            <div className="mx-auto w-full max-w-3xl px-4 pb-3">
+              <TaskSeriesPanel taskId={task.id} series={series} users={users} />
+            </div>
+          )}
           <div className="mx-auto w-full max-w-3xl px-4 pb-4">
             <TaskTreePanel taskId={task.id} currentUserId={userId} parentId={visibleParentId} subtasks={subtasks} />
           </div>

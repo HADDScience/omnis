@@ -226,7 +226,7 @@ const ADDED_WRITE = [
 
 // #248 묶음 1 — 업무 · 프로젝트 · 채팅 방 · 알림 · 주간보고. 방 서랍은 질문 경로에 열지 않는다(단톡 · 1:1)
 const B1_READ = ["list_task_products", "list_activity"]
-const B1_READ_NO_ASK = ["list_room_files"]
+const B1_READ_NO_ASK = ["list_room_files", "list_task_series"]
 const B1_WRITE = [
   "create_project",
   "merge_projects",
@@ -236,6 +236,8 @@ const B1_WRITE = [
   "delete_weekly_report",
   "create_meeting_note",
 ]
+// 2026-12-30 반복 업무 — 질문 경로 밖
+const SERIES_WRITE_NO_ASK = ["update_task_series"]
 // #248 묶음 3 — 지식 카드. 내 질문 기록은 질문 경로에 열지 않는다
 const B3_READ = ["omnis_card_history", "list_card_proposals", "list_bookmarks"]
 const B3_READ_NO_ASK = ["list_my_questions"]
@@ -387,6 +389,7 @@ test("재설계 전과 노출이 같다(새 도구만 더함) — 앱 AI 읽기 
       ...PROPOSAL_WRITE,
       ...PROMPT_WRITE,
       ...CORE_WRITE,
+      ...SERIES_WRITE_NO_ASK,
     ])
   )
   assert.deepEqual(
