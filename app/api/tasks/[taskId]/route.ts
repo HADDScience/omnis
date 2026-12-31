@@ -3,6 +3,7 @@ import { canReadTaskId } from "@/lib/task-access-server"
 import { prisma, prismaAll } from "@/lib/db"
 import { auth as staffAuth, authWithIntern as auth } from "@/lib/auth"
 import { internMessageWhere, principalFor } from "@/lib/access/principal"
+import { internTaskRow } from "@/lib/access/intern-task"
 import { ancestorsOf, breadcrumbFor, childrenOf, internMoveError, setParent } from "@/lib/task-tree"
 import { visibleMessageWhere } from "@/lib/chat-rooms"
 import { deleteEmbeddingsSafe } from "@/lib/embeddings"
@@ -56,8 +57,7 @@ export async function GET(_req: NextRequest, { params }: Props) {
   const path = breadcrumbFor(ancestors, intern)
   const parent = task.parentTaskId ? (path.find((a) => a.id === task.parentTaskId) ?? null) : null
   return NextResponse.json({
-    ...task,
-    ...(intern ? { project: null, projectId: null, parentTaskId: parent?.id ?? null } : {}),
+    ...(intern ? internTaskRow(task, intern) : task),
     parent,
     ancestors: path,
     children: intern ? children.filter((c) => intern.taskIds.has(c.id)) : children,
@@ -106,11 +106,11 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   // 알맹이는 lib/task-update 에 있다 — MCP(update_task)도 같은 함수를 부른다.
   if (Object.keys(rest).length === 0) {
     const task = await prismaAll.task.findUnique({ where: { id: taskId } })
-    return NextResponse.json(task)
+    return NextResponse.json(task && intern ? internTaskRow(task, intern) : task)
   }
   const result = await updateTask(taskId, userId, rest)
   if ("error" in result) return apiError(400, result.error)
-  return NextResponse.json(result.task)
+  return NextResponse.json(intern ? internTaskRow(result.task, intern) : result.task)
 }
 
 export async function DELETE(_req: NextRequest, { params }: Props) {

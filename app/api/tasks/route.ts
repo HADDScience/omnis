@@ -10,6 +10,7 @@ import { taskVisibleWhere } from "@/lib/task-visibility"
 import { createNotification } from "@/lib/notifications"
 import { authWithIntern as auth } from "@/lib/auth"
 import { principalFor, internMessageWhere } from "@/lib/access/principal"
+import { internTaskRow } from "@/lib/access/intern-task"
 import { internCreateParentError } from "@/lib/task-tree"
 import { syncEmbeddingsSafe } from "@/lib/embeddings"
 import { apiError, parseJson, writeActivity } from "@/lib/api"
@@ -72,8 +73,8 @@ export async function GET(req: NextRequest) {
     },
   })
 
-  // 인턴에게는 프로젝트 이름을 내보내지 않는다 — 같은 프로젝트의 다른 업무 · 위 업무가 드러나는 실마리다
-  return NextResponse.json(intern ? tasks.map((t) => ({ ...t, project: null })) : tasks)
+  // 인턴에게는 프로젝트와 범위 밖 상위를 이름도 id 도 내보내지 않는다 — 다른 업무 · 위 업무가 드러나는 실마리다
+  return NextResponse.json(intern ? tasks.map((t) => internTaskRow(t, intern)) : tasks)
 }
 
 function generateSlug(name: string): string {
@@ -443,7 +444,7 @@ export async function POST(req: NextRequest) {
   // 클라이언트가 "신규 프로젝트 생성" 대신 "기존 프로젝트에 연결"이라고
   // 정확히 알릴 수 있도록 무엇을 새로 만들고 무엇을 재사용했는지 함께 돌려준다.
   return NextResponse.json(
-    { ...task, _created: { product: createdProduct, project: createdProject }, _postedIn: postedIn },
+    { ...(intern ? internTaskRow(task, intern) : task), _created: { product: createdProduct, project: createdProject }, _postedIn: postedIn },
     { status: 201 }
   )
 }
