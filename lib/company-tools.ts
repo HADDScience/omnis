@@ -343,7 +343,7 @@ const nodeLine = (n: ContextNode) =>
 
 export async function contextText(
   args: Record<string, unknown>,
-  isAdmin: boolean
+  { isAdmin, viewerId }: { isAdmin: boolean; viewerId: string }
 ): Promise<{ text: string } | { error: string }> {
   let key = typeof args.node === "string" ? args.node.trim() : ""
   const q = typeof args.query === "string" ? args.query.trim() : ""
@@ -359,7 +359,7 @@ export async function contextText(
     key = (exact ?? hits[0]).key
     others = hits.filter((h) => h.key !== key).slice(0, 8)
   }
-  const d = await loadNeighborhood(key, { isAdmin })
+  const d = await loadNeighborhood(key, { isAdmin, viewerId })
   if (!d) return { error: `'${key}' 대상을 찾을 수 없거나 볼 수 없습니다.` }
   const peer = (e: { from: string; to: string }) =>
     d.nodes.find((n) => n.key === (e.from === d.center.key ? e.to : e.from))

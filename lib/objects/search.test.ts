@@ -40,6 +40,18 @@ test("검색 범위 값 — 기본은 OBJECT 없이, types 는 OBJECT · typeKey
   assert.deepEqual(intern.intern, { tasks: ["t1"], cards: ["c1"], rooms: ["r1"] })
 })
 
+test("주간보고 조각 — 묻는 사람이 쓴 것만. 누구인지 모르면 나오지 않는다", async () => {
+  assert.equal(chunkScopeParams({}).owner, null)
+  assert.equal(chunkScopeParams({ userId: "u1" }).owner, "u1")
+  const scope = { taskIds: new Set(), rootTaskIds: new Set(), cardIds: new Set(), roomIds: new Set() }
+  assert.equal(chunkScopeParams({ userId: "u1", intern: { userId: "i", scope: scope as never } }).owner, "i")
+  // 벡터 · 키워드 두 질의 모두에 있어야 한다
+  const { readFileSync } = await import("node:fs")
+  const src = readFileSync("lib/embeddings.ts", "utf8")
+  assert.equal(src.match(/"source" <> 'WEEKLY_REPORT'::"EmbeddingSource" OR EXISTS/g)?.length, 2)
+  assert.equal(src.match(/w\."ownerId" = \$\{s\.owner\}::text/g)?.length, 2)
+})
+
 test("검색 SQL — next dev 에서 jsonb 로 바인딩되는 SQL 조각(Prisma.sql · join · empty)을 쓰지 않는다", async () => {
   const { readFileSync } = await import("node:fs")
   const src = readFileSync("lib/embeddings.ts", "utf8")

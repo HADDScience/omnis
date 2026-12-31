@@ -2,7 +2,9 @@ import { prisma } from "@/lib/db"
 import { notFound } from "next/navigation"
 import { Header } from "@/components/layout/header"
 import { ReportDetail } from "./report-detail"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
+import { lastWeeklyPlace } from "@/lib/weekly-report-submit"
+import { weeklyFormOf } from "@/lib/weekly-report-format"
 import { redirectToLogin } from "@/lib/login-redirect"
 
 interface Props {
@@ -20,11 +22,13 @@ export default async function ReportDetailPage({ params }: Props) {
   })
 
   if (!report) notFound()
+  const place = weeklyFormOf(report.content) ? await lastWeeklyPlace(session.user.id, report) : null
 
   return (
     <>
       <Header title={report.title} />
       <ReportDetail
+        place={place}
         report={{
           ...report,
           weekStart: report.weekStart.toISOString(),

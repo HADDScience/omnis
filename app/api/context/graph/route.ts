@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
 
   const isAdmin = (session.user as { role?: string }).role === "ADMIN"
   const t0 = performance.now()
-  const data = await loadNeighborhood(key, { isAdmin })
+  const data = await loadNeighborhood(key, { isAdmin, viewerId: session.user.id })
   if (!data) return NextResponse.json({ error: "찾을 수 없거나 볼 수 없는 대상입니다" }, { status: 404 })
   return NextResponse.json({ ...data, ms: Math.round(performance.now() - t0) })
 }

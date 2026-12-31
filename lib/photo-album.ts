@@ -91,12 +91,13 @@ export interface AlbumMessage<F extends AlbumFile = AlbumFile> {
   _failed?: unknown
   replyTo?: unknown
   meeting?: unknown
+  weekly?: unknown
   task?: { id: string } | null
 }
 
-/** 글 없이 사진만 붙은 글 — 답장 · 회의록 · 지운 글 · 시스템 글 · 보내지 못한 글은 아니다(따로 고르고 다시 보내야 한다) */
+/** 글 없이 사진만 붙은 글 — 답장 · 회의록 · 주간보고 · 지운 글 · 시스템 글 · 보내지 못한 글은 아니다(따로 고르고 다시 보내야 한다) */
 export function isPhotoOnly<F extends AlbumFile>(m: AlbumMessage<F>, isImage: (f: F) => boolean): boolean {
-  if (m.content.trim() || m.deletedAt || m._isSystem || m._failed || m.replyTo || m.meeting) return false
+  if (m.content.trim() || m.deletedAt || m._isSystem || m._failed || m.replyTo || m.meeting || m.weekly) return false
   return !!m.files?.length && m.files.every(isImage)
 }
 

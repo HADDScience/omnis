@@ -12,6 +12,9 @@
 //   바로 도는 일(run) — 작업용 컴퓨터. 카드 없이 실행한다(2026-12-14). 읽기만 모드에서는 쓰기처럼 주지 않는다
 //
 // MCP 도구 가운데 열지 않은 것(AGENT_EXCLUDED) — 에이전트가 곧 옴니스라 다시 부를 까닭이 없거나, 셸 클라이언트용이다.
+import { weeklyFormOf, weeklyFormText } from "@/lib/weekly-report-format"
+import { thisWeek, weekFromIso, weekLabel } from "@/lib/weekly-report-week"
+import type { WeeklySaveInput } from "@/lib/weekly-report-submit"
 import { prisma, prismaAll } from "@/lib/db"
 import { taskVisibleWhere } from "@/lib/task-visibility"
 import { getIpAccess } from "@/lib/ip-data"
@@ -28,10 +31,8 @@ import { AGENT_READ_NAMES, AGENT_RUN_NAMES, AGENT_WRITE_NAMES, IP_WRITE_NAMES, M
 import { READ_CONVERSATION_SPEC, readConversation } from "./conversation"
 import { ROW_SOURCE_NOTE, ROW_SOURCE_TOOLS, attachRowSources, rowIdsOf, type RowEvidence } from "./row-sources"
 import { canSee } from "@/lib/objects/access"
-import { format } from "date-fns"
 import { isIntern, principalFor } from "@/lib/access/principal"
 import { internAgentToolAllowed } from "@/lib/access/intern-policy"
-import { ko } from "date-fns/locale"
 
 /** read 자동 · write 확인 카드(권한 모드에 따라) · run 확인 없이 바로 도는 일(작업용 컴퓨터, lib/workbench/agent-tools.ts) */
 export type ToolRisk = "read" | "write" | "run"
@@ -71,8 +72,9 @@ const dropProps = (name: string) => toolPolicy(name)?.agentDropProps ?? []
 /** 에이전트에서 설명을 바꾸는 도구 — MCP 설명이 에이전트에서 열지 않은 인자를 말할 때 */
 const AGENT_DESCRIPTIONS: Record<string, string> = {
   write_weekly_report:
-    "내 주간보고 본문을 초안으로 저장한다. markdown 에 본문 전체(완료 · 진행 · 다음 주 계획 …)를 쓴다 — 먼저 list_weekly_reports · list_tasks(mine=true)로 이번 주 업무를 확인한다. " +
-    "초안 카드에 본문이 보이고 사용자가 [저장] 하면 이번 주(report 를 주면 그 주차) 보고서 본문이 바뀐다. submit=true 는 사용자가 제출까지 하라고 분명히 했을 때만.",
+    "내 주간보고를 쓴다 — 먼저 list_weekly_reports · list_tasks(mine=true)로 이번 주 업무를 확인한다. " +
+    "양식으로 쓰려면 items(금주 업무: 이름 · 상태 · 한 일) · next_plan(차주 계획) · remarks(특이사항 · 건의사항)를 준다. 줄글로 쓰려면 markdown 에 본문 전체를 쓴다. 둘을 함께 주지 않는다. " +
+    "초안 카드에 내용이 보이고 사용자가 [저장] 하면 그 주 보고서가 바뀐다. submit=true 나 room · task(그 자리에 카드로 올리고 제출)는 사용자가 제출까지 하라고 분명히 했을 때만.",
 }
 
 /** 앱 AI 에 열린 도구 이름 전부 — 옛 도구 표시(legacyDescription)는 대신 쓸 도구가 여기 있을 때만 */
@@ -117,7 +119,6 @@ export async function agentToolSpecs(forUser?: { userId: string }): Promise<Agen
     if (!t) throw new Error(`에이전트 도구 ${name} 가 MCP 도구 목록에 없습니다`)
     const schema = structuredClone(t.inputSchema) as { type: string; properties?: Record<string, unknown>; required?: string[] }
     for (const p of dropProps(name)) delete schema.properties?.[p]
-    if (name === "write_weekly_report") schema.required = ["markdown"]
     // 지식재산권 쓰기는 guide 확인 코드를 그대로 받는다(read_guide 가 준다). 그 밖에는 guide 칸이 없다
     if (!IP_WRITE_TOOLS.has(name)) delete schema.properties?.guide
     const write = isWriteTool(name)
@@ -290,6 +291,38 @@ const list = (v: unknown) => (Array.isArray(v) ? v.map(String).map((x) => x.trim
 const kstDate = (d: Date | null | undefined) => (d ? d.toLocaleString("sv-SE", { timeZone: "Asia/Seoul" }).slice(0, 10) : "없음")
 const clip = (t: string, n = 400) => (t.length > n ? `${t.slice(0, n)}…` : t)
 
+/** 양식으로 쓴 주간보고의 확인 카드 — 어느 자리에 올라가는지까지 보인다 */
+async function weeklyFormPreview(asked: { input: WeeklySaveInput } | { error: string }, userId: string): Promise<WritePreview> {
+  const title = "주간보고"
+  if ("error" in asked) return { title, target: "", changes: [], risk: "", problem: asked.error }
+  const { weeklyPlace } = await import("@/lib/weekly-report-submit")
+  const { input } = asked
+  const week = weekFromIso(input.week)!
+  const target = `${weekLabel(week)} 주간보고`
+  let where: string | null = null
+  if (input.roomId || input.taskId) {
+    const r = await weeklyPlace(userId, input.roomId ?? null, input.taskId ?? null)
+    if (!r.ok) return { title, target, changes: [], risk: "", problem: r.error }
+    where = r.place.people?.title ?? (await prisma.chatRoom.findUnique({ where: { id: r.place.roomId }, select: { name: true } }))?.name ?? "업무방"
+  }
+  const before = await prisma.weeklyReport.findUnique({ where: { ownerId_isoWeek: { ownerId: userId, isoWeek: input.week } }, select: { content: true } })
+  const old = weeklyFormOf(before?.content)
+  const body = weeklyFormText(input.form)
+  return {
+    title,
+    target,
+    changes: [
+      ...(old ? [{ label: "지금 양식", before: clip(weeklyFormText(old), 300), after: "아래 내용으로 바뀝니다" }] : []),
+      ...(where ? [{ label: "올릴 곳", before: null, after: where }] : []),
+    ],
+    draft: { body, copy: body },
+    confirmLabel: input.submit ? "제출" : "저장",
+    risk: where
+      ? `「${where}」 에 주간보고 카드가 올라가고(그 자리에 이미 낸 주면 그 글을 고칩니다) 제출 완료로 남습니다. 그 방을 보는 사람은 카드를 봅니다.`
+      : input.submit ? "내 주간보고가 이 내용으로 바뀌고 제출 완료로 표시됩니다." : "내 주간보고가 이 내용으로 바뀝니다. 제출하지는 않습니다.",
+  }
+}
+
 export async function buildPreview(name: string, args: Record<string, unknown>, ctx: { userId: string; roomId: string }): Promise<WritePreview> {
   const { findTask } = await import("@/lib/omnis-mcp")
   const { isOutputTool, buildOutputPreview } = await import("./outputs")
@@ -297,9 +330,12 @@ export async function buildPreview(name: string, args: Record<string, unknown>, 
   if (isOutputTool(name)) return buildOutputPreview(name, args, ctx)
   switch (name) {
     case "write_weekly_report": {
+      const { weeklyToolInput } = await import("@/lib/tools/weekly-form")
+      const asked = await weeklyToolInput(args, ctx.userId)
+      if (asked) return weeklyFormPreview(asked, ctx.userId)
       const md = typeof args.markdown === "string" ? args.markdown.trim() : ""
       const reportId = s(args.report)
-      const isoWeek = format(new Date(), "yyyy-'W'II", { locale: ko })
+      const { isoWeek } = thisWeek()
       // lib/weekly-report.ts upsertThisWeekReport 와 같은 주차 이름 — 이번 주 보고서가 없으면 저장할 때 만든다
       const report = reportId
         ? await prisma.weeklyReport.findFirst({ where: { id: reportId, ownerId: ctx.userId } })
@@ -313,9 +349,9 @@ export async function buildPreview(name: string, args: Record<string, unknown>, 
         draft: { body: md, copy: md },
         confirmLabel: args.submit === true ? "저장하고 제출" : "저장",
         risk: args.submit === true
-          ? "내 주간보고 본문이 이 초안으로 바뀌고 제출됩니다. 제출한 보고서는 다른 사람이 봅니다."
+          ? "내 주간보고 본문이 이 초안으로 바뀌고 제출 완료로 표시됩니다."
           : "내 주간보고 본문이 이 초안으로 바뀝니다. 제출하지는 않습니다 — 주간보고 화면에서 고치고 제출합니다.",
-        ...(md ? {} : { problem: "본문(markdown)이 비어 있습니다" }),
+        ...(md ? {} : { problem: "양식(items)이나 본문(markdown)이 비어 있습니다" }),
       }
     }
     case "create_task": {

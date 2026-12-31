@@ -70,7 +70,7 @@ export function ThreadComposer({
   const queue = useRef(createSerialQueue())
   const pendingSeq = useRef(0)
   // ＋ 메뉴 「회의록」 — 이 업무 스레드에 글 한 개로 올린다. 스레드 목록은 화면을 다시 읽어 가져온다
-  const meetingNote = useMemo<MeetingNoteTarget>(() => ({ roomId, taskId, onPosted: () => router.refresh() }), [roomId, taskId, router])
+  const meetingNote = useMemo<MeetingNoteTarget>(() => ({ roomId, taskId, onPosted: () => (onSent ? onSent() : router.refresh()) }), [roomId, taskId, onSent, router])
 
   function send(content: string, attached?: File[], nasPaths?: string[]): Promise<void> {
     // 글과 답장 대상은 누른 순간의 것이다 — 줄에서 기다리는 동안 다음 글이 답장을 물려받지 않는다

@@ -20,7 +20,7 @@ export default async function ContextPage({ searchParams }: Props) {
   const isAdmin = (session?.user as { role?: string } | undefined)?.role === "ADMIN"
   const { node } = await searchParams
   const [initial, suggestions] = await Promise.all([
-    node ? loadNeighborhood(node, { isAdmin }) : Promise.resolve(null),
+    node && session?.user?.id ? loadNeighborhood(node, { isAdmin, viewerId: session.user.id }) : Promise.resolve(null),
     searchContext(""),
   ])
 

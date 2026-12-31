@@ -43,21 +43,25 @@ test("API — 열린 것과 닫힌 것, 메서드로 나뉜 것", () => {
   assert.equal(internApiAllowed("/api/calendar", "POST"), false)
   assert.equal(internApiAllowed("/api/calendar/sync", "POST"), false)
   assert.equal(internApiAllowed("/api/calendar/calendars/abc", "PATCH"), false)
+  // 주간보고는 읽고 쓰기만 — 지우기는 닫힘
+  for (const m of ["GET", "POST", "PATCH"]) assert.equal(internApiAllowed("/api/reports/weekly", m), true, m)
+  assert.equal(internApiAllowed("/api/reports/weekly", "DELETE"), false)
+  assert.equal(internApiAllowed("/api/reports/weekly/form", "POST"), true)
   for (const closed of ["/api/crm/orgs", "/api/ip", "/api/projects", "/api/objects", "/api/admin/users", "/api/tasks/abc/rebuild-status"])
     assert.equal(internApiAllowed(closed, "GET"), false, closed)
   assert.equal(internApiAllowed("/chat", "GET"), false)
 })
 
-test("화면 — 채팅 · 업무 · 캘린더 · 내 설정 · 연 카드만", () => {
-  for (const open of ["/chat", "/chat/task/abc", "/tasks", `/tasks/${ID}`, "/calendar", "/settings", "/settings/profile", `/omnis/${ID}`])
+test("화면 — 채팅 · 업무 · 캘린더 · 내 주간보고 · 내 설정 · 연 카드만", () => {
+  for (const open of ["/chat", "/chat/task/abc", "/tasks", `/tasks/${ID}`, "/calendar", "/reports", `/reports/${ID}`, "/settings", "/settings/profile", `/omnis/${ID}`])
     assert.equal(internPageAllowed(open), true, open)
-  for (const closed of ["/", "/home", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas", "/tasks/projects", "/tasks/overview", "/tasks/abc", `/tasks/${ID}/x`])
+  for (const closed of ["/", "/home", "/crm", "/ip", "/omnis", "/omnis/types", "/settings/ai-budget", "/admin", "/nas", "/tasks/projects", "/tasks/overview", "/tasks/abc", `/tasks/${ID}/x`, "/reports/abc", `/reports/${ID}/x`])
     assert.equal(internPageAllowed(closed), false, closed)
 })
 
 test("화면 차단 — app/(main) 아래 연 화면이 아닌 것은 전부 proxy 가 돌려보낸다(새 폴더도), 로그인 · 비밀번호 · 초대는 아니다", () => {
   const dirs = fs.readdirSync(path.join(process.cwd(), "app/(main)"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name)
-  for (const d of dirs) if (!["chat", "tasks", "calendar", "settings"].includes(d)) assert.equal(internPageGated(`/${d}`), true, d)
+  for (const d of dirs) if (!["chat", "tasks", "calendar", "reports", "settings"].includes(d)) assert.equal(internPageGated(`/${d}`), true, d)
   for (const closed of ["/crm/orgs", "/crm/quotes", "/crm/invoices", "/crm/samples", "/crm/inventory", "/omnis/records", "/omnis/grants", "/omnis/market", "/omnis/certs", "/tasks/projects", "/settings/ai-budget"])
     assert.equal(internPageGated(closed), true, closed)
   for (const open of ["/chat", "/tasks", `/tasks/${ID}`, "/calendar", "/settings/profile", `/omnis/${ID}`, "/account/password", "/login", "/invite/abc", "/sso/authorize", "/"])
@@ -84,8 +88,8 @@ test("기간 — 마지막 날 다음 날 0시(서울)부터 막는다", () => {
 })
 
 test("도구 — 인턴 표 밖은 닫힌다", () => {
-  for (const open of ["search_knowledge", "get_task", "create_task", "post_message", "list_members", "browse_nas"]) assert.equal(internToolAllowed(open), true, open)
-  for (const closed of ["list_ip", "crm_overview", "list_calendar", "company_profile", "list_objects", "write_omnis_card", "list_tax_invoices", "list_weekly_reports", "list_projects"])
+  for (const open of ["search_knowledge", "get_task", "create_task", "post_message", "list_members", "browse_nas", "list_weekly_reports", "write_weekly_report"]) assert.equal(internToolAllowed(open), true, open)
+  for (const closed of ["list_ip", "crm_overview", "list_calendar", "company_profile", "list_objects", "write_omnis_card", "list_tax_invoices", "delete_weekly_report", "list_projects"])
     assert.equal(internToolAllowed(closed), false, closed)
   assert.equal(internAgentToolAllowed("draft_document"), true)
   assert.equal(internAgentToolAllowed("propose_records"), false)

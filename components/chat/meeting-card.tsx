@@ -2,22 +2,10 @@
 
 import { useState, type ReactNode } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { Attachment01Icon, ClipboardPenIcon, Download04Icon } from "@hugeicons/core-free-icons"
+import { ClipboardPenIcon, Download04Icon } from "@hugeicons/core-free-icons"
 import { apiUrl } from "@/lib/base-path"
-import { isChatAlbumImage } from "@/lib/photo-album"
 import { MEETING_CARD_AGENDA_PREVIEW, type MeetingCard } from "@/lib/meeting-card"
-import { thumbSrcSet, thumbUrl } from "@/lib/thumb"
-import { usePhotoViewer } from "@/components/photo-viewer/context"
-
-interface CardFile {
-  id: string
-  name: string
-  path: string
-  size: number
-  mimeType: string
-}
-
-const THUMB = 64
+import { CardFiles, type CardFile } from "./card-files"
 
 /**
  * 채팅의 회의록 카드 — MeetingNote 와 이어진 글을 말풍선 대신 그린다(components/chat/message-list.tsx).
@@ -26,10 +14,8 @@ const THUMB = 64
  */
 export function MeetingNoteCard({ meeting, files, messageId }: { meeting: MeetingCard; files: CardFile[]; messageId: string }) {
   const [open, setOpen] = useState(false)
-  const viewer = usePhotoViewer()
   const hidden = meeting.agenda.length - MEETING_CARD_AGENDA_PREVIEW
   const agenda = open || hidden <= 0 ? meeting.agenda : meeting.agenda.slice(0, MEETING_CARD_AGENDA_PREVIEW)
-  const isImage = isChatAlbumImage
 
   return (
     <div
@@ -115,44 +101,7 @@ export function MeetingNoteCard({ meeting, files, messageId }: { meeting: Meetin
         </div>
       )}
 
-      {files.length > 0 && (
-        <div data-meeting-card-files className="flex gap-1.5 overflow-x-auto border-t pt-2.5">
-          {files.map((f) =>
-            isImage(f) ? (
-              <a
-                key={f.id}
-                href={apiUrl(f.path)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="size-16 shrink-0 overflow-hidden rounded-lg border bg-muted"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  if (viewer && !e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
-                    e.preventDefault()
-                    viewer.open(messageId, f.id)
-                  }
-                }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- 인증이 필요한 첨부 라우트 */}
-                <img src={thumbUrl(f.id, THUMB)} srcSet={thumbSrcSet(f.id, THUMB)} sizes={`${THUMB}px`} alt={f.name} loading="lazy" className="size-full object-cover" />
-              </a>
-            ) : (
-              <a
-                key={f.id}
-                href={apiUrl(f.path)}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={f.name}
-                onClick={(e) => e.stopPropagation()}
-                className="flex h-16 w-28 shrink-0 flex-col justify-between rounded-lg border bg-muted/40 p-2 text-[11.5px] hover:bg-muted"
-              >
-                <HugeiconsIcon icon={Attachment01Icon} size={14} className="text-muted-foreground" aria-hidden />
-                <span className="line-clamp-2 break-all leading-tight">{f.name}</span>
-              </a>
-            )
-          )}
-        </div>
-      )}
+      <CardFiles files={files} messageId={messageId} marker="data-meeting-card-files" />
     </div>
   )
 }

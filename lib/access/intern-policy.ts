@@ -70,6 +70,9 @@ export const INTERN_API: readonly Rule[] = [
   { path: "omnis/recent-views" },
   { path: "omnis/source-messages" },
   { path: "push/**" },
+  // 주간보고 — 자기 것만 쓰고 읽는다(lib/weekly-report.ts · lib/weekly-report-submit.ts 가 늘 본인으로 거른다, 2026-12-31). 지우기는 닫힘
+  { path: "reports/weekly", methods: ["GET", "POST", "PATCH"] },
+  { path: "reports/weekly/form", methods: ["GET", "POST"] },
   { path: "tasks" },
   { path: "tasks/*" },
   // 캘린더 — 본인 업무 마감만(lib/calendar/items.ts internCalendarItems). 웍스 일정은 보이지 않는다(2026-12-10).
@@ -111,6 +114,9 @@ export const INTERN_PAGES: readonly Rule[] = [
   { path: "tasks/:uuid" },
   // 캘린더 — 본인 업무 마감만 보인다(2026-12-10)
   { path: "calendar" },
+  // 주간보고 — 자기 것만(2026-12-31)
+  { path: "reports" },
+  { path: "reports/:uuid" },
   { path: "settings" },
   { path: "settings/profile" },
   { path: "settings/ai-survey" },
@@ -152,6 +158,9 @@ export const INTERN_TOOLS: ReadonlySet<string> = new Set([
   "browse_nas",
   "search_nas",
   "read_nas_file",
+  // 주간보고 — 자기 것만(2026-12-31)
+  "list_weekly_reports",
+  "write_weekly_report",
 ])
 
 export const internToolAllowed = (name: string) => INTERN_TOOLS.has(name)

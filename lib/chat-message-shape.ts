@@ -4,6 +4,8 @@ import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { prisma } from "@/lib/db"
 import { displayAuthor, EXTERNAL_SPEAKER_SELECT } from "@/lib/external-speaker"
 import { MEETING_CARD_SELECT, meetingCardOf, meetingCardUserIds, type MeetingCard, type MeetingCardRow } from "@/lib/meeting-card"
+import { weeklyCardsFor } from "@/lib/weekly-report-cards"
+import type { WeeklyCard } from "@/lib/weekly-report-format"
 
 // 글 한 줄의 모양 — 글 API 와 방 화면이 같은 것을 쓴다. 다르면 방 화면이 준 글과 폴링이 준 글의 칸이 어긋난다
 
@@ -52,16 +54,23 @@ export function shapeMessage({ externalSpeaker, meetingNote, ...m }: MessageRow)
   }
 }
 
-export type ShapedMessage = Omit<ReturnType<typeof shapeMessage>, "_meetingRow"> & { meeting: MeetingCard | null }
+export type ShapedMessage = Omit<ReturnType<typeof shapeMessage>, "_meetingRow"> & { meeting: MeetingCard | null; weekly: WeeklyCard | null }
 
 /**
- * 글 여러 줄을 화면 모양으로 — 회의록 글에는 카드(meeting)를 붙인다. 카드의 사람 이름은 한 번에 찾는다.
+ * 글 여러 줄을 화면 모양으로 — 회의록 글에는 카드(meeting), 주간보고 글에는 카드(weekly)를 붙인다. 카드의 사람 이름은 한 번에 찾는다.
  * 글 API · 방 첫 화면이 같이 쓴다(한쪽만 카드가 있으면 폴링이 준 글과 칸이 어긋난다)
  */
 export async function shapeMessages(rows: MessageRow[]): Promise<ShapedMessage[]> {
   const shaped = rows.map(shapeMessage)
   const ids = [...new Set(shaped.flatMap((m) => (m._meetingRow ? meetingCardUserIds(m._meetingRow) : [])))]
-  const users = ids.length ? await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : []
+  const [users, weekly] = await Promise.all([
+    ids.length ? prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [],
+    weeklyCardsFor(rows),
+  ])
   const names = new Map(users.map((u) => [u.id, u.name]))
-  return shaped.map(({ _meetingRow, ...m }) => ({ ...m, meeting: _meetingRow ? meetingCardOf(_meetingRow, (id) => names.get(id)) : null }))
+  return shaped.map(({ _meetingRow, ...m }) => ({
+    ...m,
+    meeting: _meetingRow ? meetingCardOf(_meetingRow, (id) => names.get(id)) : null,
+    weekly: weekly.get(m.id) ?? null,
+  }))
 }

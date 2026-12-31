@@ -44,10 +44,10 @@ export async function computeDailyKpis(
   const [s, e] = dayWindow(day)
   const rows: KpiRow[] = []
 
-  // ── 채택: 메시지 — 직접 입력은 카톡에서 옮긴 것(sourceId)과 🤖 시스템 글을 뺀 사람의 글
+  // ── 채택: 메시지 — 직접 입력은 카톡에서 옮긴 것(sourceId)과 🤖 시스템 글을 뺀 사람의 글. 주간보고 글도 sourceId 가 있지만 사람이 쓴 글이다
   // 전사방 글만 센다 — 옴니스 1:1 방의 질문은 OmnisQuery 로 따로 남아(아래 users.active) 여기서 세면 채팅 지표가 부푼다
   const [msg] = await prisma.$queryRaw<{ native: number; imported: number; total: number; linked: number }[]>`
-    select count(*) filter (where "sourceId" is null and "authorId" <> ${SYSTEM_USER_ID} and kind = 'NORMAL')::int native,
+    select count(*) filter (where ("sourceId" is null or "sourceId" like 'weekly-report:%') and "authorId" <> ${SYSTEM_USER_ID} and kind = 'NORMAL')::int native,
            count(*) filter (where "sourceId" like 'kakao%')::int imported,
            count(*) filter (where kind = 'NORMAL')::int total,
            count(*) filter (where kind = 'NORMAL' and "taskId" is not null)::int linked
@@ -68,7 +68,7 @@ export async function computeDailyKpis(
   const active = await prisma.$queryRaw<{ name: string }[]>`
     select u.name from "User" u where u.id <> ${SYSTEM_USER_ID} and not u."isTestAccount" and u.id in (
       select "authorId" from "ChatMessage"
-        where "sourceId" is null and kind = 'NORMAL' and "deletedAt" is null and "createdAt" >= ${s} and "createdAt" < ${e}
+        where ("sourceId" is null or "sourceId" like 'weekly-report:%') and kind = 'NORMAL' and "deletedAt" is null and "createdAt" >= ${s} and "createdAt" < ${e}
       ${byEvents}
       union select "userId" from "OmnisQuery" where "createdAt" >= ${s} and "createdAt" < ${e})
     order by u.name`
