@@ -290,18 +290,35 @@ export async function postPeopleMessage(
     throw err
   }
 
-  const targets = mentionedMembers(content, room.activeMembers, me.id)
+  await notifyPeopleRoom(me, room, {
+    mentionText: content,
+    // 푸시 미리보기 — 회의록처럼 본문이 긴 글은 짧은 제목(pushText)으로
+    pushText: input.pushText ?? attachAwareText(content, fileIds.length),
+    noticeText: input.pushText ?? content,
+  })
+  // 수집 입구 — 모든 채팅 글이 들어간다. 원천 밖 방(1:1 · 단톡)은 거르기에서 빠진다(lib/objects/collect/backlog.ts)
+  queueCollect(message.id)
+  return { ok: true, message }
+}
+
+/** 사람 방에 글이 올라왔을 때의 알림 — 참여자 채팅 푸시와 멘션 알림. 보통 글 · 전달한 글(lib/chat-forward.ts)이 같이 쓴다 */
+export async function notifyPeopleRoom(
+  me: { id: string; name: string },
+  room: PeopleRoomView,
+  /** mentionText: @이름 을 찾을 글 · noticeText: 멘션 알림에 보일 글(비우면 pushText) */
+  input: { mentionText: string; pushText: string; noticeText?: string },
+): Promise<void> {
+  const targets = mentionedMembers(input.mentionText, room.activeMembers, me.id)
   // 참여자에게 채팅 푸시(벨 없이) — 멘션 받는 사람은 아래 chat_mention 으로 한 번만 울린다
   queueChatPush({
     room: { kind: room.kind, id: room.id, name: room.title, memberIds: room.members.map((m) => m.id) },
     author: me,
-    // 푸시 미리보기 — 회의록처럼 본문이 긴 글은 짧은 제목(pushText)으로
-    content: input.pushText ?? attachAwareText(content, fileIds.length),
+    content: input.pushText,
     mentionedUserIds: targets,
   })
   if (targets.length > 0) {
     const where = room.kind === "DM" ? "1:1 대화" : `「${room.title}」`
-    const text = input.pushText ?? content
+    const text = input.noticeText ?? input.pushText
     const preview = text.length > NOTIFY_PREVIEW ? `${text.slice(0, NOTIFY_PREVIEW)}…` : text
     await Promise.all(
       targets.map((uid) =>
@@ -311,7 +328,4 @@ export async function postPeopleMessage(
       ),
     )
   }
-  // 수집 입구 — 모든 채팅 글이 들어간다. 원천 밖 방(1:1 · 단톡)은 거르기에서 빠진다(lib/objects/collect/backlog.ts)
-  queueCollect(message.id)
-  return { ok: true, message }
 }

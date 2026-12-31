@@ -39,6 +39,9 @@ export const INTERN_API: readonly Rule[] = [
   { path: "chat/folders/**" },
   { path: "chat/messages" },
   { path: "chat/messages/*" },
+  // 글 전달 · 전달받은 회의록 PDF — 볼 수 있는 글만, 쓸 수 있는 방으로만(lib/chat-forward.ts, 2026-12-31)
+  { path: "chat/messages/*/forward", methods: ["GET", "POST"] },
+  { path: "chat/messages/*/meeting-pdf", methods: ["GET"] },
   { path: "chat/people-rooms" },
   { path: "chat/people-rooms/**" },
   { path: "chat/photos" },
@@ -139,6 +142,8 @@ export const INTERN_TOOLS: ReadonlySet<string> = new Set([
   "list_rooms",
   "list_chat",
   "post_message",
+  // 글 전달 — 볼 수 있는 글만, 쓸 수 있는 방으로만(2026-12-31)
+  "forward_message",
   "get_task",
   "list_tasks",
   "create_task",

@@ -22,6 +22,7 @@ import { isLargeUpload, largeUploadClientEnabled } from "@/lib/large-upload/rule
 import { isChatAlbumImage } from "@/lib/photo-album"
 import { ALBUM_MAX } from "@/lib/file-access"
 import { noteRoomFirstMessage, noteAttachAttempt, noteUiSend, trackUi } from "@/lib/ui-metrics/client"
+import { useForwardSheet } from "@/components/chat/forward-sheet"
 import { ChatSearch } from "@/components/chat/chat-search"
 import { ChatPhotoViewer, type DrawerControl } from "@/components/photo-viewer/chat-photo-viewer"
 import { serverTimeOf, writeSnapshot } from "@/lib/room-snapshot"
@@ -29,6 +30,8 @@ import { applyChanges, encodeCursor, mergeIncoming } from "@/lib/chat-cursor"
 import { afterNewer, afterPoll, beginJump, isJumped, landJump, newerCursor, pollAccepted, restart, sameGen, startCursors, type FeedCursors } from "@/lib/chat-jump"
 import { anchoredMessageId } from "@/lib/answer-actions"
 import { REPLY_TARGET_MISSING, aroundFailureMessage, replyJump } from "@/lib/reply-jump"
+
+const noop = () => {}
 
 interface Message {
   id: string
@@ -1111,6 +1114,9 @@ export function ChatPanel({
     [roomId, filterTaskId, people, currentUserId, fetchMessages]
   )
 
+  // 글 메뉴 「전달」 — 이 방으로는 보내지 않으므로 이 방 글을 다시 읽지 않는다
+  const forwardSheet = useForwardSheet(filterTaskId ?? roomId, noop)
+
   const showSkeleton = waitingFirst && visibleMessages.length === 0
   if (showSkeleton && !sawSkeleton) setSawSkeleton(true)
   return (
@@ -1159,6 +1165,7 @@ export function ChatPanel({
         onGoToReply={goToReply}
         onEdit={handleEdit}
         onDelete={handleDelete}
+        onForward={forwardSheet.forward}
         onResend={resend}
         onDiscardFailed={discardFailed}
         highlight={highlight}
@@ -1209,7 +1216,7 @@ export function ChatPanel({
           <MessageInput onSend={handleSend} onTaskForm={onSlashTaskCommand} tasks={tasks} files={uploadedFiles} users={users} handoffKey={handoffKey} onPickFiles={sendFilesNow} meetingNote={meetingNote} />
         )}
       </div>
-
+      {forwardSheet.sheet}
     </div>
   )
 }

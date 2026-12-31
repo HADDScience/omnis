@@ -34,6 +34,12 @@ test("경로 패턴 — * 는 한 마디, ** 는 아래 전부, :uuid 는 uuid �
 test("API — 열린 것과 닫힌 것, 메서드로 나뉜 것", () => {
   assert.equal(internApiAllowed("/api/chat/messages", "POST"), true)
   assert.equal(internApiAllowed("/api/tasks/abc", "PATCH"), true)
+  // 글 전달 — 권한은 라우트가 글 · 방마다 다시 본다(lib/chat-forward.ts). 그 밖의 하위 경로는 닫힘
+  assert.equal(internApiAllowed("/api/chat/messages/abc/forward", "POST"), true)
+  assert.equal(internApiAllowed("/api/chat/messages/abc/meeting-pdf", "GET"), true)
+  assert.equal(internApiAllowed("/api/chat/messages/abc/meeting-pdf", "POST"), false)
+  assert.equal(internApiAllowed("/api/chat/messages/abc/other", "GET"), false)
+  assert.equal(internApiAllowed("/api/meeting-notes/abc/pdf", "GET"), false)
   assert.equal(internApiAllowed("/api/chat/rooms", "GET"), true)
   assert.equal(internApiAllowed("/api/chat/rooms", "POST"), false)
   assert.equal(internApiAllowed("/api/omnis", "GET"), true)
@@ -88,7 +94,7 @@ test("기간 — 마지막 날 다음 날 0시(서울)부터 막는다", () => {
 })
 
 test("도구 — 인턴 표 밖은 닫힌다", () => {
-  for (const open of ["search_knowledge", "get_task", "create_task", "post_message", "list_members", "browse_nas", "list_weekly_reports", "write_weekly_report"]) assert.equal(internToolAllowed(open), true, open)
+  for (const open of ["search_knowledge", "get_task", "create_task", "post_message", "forward_message", "list_members", "browse_nas", "list_weekly_reports", "write_weekly_report"]) assert.equal(internToolAllowed(open), true, open)
   for (const closed of ["list_ip", "crm_overview", "list_calendar", "company_profile", "list_objects", "write_omnis_card", "list_tax_invoices", "delete_weekly_report", "list_projects"])
     assert.equal(internToolAllowed(closed), false, closed)
   assert.equal(internAgentToolAllowed("draft_document"), true)

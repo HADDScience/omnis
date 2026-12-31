@@ -11,6 +11,7 @@ import { HugeiconsIcon } from "@hugeicons/react"
 import {
   AiMagicIcon,
   ArrowTurnBackwardIcon,
+  ArrowTurnForwardIcon,
   Delete02Icon,
   PencilEdit01Icon,
 } from "@hugeicons/core-free-icons"
@@ -33,6 +34,11 @@ import {
 import { layoutMessages, tidyBody } from "@/lib/chat-layout"
 import { mergeAlbumRuns } from "@/lib/photo-album"
 import { useLongPressMenu } from "@/components/chat/use-long-press"
+import type { ForwardView } from "@/lib/chat-forward-rules"
+import type { MeetingCard } from "@/lib/meeting-card"
+import { ForwardedBody } from "@/components/chat/forwarded"
+import { useForwardSheet } from "@/components/chat/forward-sheet"
+import { MeetingNoteCard } from "@/components/chat/meeting-card"
 import { isKakaoMessage } from "@/lib/message-edit"
 import { isWeeklyMessage, isWeeklyReportTask, type WeeklyCard } from "@/lib/weekly-report-format"
 import { WeeklyReportCard } from "@/components/chat/weekly-report-card"
@@ -56,6 +62,9 @@ interface Message {
   files?: FileInfo[]
   /** 주간보고 글이면 카드로 그린다 */
   weekly?: WeeklyCard | null
+  /** 전달한 글이면 원래 쓴 사람 · 시각 · 한마디 · 원문. 전달한 회의록이면 meeting 도 온다 */
+  forward?: ForwardView | null
+  meeting?: MeetingCard | null
   /** 고친 글은 시간 옆에 「수정됨」 */
   editedAt?: string | null
   /** 지운 글은 자리만 남는다 */
@@ -226,6 +235,7 @@ export function TaskThread({ taskId, taskName, messages, currentUserId, roomKey,
   const [editingId, setEditingId] = useState<string | null>(null)
   // 폰 — 줄을 길게 누르면 그 줄의 메뉴(답장 · 수정 · 삭제)를 붙잡아 연다
   const longPress = useLongPressMenu()
+  const forwardSheet = useForwardSheet(taskId, refresh)
   const [editDraft, setEditDraft] = useState("")
 
   /**
@@ -333,6 +343,7 @@ export function TaskThread({ taskId, taskName, messages, currentUserId, roomKey,
   }
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {forwardSheet.sheet}
       <Tabs defaultValue="thread" className="flex h-full flex-col">
         {/* #9: "결과" 탭 제거 — task-detail에 동일 체크리스트 존재 (중복 제거) */}
         <TabsList className="grid h-10 w-full shrink-0 grid-cols-2 rounded-none border-b bg-transparent p-0 in-data-[messenger]:h-12 in-data-[messenger]:[&_button]:text-[15.5px]">
@@ -390,6 +401,7 @@ export function TaskThread({ taskId, taskName, messages, currentUserId, roomKey,
                   )
                 }
                 const missing = missingOf(m)
+                const forwardedMeeting = m.forward && !m.deletedAt ? (m.meeting ?? null) : null
                 return (
                   <div
                     key={row.key}
@@ -476,12 +488,23 @@ export function TaskThread({ taskId, taskName, messages, currentUserId, roomKey,
                         >
                           {m.deletedAt ? (
                             m.content
+                          ) : m.forward ? (
+                            <ForwardedBody
+                              forward={forwardedMeeting ? { ...m.forward, body: "" } : m.forward}
+                              comment={<MessageContent content={tidyBody(m.forward.comment ?? "")} tasks={refs.tasks} />}
+                              body={<MessageContent content={tidyBody(m.forward.body)} tasks={refs.tasks} />}
+                            />
                           ) : (
                             <MessageContent content={tidyBody(missing ? missingAttachmentRest(missing) : m.files?.length ? visibleBody(m.content) : m.content)} tasks={refs.tasks} />
                           )}
                         </div>
                       )}
-                      {!m.deletedAt && !m.weekly && m.files && m.files.length > 0 && <MessageFiles files={m.files} />}
+                      {forwardedMeeting && (
+                        <div className="mt-1.5">
+                          <MeetingNoteCard meeting={forwardedMeeting} files={m.files ?? []} messageId={m.id} forwarded />
+                        </div>
+                      )}
+                      {!m.deletedAt && !m.weekly && !forwardedMeeting && m.files && m.files.length > 0 && <MessageFiles files={m.files} />}
                       {/* 「수정됨」 은 묶음 첫 줄 머리에만 있다 — 묶음 안에서 고친 줄에도 단다 */}
                       {!row.groupStart && m.editedAt && !m.deletedAt && <EditedMark createdAt={m.createdAt} editedAt={m.editedAt} />}
                       {missing && <MissingAttachmentTile attachment={missing} />}
@@ -509,10 +532,24 @@ export function TaskThread({ taskId, taskName, messages, currentUserId, roomKey,
                         >
                           <HugeiconsIcon icon={ArrowTurnBackwardIcon} size={13} />
                         </button>
+                        {!missing && (currentUserId === m.author.id || !isWeeklyMessage(m)) && (
+                          <button
+                            type="button"
+                            aria-label="전달"
+                            title="전달"
+                            onClick={() => {
+                              longPress.closeMenu()
+                              forwardSheet.forward(m._album ?? [m.id])
+                            }}
+                            className="rounded p-1 text-muted-foreground in-data-[messenger]:p-2 in-data-[messenger]:[&_svg]:size-[18px] hover:bg-muted"
+                          >
+                            <HugeiconsIcon icon={ArrowTurnForwardIcon} size={13} />
+                          </button>
+                        )}
                         {currentUserId === m.author.id && (
                           <>
                             {/* 카톡에서 옮겨 온 글은 카톡 원문과 같아야 해 고치지 않는다(lib/message-edit.ts) */}
-                            {!isKakaoMessage(m) && !isWeeklyMessage(m) && (
+                            {!isKakaoMessage(m) && !isWeeklyMessage(m) && !m.forward && (
                               <button
                                 type="button"
                                 aria-label="수정"

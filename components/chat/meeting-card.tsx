@@ -12,7 +12,7 @@ import { CardFiles, type CardFile } from "./card-files"
  * 머리에 종류 배지 · 제목, 그 아래 일시 · 장소 · 상대 기관 · 참석자 한 줄씩, 안건은 처음 몇 개만 보이고 나머지는 펼친다. 사진 · 파일은 카드 안 썸네일 줄.
  * 카드 판은 불투명(업무 카드와 같은 테두리 · 둥근 모서리). 글 본문은 서버에 그대로 남아 검색 · 알림 · AI 가 읽는다.
  */
-export function MeetingNoteCard({ meeting, files, messageId }: { meeting: MeetingCard; files: CardFile[]; messageId: string }) {
+export function MeetingNoteCard({ meeting, files, messageId, forwarded = false }: { meeting: MeetingCard; files: CardFile[]; messageId: string; /** 전달한 회의록 — PDF 도 이 글의 권한으로 받는다(원래 회의록은 열리지 않는다) */ forwarded?: boolean }) {
   const [open, setOpen] = useState(false)
   const hidden = meeting.agenda.length - MEETING_CARD_AGENDA_PREVIEW
   const agenda = open || hidden <= 0 ? meeting.agenda : meeting.agenda.slice(0, MEETING_CARD_AGENDA_PREVIEW)
@@ -31,7 +31,7 @@ export function MeetingNoteCard({ meeting, files, messageId }: { meeting: Meetin
           {/* 회의록 화면(/omnis/meetings)과 같은 PDF · 같은 권한(GET /api/meeting-notes/[id]/pdf — 코어 읽기 층 canSeeRow).
               카드가 보이는 사람은 그 방 글을 보는 사람이고, 회의록 공개 범위가 방을 따르므로 같은 사람만 받는다 */}
           <a
-            href={apiUrl(`/api/meeting-notes/${meeting.id}/pdf`)}
+            href={apiUrl(forwarded ? `/api/chat/messages/${messageId}/meeting-pdf` : `/api/meeting-notes/${meeting.id}/pdf`)}
             download
             data-meeting-card-pdf
             aria-label="회의록 PDF 내려받기"

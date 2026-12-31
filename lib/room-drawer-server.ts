@@ -1,6 +1,7 @@
 // 방 서랍 · 「N개 받기」 의 DB 쪽 — /api/chat/drawer(목록) · /api/chat/drawer/download(받을 주소)가 부른다.
 // 권한: 방은 roomAccess(채팅 글과 같다), 파일은 canSeeFile(lib/file-access.ts). 지운 글 · 시스템 글의 첨부는 없다.
 // 규칙(기간 · 종류 · 링크)은 lib/room-drawer.ts 의 순수 함수.
+import { findR2Object } from "@/lib/r2/read"
 import { prisma } from "@/lib/db"
 import { COMPANY_ROOM_PEOPLE_WHERE } from "@/lib/active-members"
 import { roomAccess } from "@/lib/chat-rooms"
@@ -211,7 +212,7 @@ export async function resolveDownload(roomId: string, userId: string, fileIds: s
   const rows = await prisma.file.findMany({
     where: { id: { in: ids }, message: { roomId, ...NORMAL_MESSAGE } },
     select: {
-      id: true, name: true, size: true, mimeType: true, privateToUserId: true, messageId: true,
+      id: true, name: true, size: true, mimeType: true, privateToUserId: true, messageId: true, sourceFileId: true,
       r2Object: { select: { key: true } },
       message: {
         select: {
@@ -229,7 +230,7 @@ export async function resolveDownload(roomId: string, userId: string, fileIds: s
   for (const id of ids) {
     const f = byId.get(id)
     if (!f || isSystemContent(f.message!.content) || !canSeeFile({ privateToUserId: f.privateToUserId, messageId: f.messageId, roomMemberIds: f.message!.room.members.map((m) => m.userId) }, userId)) continue
-    const r2Key = useR2 && f.size > MAX_UPLOAD_BYTES ? f.r2Object?.key : undefined
+    const r2Key = useR2 && f.size > MAX_UPLOAD_BYTES ? (f.sourceFileId ? await findR2Object(f.sourceFileId) : f.r2Object)?.key : undefined
     const url = r2Key
       ? await signedGetUrl(r2Key, fileResponseHeaders({ mimeType: f.mimeType, name: f.name, attachment: true }), { isPrivate: f.privateToUserId !== null })
       : `/api/files/${f.id}/raw`

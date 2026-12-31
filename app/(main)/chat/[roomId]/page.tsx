@@ -57,7 +57,7 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
   }
 
   if (room.kind === "COMPANY") {
-    const { messages, checkedAt } = await recentMessages(roomId)
+    const { messages, checkedAt } = await recentMessages(roomId, userId)
     return <CompanyRoom key={roomId} roomId={roomId} roomName={room.name} currentUserId={userId} initialMessages={messages} resume={{ checkedAt }} muted={muted} />
   }
 
@@ -65,7 +65,7 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
     // 사람끼리 1:1 · 단톡방(5단계). 참여자만 — roomAccess 를 지났어도 loadPeopleRoom 이 한 번 더 본다
     const people = await loadPeopleRoom(roomId, userId)
     if (!people) notFound()
-    const { messages, checkedAt } = await recentMessages(roomId)
+    const { messages, checkedAt } = await recentMessages(roomId, userId)
     return <PeopleRoom key={roomId} room={people} currentUserId={userId} initialMessages={messages} resume={{ checkedAt }} muted={muted} />
   }
 
@@ -76,7 +76,7 @@ export default async function RoomPage({ params }: { params: Promise<{ roomId: s
  * 첫 화면의 글 한 페이지 — 글 API 와 같은 모양. 읽기 전 시각을 함께 주면 화면이 그 뒤로 고치거나 지운 글만 묻는다.
  * 뒤로 가기는 받아 둔 이 화면을 다시 그리므로, 그 사이의 변경을 놓치지 않으려면 이 시각이 필요하다
  */
-async function recentMessages(roomId: string) {
+async function recentMessages(roomId: string, userId: string) {
   const checkedAt = new Date().toISOString()
   const recent = await prisma.chatMessage.findMany({
     // 글 API(GET /api/chat/messages)와 같은 범위 — 업무방에서 처음 쓴 글(threadOnly)은 방 화면에 넣지 않는다.
@@ -88,5 +88,5 @@ async function recentMessages(roomId: string) {
     include: MESSAGE_INCLUDE,
   })
   // 날짜를 글자로 — 폴링이 주는 글과 같은 모양이 된다
-  return { checkedAt, messages: JSON.parse(JSON.stringify(await shapeMessages(recent.reverse()))) }
+  return { checkedAt, messages: JSON.parse(JSON.stringify(await shapeMessages(recent.reverse(), userId))) }
 }

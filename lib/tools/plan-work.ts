@@ -1,5 +1,6 @@
 // 묶음 1(#248) 실행 — 업무 · 프로젝트 · 채팅 방 · 알림 · 주간보고. 정의는 lib/tools/defs-work.ts.
 // 쓰기는 계획(WritePlan)을 세우고, run 은 화면 API 가 부르는 서버 함수를 그대로 부른다. 권한도 그 함수가 본다.
+import { planForwardMessage } from "./plan-forward"
 import { planCreateMeetingNote } from "./plan-meeting"
 import { prisma } from "@/lib/db"
 import type { Caller } from "@/lib/omnis-mcp"
@@ -392,6 +393,7 @@ export const WORK_PLANNERS: Record<WorkWriteName, Planner> = {
   set_notification_prefs: planNotificationPrefs,
   delete_weekly_report: planDeleteWeeklyReport,
   create_meeting_note: planCreateMeetingNote,
+  forward_message: planForwardMessage,
   update_task_series: planUpdateTaskSeries,
 }
 

@@ -236,8 +236,8 @@ const B1_WRITE = [
   "delete_weekly_report",
   "create_meeting_note",
 ]
-// 2026-12-30 반복 업무 — 질문 경로 밖
-const SERIES_WRITE_NO_ASK = ["update_task_series"]
+// 2026-12-30 반복 업무 · 2026-12-31 글 전달 — 질문 경로 밖
+const SERIES_WRITE_NO_ASK = ["update_task_series", "forward_message"]
 // #248 묶음 3 — 지식 카드. 내 질문 기록은 질문 경로에 열지 않는다
 const B3_READ = ["omnis_card_history", "list_card_proposals", "list_bookmarks"]
 const B3_READ_NO_ASK = ["list_my_questions"]

@@ -97,6 +97,7 @@ Prisma 는 DB 소유자로 붙으므로 `lib/omnis-mcp.ts` 가 곧 권한 경계
 | `read_file` | 첨부 읽기 — 텍스트 본문 · 엑셀은 시트별 CSV · 이미지는 image content · 나머지(PDF·워드·한글)는 내려받기 링크 |
 | `list_notifications` | 본인 알림. 응답 대기(업무 수락·완료 확인)를 먼저 |
 | `post_message` | **채팅에 글.** `lib/chat-post.postChatMessage` — 화면과 같은 길. `files` 로 첨부 |
+| `forward_message` | **글 전달.** `lib/chat-forward.forwardMessage` — 채팅 메뉴 「전달」 과 같은 길. `confirm=true` 일 때만 쓴다 |
 | `create_task` | 업무 생성 + 담당자 수락 알림 + 채팅에 지시·카드 게시 + 색인 |
 | `upload_file` | 텍스트(`content`)·작은 바이너리(`content_base64`)를 NAS 에 올리고 파일 ID 를 준다 |
 | `create_upload_link` | 셸에서 `curl -F file=@…` 로 올리는 10분짜리 서명 링크 |

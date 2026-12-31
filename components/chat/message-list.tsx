@@ -10,6 +10,7 @@ import { format } from "date-fns"
 import { HugeiconsIcon } from "@hugeicons/react"
 import {
   ArrowTurnBackwardIcon,
+  ArrowTurnForwardIcon,
   Cancel01Icon,
   Delete02Icon,
   Download04Icon,
@@ -47,6 +48,8 @@ import { MeetingNoteCard } from "@/components/chat/meeting-card"
 import { isWeeklyMessage, type WeeklyCard } from "@/lib/weekly-report-format"
 import { WeeklyReportCard } from "@/components/chat/weekly-report-card"
 import { riseFromComposer } from "@/components/chat/rise-from-composer"
+import type { ForwardView } from "@/lib/chat-forward-rules"
+import { ForwardedBody } from "@/components/chat/forwarded"
 import { trimUrlTail } from "@/lib/url-tail"
 export interface FileInfo {
   id: string
@@ -95,6 +98,8 @@ interface Message {
   meeting?: MeetingCard | null
   /** 주간보고 글이면 카드로 그린다(components/chat/weekly-report-card.tsx) */
   weekly?: WeeklyCard | null
+  /** 전달한 글이면 원래 쓴 사람 · 시각 · 한마디 · 원문(components/chat/forwarded.tsx) */
+  forward?: ForwardView | null
 }
 
 /** 말풍선 안에서 검색어가 걸린 자리들. 링크 · 칩 경계를 넘는 일치는 잡지 않는다 */
@@ -148,6 +153,8 @@ interface MessageListProps {
   /** 내 글 고치기. 저장이 끝나면 목록을 다시 읽는 것은 부모가 한다 */
   onEdit?: (id: string, content: string) => Promise<void>
   onDelete?: (id: string) => Promise<void>
+  /** 다른 방으로 전달 — 사진 묶음이면 묶인 글 id 전부 */
+  onForward?: (ids: string[]) => void
   /** 보내지 못한 글 다시 보내기 · 거두기 (보내는 중 말풍선 id) */
   onResend?: (tempId: string) => void
   onDiscardFailed?: (tempId: string) => void
@@ -186,6 +193,7 @@ export function MessageList({
   onGoToReply,
   onEdit,
   onDelete,
+  onForward,
   onResend,
   onDiscardFailed,
   highlight = null,
@@ -642,7 +650,14 @@ export function MessageList({
                           <span className="text-[10.5px] opacity-70 in-data-[messenger]:text-[12.5px]">Enter 저장 · Esc 취소</span>
                         </div>
                       ) : meetingCard ? (
-                        <MeetingNoteCard meeting={meetingCard} files={msg.files ?? []} messageId={msg.id} />
+                        <div className="flex flex-col gap-1.5">
+                          {msg.forward && (
+                            <div data-forward-head className="max-w-[380px] whitespace-pre-wrap break-keep px-1 text-left text-foreground [overflow-wrap:anywhere]">
+                              <ForwardedBody forward={{ ...msg.forward, body: "" }} comment={<MessageContent content={msg.forward.comment ?? ""} tasks={tasks} isMe={false} />} body={null} />
+                            </div>
+                          )}
+                          <MeetingNoteCard meeting={meetingCard} files={msg.files ?? []} messageId={msg.id} forwarded={!!msg.forward} />
+                        </div>
                       ) : weeklyCard ? (
                         <WeeklyReportCard weekly={weeklyCard} files={msg.files ?? []} messageId={msg.id} mine={isMe && !selectionMode} />
                       ) : (
@@ -675,6 +690,12 @@ export function MessageList({
                             )}
                             {msg.deletedAt ? (
                               msg.content
+                            ) : msg.forward ? (
+                              <ForwardedBody
+                                forward={msg.forward}
+                                comment={<MessageContent content={tidyBody(msg.forward.comment ?? "")} tasks={tasks} isMe={mine} />}
+                                body={<MessageContent content={tidyBody(msg.forward.body)} tasks={tasks} isMe={mine} />}
+                              />
                             ) : (
                               <MessageContent content={tidyBody(missing ? missingAttachmentRest(missing) : msg.files?.length ? visibleBody(msg.content) : msg.content)} tasks={tasks} isMe={mine} />
                             )}
@@ -727,9 +748,24 @@ export function MessageList({
                             <HugeiconsIcon icon={ArrowTurnBackwardIcon} size={13} />
                           </button>
                         )}
+                        {/* 남의 주간보고 · 첨부 원본이 없는 글은 서버도 받지 않는다(lib/chat-forward-rules.ts) */}
+                        {onForward && !missing && (isMe || !isWeeklyMessage(msg)) && (
+                          <button
+                            type="button"
+                            aria-label="전달"
+                            title="전달"
+                            onClick={() => {
+                              longPress.closeMenu()
+                              onForward(albumIds)
+                            }}
+                            className="rounded p-1 text-muted-foreground in-data-[messenger]:p-2 in-data-[messenger]:[&_svg]:size-[18px] hover:bg-muted"
+                          >
+                            <HugeiconsIcon icon={ArrowTurnForwardIcon} size={13} />
+                          </button>
+                        )}
                         {/* 카톡에서 옮겨 온 글은 카톡 원문과 같아야 해 고치지 않는다(lib/message-edit.ts) */}
                         {/* 회의록 글은 글을 고치면 카드(회의록 행)와 어긋나 고치지 않는다 */}
-                        {isMe && onEdit && !isKakaoMessage(msg) && !msg.meeting && !isWeeklyMessage(msg) && (
+                        {isMe && onEdit && !isKakaoMessage(msg) && !msg.meeting && !msg.forward && !isWeeklyMessage(msg) && (
                           <button
                             type="button"
                             aria-label="수정"

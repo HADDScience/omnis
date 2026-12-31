@@ -1,6 +1,8 @@
 // 첨부 파일의 실물을 연다. 올린 파일이든 NAS 연결이든 읽는 곳은 이것만 부른다.
 // 읽는 곳: /api/files/[id]/raw · MCP read_file · MCP 내려받기 링크
 import { Readable } from "node:stream"
+import { prisma } from "@/lib/db"
+import { isSharedFilePath } from "@/lib/chat-forward-rules"
 import { MAX_UPLOAD_BYTES } from "@/lib/constants"
 import { getObject, getObjectRange, objectKeyFor, type DavResponse } from "@/lib/storage"
 import { readFile, normalizeNasPath } from "@/lib/nas"
@@ -15,10 +17,19 @@ export type FileObject = DavResponse & {
   large?: { contentLength: number; contentRange?: string; unsatisfiable?: boolean }
 }
 
+/** 실물을 가진 파일의 id — 전달한 글의 첨부(path 끝의 표시)만 DB 를 본다. 보통 파일은 자기 id 그대로다(lib/chat-forward.ts) */
+export async function storageFileId(file: { id: string; path: string }): Promise<string> {
+  if (!isSharedFilePath(file.path)) return file.id
+  const row = await prisma.file.findUnique({ where: { id: file.id }, select: { sourceFileId: true } })
+  return row?.sourceFileId ?? file.id
+}
+
 export async function openFileObject(
-  file: { id: string; name: string; path: string; size: number },
+  given: { id: string; name: string; path: string; size: number },
   opts: { rangeHeader?: string | null } = {},
 ): Promise<FileObject> {
+  // 권한은 부르는 쪽이 받은 파일 행으로 이미 봤다. 여기서는 실물의 자리만 바꾼다
+  const file = { ...given, id: await storageFileId(given) }
   const linked = nasPathOf(file.path)
   if (linked === null) {
     // 4MB 이하는 표를 찾아보지 않는다 — 작은 파일 읽기에 DB 질의를 더하지 않는다
