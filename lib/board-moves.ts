@@ -34,6 +34,14 @@ export function addMove<S extends string>(moves: BoardMoves<S>, id: string, stat
   return next
 }
 
+/** 옮기기 전(before)으로 — to 로 옮긴 그대로인 것만. 그 사이 다시 옮긴 카드는 두고, 앞서 옮겨 둔 값이 있었으면 그 값으로 */
+export function undoMoves<S extends string>(moves: BoardMoves<S>, ids: readonly string[], to: S, before: BoardMoves<S>): BoardMoves<S> {
+  return ids.reduce((next, id) => {
+    if (next[id] !== to) return next
+    return before[id] && before[id] !== to ? addMove(next, id, before[id]) : dropMove(next, id)
+  }, moves)
+}
+
 /** 하나를 뺀다 — 실패해서 되돌릴 때 */
 export function dropMove<S extends string>(moves: BoardMoves<S>, id: string): BoardMoves<S> {
   if (!(id in moves)) return moves

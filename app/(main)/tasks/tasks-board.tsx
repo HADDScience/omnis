@@ -2,7 +2,7 @@
 
 import { InstructedChip } from "@/components/tasks/instructed-chip"
 import { UNASSIGNED_LABEL } from "@/lib/task-unassigned"
-import { useEffect, useMemo, useState, type ReactNode, type SyntheticEvent } from "react"
+import { useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
 import {
@@ -31,7 +31,9 @@ import { CompletedAt } from "@/components/tasks/completed-at"
 import { TreeHead, TreeIndent, TreeToggle } from "@/components/tasks/task-tree-row"
 import { useTaskTreeOpen } from "@/components/tasks/use-task-tree-open"
 import { ancestorIds, groupRows, restTasks, type GroupParents, type GroupRow } from "@/lib/task-groups"
-import { addMove, applyMoves, dropMove, pruneMoves, type BoardMoves } from "@/lib/board-moves"
+import { addMove, applyMoves, pruneMoves, undoMoves, type BoardMoves } from "@/lib/board-moves"
+import { MoveChildrenDialog, type MoveQuestion } from "@/components/tasks/move-children-dialog"
+import { movesTo, type ChildrenAsk, type ChildrenMove } from "@/lib/task-children-move"
 
 /** 열마다 처음 그리는 카드 수 · 내릴 때 더 그리는 수 — 폰 한 화면이 카드 8~9장이다 */
 const COLUMN_FIRST = 30
@@ -381,16 +383,33 @@ interface TasksBoardProps {
   initialTasks: KanbanTask[]
   /** 묶음의 상위(lib/task-groups.ts) — 없으면 묶지 않는다 */
   parents?: GroupParents
+  /** 받은 업무 전체의 위계 — 묶지 않는 보기에서도 어느 카드가 하위인지 안다 */
+  lineage?: GroupParents
+  /** 상위 업무를 옮길 때 하위 업무를 어떻게 할지(use-children-move.ts) */
+  childrenMove?: ChildrenMove
+  onChildrenMove?: (next: ChildrenMove) => Promise<boolean>
   /** 담당 미배정 카드의 「담당 지정」 후보 · 고른 뒤 할 일(낙관적 갱신은 부모가 한다). 없으면 「미배정」 표만 */
   members?: Person[]
   onAssign?: AssignFn
 }
 
-export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssign }: TasksBoardProps) {
+/** 답을 기다리는 물음 — 카드는 이미 새 칸에 있고, 닫으면 undo 가 되돌린다 */
+interface PendingQuestion extends MoveQuestion {
+  key: number
+  to: Status
+  ids: string[]
+  undo: () => void
+}
+
+export function TasksBoard({ initialTasks, parents = NO_PARENTS, lineage = parents, childrenMove = "ask", onChildrenMove, members, onAssign }: TasksBoardProps) {
   // 옮긴 카드는 서버 목록과 따로 들고 있다가 서버가 같은 상태를 내리면 걷는다(lib/board-moves.ts).
   // 서버 목록을 통째로 상태에 복사해 두면, 받은 목록이 바뀔 때(필터 · 다른 저장 뒤 새로고침) 옮긴 카드가 옛 칸으로 돌아갔다
   const [moves, setMoves] = useState<BoardMoves<Status>>({})
   useEffect(() => setMoves((m) => pruneMoves(m, initialTasks)), [initialTasks])
+  const latestMoves = useRef(moves)
+  useEffect(() => {
+    latestMoves.current = moves
+  }, [moves])
   // 완료로 옮기면 완료 시각도 그 자리에서 — 서버 값(completionPatch)이 오면 그것으로 바뀐다
   const tasks = useMemo(
     () => applyMoves(initialTasks, moves, (t, status) => ({ ...t, status, completedAt: status === "DONE" ? (t.completedAt ?? new Date().toISOString()) : null })),
@@ -398,6 +417,10 @@ export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssi
   )
   const [dragging, setDragging] = useState<KanbanTask | null>(null)
   const [activeStatus, setActiveStatus] = useState<Status>("TODO")
+  // 물음은 하나씩 — 답을 기다리는 사이 다른 상위 업무를 또 옮겼으면 뒤에 선다. 닫히는 동안에는 마지막 물음을 그대로 그린다
+  const [questions, setQuestions] = useState<PendingQuestion[]>([])
+  const [lastQuestion, setLastQuestion] = useState<PendingQuestion | null>(null)
+  const questionKey = useRef(0)
   const router = useRouter()
   // 터치는 꾹 눌러야 끌린다 — 바로 잡으면 목록을 넘기려던 손가락이 카드를 옮겼다
   const sensors = useSensors(
@@ -440,7 +463,14 @@ export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssi
     setDragging(t ?? null)
   }
 
-  async function onDragEnd(e: DragEndEvent) {
+  /** 받은 열 맨 앞으로 — 응답을 기다리지 않는다. 되돌리는 함수를 준다(그 사이 다시 옮긴 카드는 그 이동이 이긴다) */
+  function place(ids: readonly string[], to: Status) {
+    const before = latestMoves.current
+    setMoves((m) => ids.reduce((next, id) => addMove(next, id, to), m))
+    return () => setMoves((m) => undoMoves(m, ids, to, before))
+  }
+
+  function onDragEnd(e: DragEndEvent) {
     setDragging(null)
     const taskId = e.active.id as string
     const newStatus = e.over?.data.current?.status as Status | undefined
@@ -448,8 +478,9 @@ export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssi
     const task = tasks.find((t) => t.id === taskId)
     if (!task || task.status === newStatus) return
 
-    // 받은 열 맨 앞으로 — 응답을 기다리지 않는다
-    setMoves((m) => addMove(m, taskId, newStatus))
+    // 늘 함께 옮기기로 골라 두었으면 보드에 있는 하위 카드도 같이 옮긴다. 상위 카드가 맨 앞에 오게 마지막에 놓는다
+    const below = childrenMove === "with" ? tasks.filter((t) => movesTo(t.status, newStatus) && ancestorIds(t.id, lineage).includes(taskId)).map((t) => t.id) : []
+    const undo = place([...below, taskId], newStatus)
     // 받은 열에서 접힌 묶음에 들어가면 놓은 카드가 보이지 않는다 — 그 열의 상위를 편다
     const up = ancestorIds(taskId, parents)
     const statusOf = new Map(tasks.map((t) => [t.id, t.status]))
@@ -457,21 +488,62 @@ export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssi
       up.filter((id) => statusOf.get(id) === newStatus),
       up.map((id) => foldKey(newStatus, id)),
     )
+    void save(taskId, newStatus, childrenMove, below, undo)
+  }
 
+  /** 저장. 옮길 하위 업무가 있는데 아직 고르지 않았으면 서버는 바꾸지 않고 물음(ask)을 돌려준다 */
+  async function save(taskId: string, to: Status, children: ChildrenMove, below: readonly string[], undo: () => void) {
     const res = await fetch(apiUrl(`/api/tasks/${taskId}`), {
       method: "PATCH",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ status: newStatus }),
+      body: JSON.stringify({ status: to, children }),
     }).catch(() => null)
     if (!res?.ok) {
       // 401 은 로그인이 끝난 것 — 알림 · 로그인 화면 이동은 셸(SessionExpiryWatch)이 한 번만 한다
       if (res?.status !== 401) toast.error("상태 변경 실패")
-      // 그 사이 다시 옮겼으면 그 이동이 이긴다
-      setMoves((m) => (m[taskId] === newStatus ? dropMove(m, taskId) : m))
-    } else {
-      router.refresh()
+      undo()
+      return
     }
+    const body = (await res.json().catch(() => null)) as { ask?: ChildrenAsk; movedIds?: string[] } | null
+    if (body?.ask) {
+      // 기다리는 사이 다른 칸으로 또 옮겼으면 그 이동이 묻는다
+      if (latestMoves.current[taskId] !== to) return
+      const { ids, blocked } = body.ask
+      const label = COLUMNS.find((c) => c.key === to)!.label
+      const question: PendingQuestion = { key: ++questionKey.current, taskId, to, label, ids, count: ids.length, blocked, undo }
+      setQuestions((q) => [...q, question])
+      return
+    }
+    // 서버가 옮기지 않은 하위 카드(그 사이 끝난 업무)는 제자리로
+    if (below.length) {
+      const moved = new Set(body?.movedIds ?? [])
+      const kept = below.filter((id) => !moved.has(id))
+      if (kept.length) setMoves((m) => undoMoves(m, kept, to, {}))
+    }
+    router.refresh()
   }
+
+  function closeQuestion(q: PendingQuestion) {
+    setLastQuestion(q)
+    setQuestions((all) => all.filter((x) => x.key !== q.key))
+  }
+
+  function answer(q: PendingQuestion, choice: "with" | "only", remember: boolean) {
+    closeQuestion(q)
+    if (remember)
+      void onChildrenMove?.(choice).then((ok) => {
+        if (!ok) toast.error("선택을 저장하지 못했습니다")
+      })
+    const onBoard = new Set(tasks.map((t) => t.id))
+    const below = choice === "with" ? q.ids.filter((id) => onBoard.has(id)) : []
+    const undoBelow = below.length ? place([...below, q.taskId], q.to) : null
+    void save(q.taskId, q.to, choice, below, () => {
+      q.undo()
+      undoBelow?.()
+    })
+  }
+
+  const question = questions[0] ?? lastQuestion
 
   return (
     // id 를 정해 둔다 — 비우면 dnd-kit 이 매기는 번호(DndDescribedBy-n)가 서버와 어긋나 hydration 오류가 난다
@@ -524,6 +596,18 @@ export function TasksBoard({ initialTasks, parents = NO_PARENTS, members, onAssi
           </div>
         )}
       </DragOverlay>
+      {question && (
+        <MoveChildrenDialog
+          key={question.key}
+          question={question}
+          open={questions[0]?.key === question.key}
+          onChoose={(choice, remember) => answer(question, choice, remember)}
+          onCancel={() => {
+            closeQuestion(question)
+            question.undo()
+          }}
+        />
+      )}
     </DndContext>
   )
 }

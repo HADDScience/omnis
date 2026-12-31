@@ -4,7 +4,7 @@
 // - 이미 완료인 업무를 다시 완료로 저장하면 그대로(처음 완료한 시각을 지키려고)
 // - 완료가 아닌 상태로 바꾸면 비운다
 // - 상태를 건드리지 않으면 아무것도 바꾸지 않는다
-import type { TaskStatus } from "@/generated/prisma/client"
+import type { Prisma, TaskStatus } from "@/generated/prisma/client"
 
 export function completionPatch(
   before: TaskStatus | string | null | undefined,
@@ -14,6 +14,16 @@ export function completionPatch(
   if (!after) return {}
   if (after === "DONE") return before === "DONE" ? {} : { completedAt: at }
   return { completedAt: null }
+}
+
+/** 상태와 함께 바뀌는 값 — 완료 시 workEnd, 진행 중이면 workStart. 완료 시각은 completionPatch 가 정한다 */
+export function statusPatch(before: TaskStatus | null, status: TaskStatus, at: Date = new Date()) {
+  return {
+    status,
+    ...(status === "DONE" ? { workEnd: at } : {}),
+    ...(status === "IN_PROGRESS" ? { workStart: at } : {}),
+    ...completionPatch(before, status, at),
+  } satisfies Prisma.TaskUncheckedUpdateManyInput
 }
 
 const pad = (n: number) => String(n).padStart(2, "0")

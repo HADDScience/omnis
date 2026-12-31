@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from "next/server"
+import { after, NextRequest, NextResponse } from "next/server"
 import { canReadTaskId } from "@/lib/task-access-server"
 import { prisma, prismaAll } from "@/lib/db"
 import { auth as staffAuth, authWithIntern as auth } from "@/lib/auth"
@@ -7,7 +7,9 @@ import { ancestorsOf, breadcrumbFor, childrenOf, internMoveError, setParent } fr
 import { visibleMessageWhere } from "@/lib/chat-rooms"
 import { deleteEmbeddingsSafe } from "@/lib/embeddings"
 import { apiError, parseJson, writeActivity } from "@/lib/api"
-import { updateTask, type UpdateTaskInput } from "@/lib/task-update"
+import { TASK_STATUSES, updateTask, type UpdateTaskInput } from "@/lib/task-update"
+import { ChildrenMoveSchema } from "@/lib/task-children-move"
+import { askChildren, moveWithChildren } from "@/lib/task-children-move-server"
 
 interface Props {
   params: Promise<{ taskId: string }>
@@ -71,7 +73,7 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   }
 
   const { taskId } = await params
-  const body = await parseJson<UpdateTaskInput & { parentTaskId?: string | null }>(req)
+  const body = await parseJson<UpdateTaskInput & { parentTaskId?: string | null; children?: unknown }>(req)
   if (!body) return apiError(400, "잘못된 JSON 요청")
 
   const userId = session.user.id
@@ -82,7 +84,28 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   if (intern && !intern.taskIds.has(taskId)) return apiError(404, "업무를 찾을 수 없습니다")
   if (!(await canReadTaskId(taskId, userId))) return apiError(404, "업무를 찾을 수 없습니다")
 
-  const { parentTaskId, ...rest } = body
+  const { parentTaskId, children, ...rest } = body
+
+  // 보드에서 상위 업무를 옮길 때 — 하위 업무를 어떻게 할지(lib/task-children-move.ts). 상태만 바꾸는 요청에만 붙는다
+  if (children !== undefined) {
+    const choice = ChildrenMoveSchema.safeParse(children)
+    const status = rest.status
+    if (!choice.success || !status || !TASK_STATUSES.includes(status) || parentTaskId !== undefined || Object.keys(rest).length !== 1) {
+      return apiError(400, "children 은 status 와만 함께 보냅니다 (ask · with · only)")
+    }
+    if (choice.data !== "only") {
+      const mover = { userId, intern }
+      const ask = await askChildren(taskId, status, mover)
+      if (ask.ids.length > 0) {
+        // 아직 아무것도 바꾸지 않았다 — 화면이 묻고 with · only 로 다시 보낸다
+        if (choice.data === "ask") return NextResponse.json({ ask })
+        const { movedIds, background } = await moveWithChildren(taskId, status, mover)
+        after(background)
+        return NextResponse.json({ id: taskId, status, movedIds })
+      }
+    }
+  }
+
   // 인턴은 프로젝트 · 제품을 고르지 않는다 — 회사 전체 목록이다
   if (intern && (rest.projectId !== undefined || rest.productId !== undefined)) {
     return apiError(400, "프로젝트는 고를 수 없습니다")

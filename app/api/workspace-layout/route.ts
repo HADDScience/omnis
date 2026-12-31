@@ -35,7 +35,7 @@ export async function PUT(req: NextRequest) {
 
 /**
  * 칸 몇 개만 합친다(서버에서 jsonb 로) — 읽고 합쳐 다시 쓰는 PUT 과 달리, 같은 때 다른 기기 · 다른 기능이 쓴 칸을 덮지 않는다.
- * 받는 칸은 lib/nav-collapse.ts WorkspaceLayoutPatchSchema 에 적은 것뿐(지금은 PC nav 접힘)
+ * 받는 칸은 lib/nav-collapse.ts WorkspaceLayoutPatchSchema 에 적은 것뿐
  */
 export async function PATCH(req: NextRequest) {
   const session = await auth()
