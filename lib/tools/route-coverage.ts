@@ -291,6 +291,8 @@ export const ROUTE_COVERAGE: Record<string, Coverage> = {
   "reports/weekly GET": ["list_weekly_reports"],
   "reports/weekly POST": ["write_weekly_report"],
   "reports/weekly PATCH": ["write_weekly_report"],
+  "reports/weekly/form GET": ["list_weekly_reports", "list_tasks"],
+  "reports/weekly/form POST": ["write_weekly_report"],
   "reports/weekly DELETE": ["delete_weekly_report"],
   "sso/jwks GET": system(AUTH),
   "sso/redeem POST": system(AUTH),

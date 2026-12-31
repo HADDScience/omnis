@@ -13,6 +13,7 @@ import { syncEmbeddingsSafe, deleteEmbeddingsSafe } from "@/lib/embeddings"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { roomAccess } from "@/lib/chat-rooms"
 import { messageChangeRefusal } from "@/lib/message-edit"
+import { isWeeklyMessage } from "@/lib/weekly-report-format"
 
 export const maxDuration = 60
 
@@ -108,6 +109,8 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   if (await prisma.meetingNote.findUnique({ where: { messageId }, select: { id: true } })) {
     return NextResponse.json({ error: "회의록 글은 고칠 수 없어요" }, { status: 400 })
   }
+  // 주간보고 글 — 시트로 고친다(lib/weekly-report-submit.ts)
+  if (isWeeklyMessage(message)) return NextResponse.json({ error: "주간보고 글은 주간보고 시트에서 고쳐 주세요" }, { status: 400 })
   // 같은 본문이면 고친 것이 아니다 — 「수정됨」 · 이력 · 재구성을 남기지 않는다
   if (content === message.content) return NextResponse.json({ error: "바뀐 내용이 없습니다" }, { status: 400 })
 

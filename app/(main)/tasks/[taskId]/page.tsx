@@ -24,6 +24,9 @@ import { TaskSeriesPanel } from "@/components/tasks/task-series-panel"
 import { seriesOfTask } from "@/lib/task-series-server"
 import { threadTaskScope } from "@/lib/task-thread-scope-server"
 import { threadTaskWhere } from "@/lib/task-thread-scope"
+import { weeklyCardsFor } from "@/lib/weekly-report-cards"
+import { isWeeklyReportTask } from "@/lib/weekly-report-format"
+import { WeeklyReportButton } from "@/components/chat/weekly-report-button"
 
 export const dynamic = "force-dynamic"
 
@@ -150,6 +153,7 @@ export default async function TaskDetailPage({ params }: Props) {
   }
 
   // 지운 글은 자리만 남긴다 — 본문과 첨부는 넘기지 않는다(채팅 목록 API 와 같은 규칙)
+  const weekly = await weeklyCardsFor(threadMessages)
   const sidebarMessages = threadMessages.map((m) => ({
     id: m.id,
     sourceId: m.sourceId,
@@ -161,6 +165,7 @@ export default async function TaskDetailPage({ params }: Props) {
     // 하위 업무 글 — 어느 업무 글인지. 답장은 그 업무에 저장한다
     thread: (m.taskId && scope.children.get(m.taskId)) || null,
     files: m.deletedAt ? [] : m.files,
+    weekly: weekly.get(m.id) ?? null,
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,
@@ -196,6 +201,11 @@ export default async function TaskDetailPage({ params }: Props) {
           >
             이 업무 대화 보기
           </Link>
+          {isWeeklyReportTask(task.name) && (
+            <div className="mx-auto w-full max-w-3xl px-4 pt-3">
+              <WeeklyReportButton roomId={task.id} taskId={task.id} />
+            </div>
+          )}
           {/* 옴니스 새 대화로 이 업무를 이어 간다 — 확인 한 번 뒤 첫 글이 저절로 보내진다(components/tasks/start-with-omnis.tsx) */}
           <div className="mx-auto w-full max-w-3xl px-4 pt-3">
             <StartWithOmnis

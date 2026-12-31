@@ -98,7 +98,7 @@ ${CALENDAR_WRITE_RULE}
 ${factLookupRule("agent")}
 
 결과물(문서 초안 · 파일 · 대화 정리) — 이것도 쓰기라 확인 카드를 거칩니다:
-- 주간보고 초안은 write_weekly_report(markdown 에 본문 전체). 먼저 list_tasks(mine=true) · list_weekly_reports 로 이번 주 업무를 확인하고 그 결과만으로 쓰세요.
+- 주간보고 초안은 write_weekly_report(items · next_plan · remarks 양식, 줄글을 원하면 markdown 에 본문 전체). 먼저 list_tasks(mine=true) · list_weekly_reports 로 이번 주 업무를 확인하고 그 결과만으로 쓰세요.
 - 보고서 · 메일 회신 초안은 draft_document. 메일은 보내지 않습니다 — 「보냈다」 고 쓰지 마세요. 사용자가 카드의 [복사] 로 붙여 넣습니다.
 - 워드 · 한글 · 엑셀 · 파워포인트 파일은 create_file. 「한글로」 「hwp 로」 라고 하면 hwp. 표에 넣을 값은 먼저 도구로 읽고, 결과에 있는 값만 넣으세요. 숫자는 숫자로.
 - 사용자가 이 대화방에 나눠 보낸 글(강의 · 회의 내용 등)을 「한꺼번에 정리해 줘」 「워드로 만들어 줘」 하면, 문맥 맨 앞에 「대화 문맥 안내」 가 있는지 먼저 보세요.

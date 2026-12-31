@@ -12,6 +12,9 @@ import { Spinner } from "@/components/ui/spinner"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Edit02Icon, CheckmarkCircle02Icon } from "@hugeicons/core-free-icons"
 import { apiUrl } from "@/lib/base-path"
+import { weeklyFormOf } from "@/lib/weekly-report-format"
+import { WeeklyReportButton } from "@/components/chat/weekly-report-button"
+import { WeeklyReportView } from "@/components/chat/weekly-report-view"
 
 interface Report {
   id: string
@@ -27,10 +30,13 @@ interface Report {
   submittedAt: string | null
 }
 
-export function ReportDetail({ report }: { report: Report }) {
+/** place — 「고치기」 가 여는 자리(마지막으로 올린 글). 없으면 보고서만 고친다 */
+export function ReportDetail({ report, place }: { report: Report; place: { roomId: string; taskId: string | null } | null }) {
   const router = useRouter()
   const content = (report.content ?? {}) as { markdown?: string; draft?: string }
   const markdown = content.markdown || content.draft || ""
+  // 시트(또는 AI)로 쓴 양식 — 예전 본문(markdown · 초안)이 있으면 그 아래에 그대로 보인다
+  const form = weeklyFormOf(report.content)
 
   const [editing, setEditing] = useState(false)
   const [editValue, setEditValue] = useState(markdown)
@@ -86,7 +92,7 @@ export function ReportDetail({ report }: { report: Report }) {
             <Badge variant={report.status === "제출 완료" ? "default" : "secondary"}>
               {report.status}
             </Badge>
-            {!editing && (
+            {!editing && (!form || markdown) && (
               <Button variant="outline" size="sm" className="gap-1.5" onClick={() => setEditing(true)}>
                 <HugeiconsIcon icon={Edit02Icon} size={14} />
                 편집
@@ -96,8 +102,17 @@ export function ReportDetail({ report }: { report: Report }) {
         </CardContent>
       </Card>
 
+      {form && (
+        <Card>
+          <CardContent className="flex flex-col gap-3 pt-6 text-[14px] leading-[1.6]">
+            <WeeklyReportView report={form} />
+            <WeeklyReportButton label="고치기" className="h-[44px] self-end" roomId={place?.roomId ?? null} taskId={place?.taskId ?? null} week={report.isoWeek} />
+          </CardContent>
+        </Card>
+      )}
+
       {/* 본문 */}
-      <Card>
+      {(!form || markdown || editing) && <Card>
         <CardHeader>
           <CardTitle className="text-sm">보고서 내용</CardTitle>
         </CardHeader>
@@ -132,7 +147,7 @@ export function ReportDetail({ report }: { report: Report }) {
             </p>
           )}
         </CardContent>
-      </Card>
+      </Card>}
 
       {/* 제출 버튼 */}
       {report.status !== "제출 완료" && (

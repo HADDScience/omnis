@@ -34,6 +34,9 @@ import { layoutMessages, tidyBody } from "@/lib/chat-layout"
 import { mergeAlbumRuns } from "@/lib/photo-album"
 import { useLongPressMenu } from "@/components/chat/use-long-press"
 import { isKakaoMessage } from "@/lib/message-edit"
+import { isWeeklyMessage, isWeeklyReportTask, type WeeklyCard } from "@/lib/weekly-report-format"
+import { WeeklyReportCard } from "@/components/chat/weekly-report-card"
+import { WeeklyReportButton } from "@/components/chat/weekly-report-button"
 import { apiUrl } from "@/lib/base-path"
 import { writeSnapshot } from "@/lib/room-snapshot"
 import { anchoredMessageId } from "@/lib/answer-actions"
@@ -51,6 +54,8 @@ interface Message {
   isTaskInstruction: boolean
   kind?: string
   files?: FileInfo[]
+  /** 주간보고 글이면 카드로 그린다 */
+  weekly?: WeeklyCard | null
   /** 고친 글은 시간 옆에 「수정됨」 */
   editedAt?: string | null
   /** 지운 글은 자리만 남는다 */
@@ -132,7 +137,7 @@ function useThreadRefs(): ThreadRefs {
   return refs
 }
 
-export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged }: TaskSidebarProps) {
+export function TaskThread({ taskId, taskName, messages, currentUserId, roomKey, onChanged }: TaskSidebarProps) {
   const refs = useThreadRefs()
   const slug = refs.tasks.find((t) => t.id === taskId)?.slug
   const systemMessages = messages.filter(
@@ -346,6 +351,11 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
         </TabsList>
 
         <TabsContent value="thread" className="mt-0 flex min-h-0 flex-1 flex-col p-0">
+          {isWeeklyReportTask(taskName) && (
+            <div data-weekly-thread-bar className="shrink-0 border-b px-3 py-2">
+              <WeeklyReportButton roomId={taskId} taskId={taskId} onPosted={refresh} className="h-[44px] w-full" />
+            </div>
+          )}
           <div className="relative flex min-h-0 flex-1 flex-col">
           {/* 위로 올려 읽는 중 — 끌어내리지 않고 단추로 알린다(전사방 · 옴니스 방과 같은 부품) */}
           <ScrollToBottom show={away || unseen > 0} count={unseen} onClick={jumpToLatest} />
@@ -456,6 +466,8 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                           />
                           <span className="text-[10.5px] text-muted-foreground in-data-[messenger]:text-[12.5px]">Enter 저장 · Esc 취소</span>
                         </div>
+                      ) : m.weekly && !m.deletedAt ? (
+                        <WeeklyReportCard weekly={m.weekly} files={m.files ?? []} messageId={m.id} mine={currentUserId === m.author.id} />
                       ) : (
                         <div
                           className={`whitespace-pre-wrap break-keep text-[13px] leading-[1.6] in-data-[messenger]:text-[17px] [overflow-wrap:anywhere] ${
@@ -469,7 +481,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                           )}
                         </div>
                       )}
-                      {!m.deletedAt && m.files && m.files.length > 0 && <MessageFiles files={m.files} />}
+                      {!m.deletedAt && !m.weekly && m.files && m.files.length > 0 && <MessageFiles files={m.files} />}
                       {/* 「수정됨」 은 묶음 첫 줄 머리에만 있다 — 묶음 안에서 고친 줄에도 단다 */}
                       {!row.groupStart && m.editedAt && !m.deletedAt && <EditedMark createdAt={m.createdAt} editedAt={m.editedAt} />}
                       {missing && <MissingAttachmentTile attachment={missing} />}
@@ -500,7 +512,7 @@ export function TaskThread({ taskId, messages, currentUserId, roomKey, onChanged
                         {currentUserId === m.author.id && (
                           <>
                             {/* 카톡에서 옮겨 온 글은 카톡 원문과 같아야 해 고치지 않는다(lib/message-edit.ts) */}
-                            {!isKakaoMessage(m) && (
+                            {!isKakaoMessage(m) && !isWeeklyMessage(m) && (
                               <button
                                 type="button"
                                 aria-label="수정"

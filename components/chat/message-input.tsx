@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react"
 import { HugeiconsIcon } from "@hugeicons/react"
-import { AtIcon, Attachment01Icon, ClipboardPenIcon, Task01Icon } from "@hugeicons/core-free-icons"
+import { AtIcon, Attachment01Icon, Calendar03Icon, ClipboardPenIcon, Task01Icon } from "@hugeicons/core-free-icons"
 import { SLASH_COMMANDS, slashArgGhost } from "./slash-command-parser"
 import { E2E_ATTACH, IS_DEMO } from "@/lib/demo"
 import { toast } from "sonner"
@@ -15,6 +15,7 @@ import { useChatDraft } from "@/hooks/use-chat-draft"
 import { reportIncident } from "@/lib/report-client-error"
 import { AttachChips, ComposerPlus, RoomComposer, type PickedFile } from "./room-composer"
 import { MeetingNoteSheet, type MeetingNoteTarget } from "./meeting-note-sheet"
+import { WeeklyReportSheet } from "./weekly-report-sheet"
 import type { TaskPlan } from "@/lib/task-series"
 import { TaskFormSheet } from "./task-form-sheet"
 import { apiUrl } from "@/lib/base-path"
@@ -117,6 +118,8 @@ export function MessageInput({
 }: MessageInputProps) {
   const [content, setContent] = useState("")
   const [meetingOpen, setMeetingOpen] = useState(false)
+  // ＋ 메뉴 「주간보고」 — 회의록과 같은 자리(방 · 업무 스레드)에 올린다. seq 0 은 아직 연 적 없음
+  const [weekly, setWeekly] = useState({ seq: 0, open: false })
   /** 회의록 시트를 열 때마다 새로 — /회의록 명령이면 그 초안과 원래 글(올리면 입력칸에서 지운다)을 문다 */
   const [meeting, setMeeting] = useState<{ seq: number; draft: MeetingDraft | null; source: string | null }>({ seq: 0, draft: null, source: null })
   const [structuring, setStructuring] = useState(false)
@@ -444,6 +447,7 @@ export function MessageInput({
             ...(taskMentions ? [{ key: "mention-task", icon: Task01Icon, label: "업무 언급", shortcut: "#", onSelect: () => startMention("task") }] : []),
             // 회의록 — 사진 · 파일을 받는 곳에서만(데모에는 파일 저장이 없다)
             ...(meetingOn ? [{ key: "meeting-note", icon: ClipboardPenIcon, label: "회의록", shortcut: "/회의록", onSelect: () => openMeeting(null, null) }] : []),
+            ...(meetingOn ? [{ key: "weekly-report", icon: Calendar03Icon, label: "주간보고", onSelect: () => setWeekly((w) => ({ seq: w.seq + 1, open: true })) }] : []),
           ]}
         />
       }
@@ -496,6 +500,14 @@ export function MessageInput({
         }}
         users={users}
         draft={meeting.draft}
+      />
+    )}
+    {meetingOn && meetingNote && weekly.seq > 0 && (
+      <WeeklyReportSheet
+        key={`weekly-${weekly.seq}`}
+        open={weekly.open}
+        onOpenChange={(open) => setWeekly((w) => ({ ...w, open }))}
+        target={{ roomId: meetingNote.roomId, taskId: meetingNote.taskId, onPosted: meetingNote.onPosted }}
       />
     )}
     {commands && (

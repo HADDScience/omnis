@@ -1,12 +1,11 @@
 // 주간보고 — 화면(app/api/reports/weekly)과 MCP(list_weekly_reports · write_weekly_report)가 같은 길을 쓴다.
 // 라우트에서 그대로 옮겼다(2026-09-16). 이번 주 업무 수집 · Gemini 초안 · 색인이 여기서 일어난다.
-import { startOfWeek, endOfWeek, format } from "date-fns"
-import { ko } from "date-fns/locale"
-
+// 주는 서울 날짜로 센다(lib/weekly-report-week.ts). 양식으로 내는 길은 lib/weekly-report-submit.ts.
 import { prisma } from "@/lib/db"
 import type { Prisma } from "@/generated/prisma/client"
 import { generateWeeklyReport } from "@/lib/ai"
 import { syncEmbeddingsSafe, deleteEmbeddingsSafe } from "@/lib/embeddings"
+import { thisWeek, weekBounds } from "@/lib/weekly-report-week"
 
 const OWNER = { owner: { select: { id: true, name: true } } } as const
 
@@ -25,10 +24,9 @@ export function listWeeklyReports(ownerId: string) {
  * 완료·진행 목록은 매번 지금 상태로 다시 센다 — 사람이 쓴 markdown 은 건드리지 않는다.
  */
 export async function upsertThisWeekReport(ownerId: string, options: { generateDraft?: boolean } = {}) {
-  const now = new Date()
-  const weekStart = startOfWeek(now, { weekStartsOn: 1 })
-  const weekEnd = endOfWeek(now, { weekStartsOn: 1 })
-  const isoWeek = format(now, "yyyy-'W'II", { locale: ko })
+  const week = thisWeek()
+  const { isoWeek } = week
+  const { from: weekStart, to: weekEnd } = weekBounds(week)
 
   const tasks = await prisma.task.findMany({
     where: {

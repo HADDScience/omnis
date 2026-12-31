@@ -115,7 +115,7 @@ async function linkVectorNeighbors(
   b: ReturnType<typeof builder>,
   source: EmbedSource,
   sourceId: string,
-  opts: { projectId?: string | null } = {}
+  opts: { projectId?: string | null; viewerId: string }
 ) {
   const rows = await prisma.$queryRaw<{ source: EmbedSource; sourceId: string; title: string; similarity: number }[]>`
     WITH c AS (
@@ -127,6 +127,8 @@ async function linkVectorNeighbors(
     FROM "EmbeddingChunk" e, c
     WHERE e."embedding" IS NOT NULL
       AND e."source" <> 'CHAT_MESSAGE'
+      -- 주간보고는 쓴 사람에게만(제목에 이름과 주차가 있다)
+      AND (e."source" <> 'WEEKLY_REPORT' OR EXISTS (SELECT 1 FROM "WeeklyReport" w WHERE w."id" = e."sourceId" AND w."ownerId" = ${opts.viewerId}))
       AND NOT (e."source" = ${source}::"EmbeddingSource" AND e."sourceId" = ${sourceId})
     ORDER BY e."embedding" <=> c."embedding"
     LIMIT 60
@@ -166,7 +168,7 @@ function done(center: ContextNode, b: ReturnType<typeof builder>, chunks: Contex
 }
 
 /** 대상 하나를 가운데 두고 한 단계 이웃 · 벡터 조각을 모은다. 없거나 볼 권한이 없으면 null */
-export async function loadNeighborhood(key: string, opts: { isAdmin: boolean }): Promise<Neighborhood | null> {
+export async function loadNeighborhood(key: string, opts: { isAdmin: boolean; viewerId: string }): Promise<Neighborhood | null> {
   const parsed = parseNodeKey(key)
   if (!parsed) return null
   const { type, id } = parsed
@@ -204,7 +206,7 @@ export async function loadNeighborhood(key: string, opts: { isAdmin: boolean }):
           select: chunkSel,
         }),
         prisma.embeddingChunk.count({ where: { source: "CHAT_MESSAGE", sourceId: { in: messageIds } } }),
-        linkVectorNeighbors(b, "TASK", id, { projectId: t.projectId }),
+        linkVectorNeighbors(b, "TASK", id, { projectId: t.projectId, viewerId: opts.viewerId }),
       ])
       const note = total > chat.length ? `업무 스레드 채팅 조각 ${total}개 중 최근 ${chat.length}개` : null
       return done(center, b, [...own, ...chat.map(clip)], note)
@@ -366,7 +368,7 @@ export async function loadNeighborhood(key: string, opts: { isAdmin: boolean }):
       const center = N.card(c)
       const b = builder(center)
       if (c.updatedBy) b.link(N.user(c.updatedBy), "수정", "in")
-      const [chunks] = await Promise.all([chunksOf("OMNIS_CARD", id), linkVectorNeighbors(b, "OMNIS_CARD", id)])
+      const [chunks] = await Promise.all([chunksOf("OMNIS_CARD", id), linkVectorNeighbors(b, "OMNIS_CARD", id, { viewerId: opts.viewerId })])
       return done(center, b, chunks)
     }
 
@@ -375,17 +377,17 @@ export async function loadNeighborhood(key: string, opts: { isAdmin: boolean }):
       if (chunks.length === 0) return null
       const center = node("ip", id, chunks[0].title, id.startsWith("patent:") ? "특허" : "상표", null)
       const b = builder(center)
-      await linkVectorNeighbors(b, "IP_CASE", id)
+      await linkVectorNeighbors(b, "IP_CASE", id, { viewerId: opts.viewerId })
       return done(center, b, chunks, "지식재산권은 옴니스 DB 가 아니라 IP 데이터에서 온다 — 외래키 연결이 없어 점선만 있다")
     }
 
     case "report": {
-      const r = await prisma.weeklyReport.findUnique({ where: { id }, select: { id: true, title: true, owner: { select: userSel } } })
+      const r = await prisma.weeklyReport.findFirst({ where: { id, ownerId: opts.viewerId }, select: { id: true, title: true, owner: { select: userSel } } })
       if (!r) return null
       const center = N.report(r)
       const b = builder(center)
       b.link(N.user(r.owner), "작성", "in")
-      const [chunks] = await Promise.all([chunksOf("WEEKLY_REPORT", id), linkVectorNeighbors(b, "WEEKLY_REPORT", id)])
+      const [chunks] = await Promise.all([chunksOf("WEEKLY_REPORT", id), linkVectorNeighbors(b, "WEEKLY_REPORT", id, { viewerId: opts.viewerId })])
       return done(center, b, chunks)
     }
 

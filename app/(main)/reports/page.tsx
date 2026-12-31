@@ -1,7 +1,7 @@
 import { Header } from "@/components/layout/header"
 import { prisma } from "@/lib/db"
 import { ReportList } from "./report-list"
-import { auth } from "@/lib/auth"
+import { authWithIntern as auth } from "@/lib/auth"
 import { redirectToLogin } from "@/lib/login-redirect"
 
 export const dynamic = "force-dynamic"
@@ -28,7 +28,7 @@ export default async function ReportsPage() {
   return (
     <>
       <Header title="주간보고" />
-      <ReportList reports={serialized} />
+      <ReportList reports={serialized} canDelete={(session.user as { role?: string }).role !== "INTERN"} />
     </>
   )
 }

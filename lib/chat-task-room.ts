@@ -8,6 +8,7 @@ import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
 import { roomMuted } from "@/lib/chat-prefs"
 import { MEETING_CARD_SELECT, meetingCardOf, meetingCardUserIds } from "@/lib/meeting-card"
+import { weeklyCardsFor } from "@/lib/weekly-report-cards"
 import { threadTaskScope } from "@/lib/task-thread-scope-server"
 import { threadTaskWhere } from "@/lib/task-thread-scope"
 
@@ -52,6 +53,8 @@ export async function loadTaskRoom(taskId: string, userId: string) {
     (userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name])
   )
 
+  const weekly = await weeklyCardsFor(rows)
+
   // 업무 상세(app/(main)/tasks/[taskId]/page.tsx)와 같은 규칙 — 지운 글은 자리만
   const messages = rows.map((m) => ({
     id: m.id,
@@ -63,6 +66,7 @@ export async function loadTaskRoom(taskId: string, userId: string) {
     kind: m.kind,
     files: m.deletedAt ? [] : m.files,
     meeting: m.meetingNote && !m.deletedAt ? meetingCardOf(m.meetingNote, (id) => names.get(id)) : null,
+    weekly: weekly.get(m.id) ?? null,
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,

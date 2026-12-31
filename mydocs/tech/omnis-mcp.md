@@ -104,7 +104,7 @@ Prisma 는 DB 소유자로 붙으므로 `lib/omnis-mcp.ts` 가 곧 권한 경계
 | `update_task` | 업무 상세에서 고치는 것과 같은 것. `lib/task-update.updateTask` |
 | `update_checklist` | 추가·체크·해제·삭제. `lib/checklists` |
 | `write_omnis_card` | 지식 카드 만들기·고치기. `lib/omnis-cards` — 버전 기록·Git 커밋·색인이 화면과 같이 남는다 |
-| `list_weekly_reports` `write_weekly_report` | 사용자 본인 주간보고 읽기·쓰기. `lib/weekly-report` |
+| `list_weekly_reports` `write_weekly_report` | 사용자 본인 주간보고 읽기·쓰기. 양식 칸(`items` · `next_plan` · `remarks`)을 주면 채팅의 주간보고 시트와 같은 길(`lib/weekly-report-submit`)로 저장 · 제출한다 |
 | `list_chat` | 업무 밖 채팅 (all · task · dm · ai). `lib/chat-feed` |
 
 `post_message` 는 화면과 달리 AI 재구성을 **기다려** 결과를 글로 돌려준다. 화면 경로는 응답 뒤로 미룬다 — [chat-post.md](chat-post.md).

@@ -1,4 +1,5 @@
 import type { InternScope } from "@/lib/access/principal"
+import { weeklyFormOf, weeklyFormText } from "@/lib/weekly-report-format"
 import { createHash } from "crypto"
 import { prisma } from "@/lib/db"
 import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
@@ -177,8 +178,10 @@ async function buildWeeklyReportChunks(
     : []
 
   const parts: string[] = []
-  if (completed.length > 0) parts.push(`완료: ${completed.join(", ")}`)
-  if (inProgress.length > 0) parts.push(`진행 중: ${inProgress.join(", ")}`)
+  const form = weeklyFormOf(c)
+  if (form) parts.push(weeklyFormText(form))
+  if (!form && completed.length > 0) parts.push(`완료: ${completed.join(", ")}`)
+  if (!form && inProgress.length > 0) parts.push(`진행 중: ${inProgress.join(", ")}`)
   if (typeof c.notes === "string" && c.notes.trim()) {
     parts.push(`비고: ${c.notes.trim()}`)
   }
@@ -575,8 +578,10 @@ export interface ChunkScopeParams {
   sources: EmbeddingSource[]
   types: string[]
   visibleTo: string[] | null
-  /** 인턴 범위(없으면 null) — 범위 안 업무 · 그 스레드 글 · 든 방 글 · 연 카드 · 그 사진만. 다른 원천(주간보고 · 지식재산권 · 코어 조각)은 0 */
+  /** 인턴 범위(없으면 null) — 범위 안 업무 · 그 스레드 글 · 든 방 글 · 연 카드 · 그 사진만. 주간보고는 자기 것만(owner). 다른 원천(지식재산권 · 코어 조각)은 0 */
   intern: { tasks: string[]; cards: string[]; rooms: string[] } | null
+  /** 묻는 사람 — 주간보고 조각은 이 사람이 쓴 것만 나온다. 누구인지 모르면 주간보고는 나오지 않는다 */
+  owner: string | null
 }
 
 export function chunkScopeParams(opts: RetrieveOptions): ChunkScopeParams {
@@ -585,7 +590,7 @@ export function chunkScopeParams(opts: RetrieveOptions): ChunkScopeParams {
   const intern = opts.intern
     ? { tasks: [...opts.intern.scope.taskIds], cards: [...opts.intern.scope.cardIds], rooms: [...opts.intern.scope.roomIds] }
     : null
-  return { sources, types: types ?? [], visibleTo: opts.visibleTo ? [...opts.visibleTo] : null, intern }
+  return { sources, types: types ?? [], visibleTo: opts.visibleTo ? [...opts.visibleTo] : null, intern, owner: opts.intern?.userId ?? opts.userId ?? null }
 }
 
 /**
@@ -614,8 +619,11 @@ export async function retrieveContext(
     WHERE "embedding" IS NOT NULL
       AND ("source" = ANY(${s.sources}::"EmbeddingSource"[]) OR ("source"::text = 'OBJECT' AND "typeKey" = ANY(${s.types}::text[])))
       AND (${s.visibleTo}::text[] IS NULL OR "visibility" <@ ${s.visibleTo}::text[])
+      AND ("source" <> 'WEEKLY_REPORT'::"EmbeddingSource" OR EXISTS (
+        SELECT 1 FROM "WeeklyReport" w WHERE w."id" = "EmbeddingChunk"."sourceId" AND w."ownerId" = ${s.owner}::text))
       AND (${!s.intern}::boolean OR (
-        ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.tasks ?? []}::text[]))
+        "source" = 'WEEKLY_REPORT'::"EmbeddingSource"
+        OR ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.tasks ?? []}::text[]))
         OR ("source" = 'OMNIS_CARD'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.cards ?? []}::text[]))
         OR ("source" = 'CHAT_MESSAGE'::"EmbeddingSource" AND EXISTS (
           SELECT 1 FROM "ChatMessage" m WHERE m."id" = "EmbeddingChunk"."sourceId"
@@ -691,8 +699,11 @@ export async function retrieveHybrid(
           FROM "EmbeddingChunk"
           WHERE ("source" = ANY(${s.sources}::"EmbeddingSource"[]) OR ("source"::text = 'OBJECT' AND "typeKey" = ANY(${s.types}::text[])))
             AND (${s.visibleTo}::text[] IS NULL OR "visibility" <@ ${s.visibleTo}::text[])
+            AND ("source" <> 'WEEKLY_REPORT'::"EmbeddingSource" OR EXISTS (
+              SELECT 1 FROM "WeeklyReport" w WHERE w."id" = "EmbeddingChunk"."sourceId" AND w."ownerId" = ${s.owner}::text))
             AND (${!s.intern}::boolean OR (
-              ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.tasks ?? []}::text[]))
+              "source" = 'WEEKLY_REPORT'::"EmbeddingSource"
+              OR ("source" = 'TASK'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.tasks ?? []}::text[]))
               OR ("source" = 'OMNIS_CARD'::"EmbeddingSource" AND "sourceId" = ANY(${s.intern?.cards ?? []}::text[]))
               OR ("source" = 'CHAT_MESSAGE'::"EmbeddingSource" AND EXISTS (
                 SELECT 1 FROM "ChatMessage" m WHERE m."id" = "EmbeddingChunk"."sourceId"

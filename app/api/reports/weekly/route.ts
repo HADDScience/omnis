@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { auth } from "@/lib/auth"
+import { auth, authWithIntern } from "@/lib/auth"
 import {
   deleteWeeklyReport,
   listWeeklyReports,
@@ -8,9 +8,10 @@ import {
 } from "@/lib/weekly-report"
 
 // 알맹이는 lib/weekly-report 에 있다 — MCP(list_weekly_reports · write_weekly_report)도 같은 함수를 부른다.
+// 늘 본인 보고서만 다룬다. 인턴도 자기 것을 읽고 쓴다(지우기는 직원만 — lib/access/intern-policy.ts).
 
 export async function GET() {
-  const session = await auth()
+  const session = await authWithIntern()
   if (!session?.user?.id) {
     return NextResponse.json({ error: "인증 필요" }, { status: 401 })
   }
@@ -18,7 +19,7 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const session = await auth()
+  const session = await authWithIntern()
   if (!session?.user?.id) {
     return NextResponse.json({ error: "인증 필요" }, { status: 401 })
   }
@@ -28,7 +29,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const session = await auth()
+  const session = await authWithIntern()
   if (!session?.user?.id) {
     return NextResponse.json({ error: "인증 필요" }, { status: 401 })
   }

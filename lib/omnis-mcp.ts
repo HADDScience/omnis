@@ -12,6 +12,10 @@
 // 권한
 //  Omnis 계정이 살아 있으면 누구나 붙는다. 지식재산권 도구만 ip.members 로 한 번 더 건다.
 //  Prisma 는 DB 소유자로 붙으므로 이 파일이 곧 권한 경계다.
+import { WEEKLY_STATUSES } from "@/lib/schemas/weekly-report"
+import { weeklyFormOf, weeklyFormText } from "@/lib/weekly-report-format"
+import { saveWeeklyForm } from "@/lib/weekly-report-submit"
+import { weeklyToolInput } from "@/lib/tools/weekly-form"
 import { amountText, rowProductLabel } from "@/lib/crm-gel"
 import { ACTIVE_MEMBER_WHERE, isActiveMember } from "@/lib/active-members"
 import { NOT_EXTERNAL_WHERE } from "@/lib/external-speaker"
@@ -870,7 +874,7 @@ export const OMNIS_TOOLS = [
   {
     name: "list_weekly_reports",
     description:
-      "사용자 본인의 주간보고. 주차·상태·그 주의 완료/진행 업무와 본문을 준다. 남의 보고서는 보이지 않는다.",
+      "사용자 본인의 주간보고. 주차·상태와 금주 업무(완료·진행 중·보류)·차주 계획·특이사항·본문을 준다. 남의 보고서는 보이지 않는다.",
     inputSchema: {
       type: "object",
       properties: {
@@ -881,13 +885,41 @@ export const OMNIS_TOOLS = [
   {
     name: "write_weekly_report",
     description: [
-      "이번 주 주간보고를 만들거나 고친다. 인자 없이 부르면 이번 주 업무(완료·진행)를 다시 세어 담는다 — 사람이 쓴 본문은 지우지 않는다.",
+      "내 주간보고를 쓰거나 고친다. 채팅 「＋ › 주간보고」 양식과 같은 칸으로 쓰려면 items(금주 업무)·next_plan(차주 계획)·remarks(특이사항·건의사항)를 준다 — 그 주 양식 전체를 이 내용으로 바꾼다.",
+      "양식을 room(방 ID) 이나 task(업무 스레드)와 함께 주면 그 자리에 주간보고 카드를 올리고 제출한다. 같은 자리에 이미 낸 주면 그 글을 고친다. 자리 없이 submit=true 면 보고서만 제출 완료로 둔다.",
+      "양식 없이 부르는 예전 방식도 그대로다: 인자 없이 부르면 이번 주 업무(완료·진행)를 다시 세어 담는다 — 사람이 쓴 본문은 지우지 않는다.",
       "draft=true 면 AI 초안을 함께 만들고, markdown 을 주면 본문을 그 글로 바꾸고, submit=true 면 「제출 완료」로 표시한다.",
       "report 에 ID 를 주면 그 주차 보고서의 본문·상태만 고친다(지난 주 수정).",
     ].join(" "),
     inputSchema: {
       type: "object",
       properties: {
+        week: { type: "string", description: "양식의 주 — this(기본) · last · 2026-W53 · 그 주의 날짜 YYYY-MM-DD(서울)" },
+        items: {
+          type: "array",
+          description: "금주 업무(1~40개)",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string", description: "업무명(120자 이내)" },
+              status: { type: "string", enum: [...WEEKLY_STATUSES], description: "done 완료 · doing 진행 중 · hold 보류" },
+              note: { type: "string", description: "한 일 · 결과 한두 줄" },
+            },
+            required: ["name", "status"],
+          },
+        },
+        next_plan: {
+          type: "array",
+          description: "차주 계획",
+          items: {
+            type: "object",
+            properties: { name: { type: "string" }, schedule: { type: "string", description: "예상 일정" }, note: { type: "string", description: "비고" } },
+            required: ["name"],
+          },
+        },
+        remarks: { type: "string", description: "특이사항 · 건의사항(2000자 이내)" },
+        room: { type: "string", description: "주간보고 카드를 올릴 방 ID(list_rooms). 양식과 함께 줄 때만" },
+        task: { type: "string", description: "업무 스레드에 올릴 때 — 업무 슬러그 · ID. 양식과 함께 줄 때만" },
         draft: { type: "boolean", description: "AI 초안 생성" },
         markdown: { type: "string", description: "보고서 본문" },
         submit: { type: "boolean", description: "제출 완료로 표시" },
@@ -3581,13 +3613,15 @@ export async function runTool(
           markdown?: string
           draft?: string
         }
+        const form = weeklyFormOf(r.content)
         const lines = [
           `# ${r.title} · ${r.isoWeek} · ${r.status}${r.submittedAt ? ` · 제출 ${kst(r.submittedAt)}` : ""} · ID ${r.id}`,
           `기간 ${kst(r.weekStart)} ~ ${kst(r.weekEnd)}`,
         ]
-        if (c.completed?.length)
+        if (form) lines.push("", weeklyFormText(form))
+        if (!form && c.completed?.length)
           lines.push(`완료 ${c.completed.length}: ${c.completed.join(", ")}`)
-        if (c.inProgress?.length)
+        if (!form && c.inProgress?.length)
           lines.push(`진행 ${c.inProgress.length}: ${c.inProgress.join(", ")}`)
         const body = c.markdown || c.draft
         if (body) lines.push("", clip(body))
@@ -3603,6 +3637,21 @@ export async function runTool(
     }
 
     case "write_weekly_report": {
+      const asked = await weeklyToolInput(args, caller.userId)
+      if (asked) {
+        if ("error" in asked) return asked
+        const r = await saveWeeklyForm({ id: caller.userId, name: caller.name }, asked.input)
+        if (!r.ok) return { error: r.error }
+        return {
+          text: [
+            `${r.title} · ${asked.input.submit ? "제출 완료" : "저장"} · ID ${r.reportId}`,
+            r.messageId ? `${r.edited ? "올린 글을 고쳤습니다" : "글을 올렸습니다"} (글 ID ${r.messageId})` : "",
+            r.taskDone ? "주간보고 업무를 완료로 바꿨습니다." : "",
+            "",
+            weeklyFormText(asked.input.form),
+          ].filter((l, i) => l || i === 3).join("\n"),
+        }
+      }
       const markdown =
         args.markdown !== undefined ? String(args.markdown) : undefined
       const submit = args.submit === true
@@ -3774,7 +3823,7 @@ export async function runTool(
     case "list_market_companies":
       return { text: await marketCompaniesText(args) }
     case "get_context":
-      return contextText(args, caller.role === "ADMIN")
+      return contextText(args, { isAdmin: caller.role === "ADMIN", viewerId: caller.userId })
     case "list_calendar":
       return listCalendarText(args, {
         id: caller.userId,

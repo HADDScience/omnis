@@ -12,6 +12,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { HugeiconsIcon } from "@hugeicons/react"
 import { Delete02Icon } from "@hugeicons/core-free-icons"
 import { apiUrl } from "@/lib/base-path"
+import { weeklyFormOf } from "@/lib/weekly-report-format"
+import { WeeklyReportView } from "@/components/chat/weekly-report-view"
 
 interface Report {
   id: string
@@ -26,7 +28,8 @@ interface Report {
   submittedAt?: string | null
 }
 
-export function ReportList({ reports: initial }: { reports: Report[] }) {
+/** canDelete — 인턴에게는 지우기 단추가 없다(API 도 닫혀 있다) */
+export function ReportList({ reports: initial, canDelete }: { reports: Report[]; canDelete: boolean }) {
   const router = useRouter()
   const [creating, setCreating] = useState(false)
 
@@ -69,13 +72,13 @@ export function ReportList({ reports: initial }: { reports: Report[] }) {
           </CardContent>
         </Card>
       ) : (
-        initial.map((r) => <ReportCard key={r.id} report={r} />)
+        initial.map((r) => <ReportCard key={r.id} report={r} canDelete={canDelete} />)
       )}
     </div>
   )
 }
 
-function ReportCard({ report }: { report: Report }) {
+function ReportCard({ report, canDelete }: { report: Report; canDelete: boolean }) {
   const router = useRouter()
   const [expanded, setExpanded] = useState(false)
   const [deleting, setDeleting] = useState(false)
@@ -99,7 +102,8 @@ function ReportCard({ report }: { report: Report }) {
   }
 
   const markdown = content.markdown || content.draft || ""
-  const hasContent = markdown.length > 0 || (content.completed?.length ?? 0) > 0
+  const form = weeklyFormOf(report.content)
+  const hasContent = !!form || markdown.length > 0 || (content.completed?.length ?? 0) > 0
 
   return (
     <Card className="group">
@@ -117,13 +121,13 @@ function ReportCard({ report }: { report: Report }) {
             >
               {report.status}
             </Badge>
-            <button
+            {canDelete && <button
               onClick={handleDelete}
               className="opacity-0 group-hover:opacity-100 transition-opacity p-1 rounded hover:bg-destructive/10 hover:text-destructive"
               aria-label="보고서 삭제"
             >
               <HugeiconsIcon icon={Delete02Icon} size={14} />
-            </button>
+            </button>}
           </div>
         </div>
       </CardHeader>
@@ -131,7 +135,9 @@ function ReportCard({ report }: { report: Report }) {
         {hasContent ? (
           <>
             <div className={`relative ${expanded ? "" : "max-h-[120px] overflow-hidden"}`}>
-              {markdown ? (
+              {form ? (
+                <WeeklyReportView report={form} />
+              ) : markdown ? (
                 <div className="omnis-md text-sm [&_table]:text-xs [&_th]:px-2 [&_th]:py-1 [&_td]:px-2 [&_td]:py-1">
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>
                     {markdown}
