@@ -179,6 +179,8 @@ export const TOOL_POLICY = {
   delete_weekly_report: PW,
   // 회의록 만들기(2026-12-10) — 채팅 「＋ › 회의록」 과 같은 저장 함수. 질문 경로는 미리보기만
   create_meeting_note: PW,
+  // 글 전달(2026-12-31) — 채팅 메뉴 「전달」 과 같은 함수
+  forward_message: { ...PW, ask: false, why: "글을 볼 수 있는 사람만 전달한다 — 질문 경로의 미리보기는 여러 사람이 볼 수 있는 자리에 붙는다" },
 
   // ─── 묶음 2(#248) CRM 나머지 — lib/tools/defs-crm.ts ───
   list_stock_moves: R,

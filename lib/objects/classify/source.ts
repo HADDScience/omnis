@@ -1,6 +1,6 @@
 // 분류 한 번에 읽을 것 — 전부 읽기만. db 를 받아, 운영을 READ ONLY 트랜잭션으로 읽는 건식 스크립트도 같은 함수를 쓴다.
 import type { Prisma, PrismaClient, RecordKind } from "@/generated/prisma/client"
-import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
+import { NOT_FORWARDED_WHERE, PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { fieldsOf } from "@/lib/record-payload"
 import { kstMonthStart } from "@/lib/ai-budget-rules"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
@@ -70,7 +70,8 @@ export function sourceWhere(sources: readonly ClassifySource[]): Prisma.ChatMess
     { room: { kind: { in: ["GROUP", "DM"] }, collect: true }, NOT: { authorId: SYSTEM_USER_ID, externalSpeakerId: null } },
   ]
   if (sources.includes("omnis")) parts.push({ room: { kind: "OMNIS_DM" }, authorId: { not: SYSTEM_USER_ID }, externalSpeakerId: null })
-  return { OR: parts }
+  // 전달한 글은 원래 글에서 이미 읽었다 — 두 번 분류하지 않는다(2026-12-31)
+  return { OR: parts, ...NOT_FORWARDED_WHERE }
 }
 
 export async function loadClassifyInput(

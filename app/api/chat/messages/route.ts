@@ -120,7 +120,7 @@ export async function GET(req: NextRequest) {
     ])
     return NextResponse.json({
       targetId: target.id,
-      messages: tag(await shapeMessages(await scrubReplies([...older.reverse(), target, ...newer], session.user.id))),
+      messages: tag(await shapeMessages(await scrubReplies([...older.reverse(), target, ...newer], session.user.id), session.user.id)),
       hasMoreOlder: older.length === AROUND_SIZE,
       hasMoreNewer: newer.length === AROUND_SIZE,
     })
@@ -157,7 +157,7 @@ export async function GET(req: NextRequest) {
     include: MESSAGE_INCLUDE,
   })
 
-  const shaped = tag(await shapeMessages(await scrubReplies(messages, session.user.id)))
+  const shaped = tag(await shapeMessages(await scrubReplies(messages, session.user.id), session.user.id))
 
   // 폴링이 changes=1 을 실으면 남이 고치거나 지운 글도 함께 — 새 글만 받으면 그 글들이 옛 모습으로 남는다.
   // 받는 모양이 배열에서 객체로 바뀌므로 묻는 화면에만 준다(설치된 앱이 캐시한 옛 번들은 배열을 기대한다)
@@ -173,7 +173,7 @@ export async function GET(req: NextRequest) {
       take: 200,
       include: MESSAGE_INCLUDE,
     })
-    return NextResponse.json({ messages: shaped, changed: tag(await shapeMessages(await scrubReplies(changed, session.user.id))), checkedAt: checkedAt.toISOString() })
+    return NextResponse.json({ messages: shaped, changed: tag(await shapeMessages(await scrubReplies(changed, session.user.id), session.user.id)), checkedAt: checkedAt.toISOString() })
   }
 
   // 초기 로드·이전 메시지는 desc로 가져왔으므로 화면 표시용 오름차순으로 정렬
@@ -190,7 +190,7 @@ async function replayByClientId(clientId: string | undefined, userId: string, ro
   const decision = decideClientId(prior, { userId, roomId })
   if (decision === "new") return null
   if (decision === "conflict") return NextResponse.json({ error: "이미 쓰인 clientId 입니다" }, { status: 409 })
-  return NextResponse.json({ ...(await shapeMessages([prior!]))[0], _taskUpdate: null, _rebuild: null, _replayed: true }, { status: 200 })
+  return NextResponse.json({ ...(await shapeMessages([prior!], userId))[0], _taskUpdate: null, _rebuild: null, _replayed: true }, { status: 200 })
 }
 
 /** 저장하다 같은 clientId 가 먼저 들어간 것을 알면(동시에 두 번 보냄) 먼저 들어간 글로 답한다 */

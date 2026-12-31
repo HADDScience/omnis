@@ -7,6 +7,7 @@ import { canReadTaskId } from "@/lib/task-access-server"
 import { CHAT_DELETED_TEXT } from "@/lib/constants"
 import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
 import { roomMuted } from "@/lib/chat-prefs"
+import { FORWARD_SELECT, forwardedMeetingCard, forwardViews } from "@/lib/chat-forward-view"
 import { MEETING_CARD_SELECT, meetingCardOf, meetingCardUserIds } from "@/lib/meeting-card"
 import { weeklyCardsFor } from "@/lib/weekly-report-cards"
 import { threadTaskScope } from "@/lib/task-thread-scope-server"
@@ -30,6 +31,7 @@ export async function loadTaskRoom(taskId: string, userId: string) {
         files: { select: { id: true, name: true, path: true, size: true, mimeType: true }, orderBy: { createdAt: "asc" } },
         replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
         meetingNote: { select: MEETING_CARD_SELECT },
+        forward: FORWARD_SELECT,
       },
     }),
     roomMuted(userId, `task:${taskId}`),
@@ -53,7 +55,7 @@ export async function loadTaskRoom(taskId: string, userId: string) {
     (userIds.length ? await prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true } }) : []).map((u) => [u.id, u.name])
   )
 
-  const weekly = await weeklyCardsFor(rows)
+  const [weekly, forwards] = await Promise.all([weeklyCardsFor(rows), forwardViews(rows, userId)])
 
   // 업무 상세(app/(main)/tasks/[taskId]/page.tsx)와 같은 규칙 — 지운 글은 자리만
   const messages = rows.map((m) => ({
@@ -65,8 +67,9 @@ export async function loadTaskRoom(taskId: string, userId: string) {
     isTaskInstruction: m.isTaskInstruction,
     kind: m.kind,
     files: m.deletedAt ? [] : m.files,
-    meeting: m.meetingNote && !m.deletedAt ? meetingCardOf(m.meetingNote, (id) => names.get(id)) : null,
+    meeting: m.meetingNote && !m.deletedAt ? meetingCardOf(m.meetingNote, (id) => names.get(id)) : forwardedMeetingCard(m),
     weekly: weekly.get(m.id) ?? null,
+    forward: forwards.get(m.id) ?? null,
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,

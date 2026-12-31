@@ -24,6 +24,7 @@ import { TaskSeriesPanel } from "@/components/tasks/task-series-panel"
 import { seriesOfTask } from "@/lib/task-series-server"
 import { threadTaskScope } from "@/lib/task-thread-scope-server"
 import { threadTaskWhere } from "@/lib/task-thread-scope"
+import { FORWARD_SELECT, forwardedMeetingCard, forwardViews } from "@/lib/chat-forward-view"
 import { weeklyCardsFor } from "@/lib/weekly-report-cards"
 import { isWeeklyReportTask } from "@/lib/weekly-report-format"
 import { WeeklyReportButton } from "@/components/chat/weekly-report-button"
@@ -75,6 +76,7 @@ export default async function TaskDetailPage({ params }: Props) {
         author: { select: { id: true, name: true } },
         // 참여자 전용 방의 글이 카드에 연결돼도 첨부는 그 방 사람에게만(lib/file-access.ts)
         files: { where: fileWhere, select: { id: true, name: true, path: true, size: true, mimeType: true } },
+        forward: FORWARD_SELECT,
         replyTo: { select: { id: true, content: true, deletedAt: true, _count: { select: { files: true } }, author: { select: { name: true } } } },
       },
     }),
@@ -153,7 +155,7 @@ export default async function TaskDetailPage({ params }: Props) {
   }
 
   // 지운 글은 자리만 남긴다 — 본문과 첨부는 넘기지 않는다(채팅 목록 API 와 같은 규칙)
-  const weekly = await weeklyCardsFor(threadMessages)
+  const [weekly, forwards] = await Promise.all([weeklyCardsFor(threadMessages), forwardViews(threadMessages, userId)])
   const sidebarMessages = threadMessages.map((m) => ({
     id: m.id,
     sourceId: m.sourceId,
@@ -166,6 +168,8 @@ export default async function TaskDetailPage({ params }: Props) {
     thread: (m.taskId && scope.children.get(m.taskId)) || null,
     files: m.deletedAt ? [] : m.files,
     weekly: weekly.get(m.id) ?? null,
+    forward: forwards.get(m.id) ?? null,
+    meeting: forwardedMeetingCard(m),
     editedAt: m.editedAt?.toISOString() ?? null,
     changedAt: m.changedAt?.toISOString() ?? null,
     deletedAt: m.deletedAt?.toISOString() ?? null,

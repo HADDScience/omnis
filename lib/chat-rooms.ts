@@ -40,6 +40,9 @@ export const PUBLIC_MESSAGE_WHERE = {
  */
 export const TASK_THREAD_WHERE = { room: { kind: { in: ["COMPANY", "TASK"] } } } satisfies Prisma.ChatMessageWhereInput
 
+/** 전달한 글(lib/chat-forward.ts)을 뺀다 — 업무 카드 재구성 · 분류 · 지식과 기록 제안은 원래 글에서 한 번만 한다 */
+export const NOT_FORWARDED_WHERE = { forward: { is: null } } satisfies Prisma.ChatMessageWhereInput
+
 /**
  * 방 화면 한 칸이 보여 주는 글 — 업무방(taskId)이면 그 업무 스레드 전부, 아니면 업무방에서 처음 쓴 글(threadOnly)을 뺀다.
  * 업무 스레드는 두 방에 걸쳐 있다 — 옛 업무 글 · 카톡 이식은 전사방(default-room), 2026-12-28 부터 새로 쓰는 글은 업무방(TASK, id = 업무 id).

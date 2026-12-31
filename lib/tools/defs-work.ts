@@ -190,6 +190,27 @@ export const WORK_TOOLS = [
       required: ["report"],
     },
   },
+  // 글 전달(2026-12-31) — 실행은 lib/tools/plan-forward.ts
+  {
+    name: "forward_message",
+    description: [
+      "채팅방의 글 하나를 다른 방으로 전달한다 — 글 메뉴의 「전달」 과 같다. 회의록 카드 · 사진 · 파일도 함께 간다(다시 올리지 않는다).",
+      "글은 요청한 사람 이름으로 올라가고 「전달됨」 과 원래 쓴 사람 · 시각이 붙는다. 전달한 때의 내용 그대로라 원문을 고치거나 지워도 바뀌지 않는다.",
+      "내가 볼 수 있는 글만, 내가 글을 쓸 수 있는 방으로만 된다. 받는 사람에게는 그 글과 첨부만 열리고 원래 방은 열리지 않는다.",
+      "있는 회의록을 다른 방에 보여 줄 때는 create_meeting_note 로 다시 만들지 말고, 글을 post_message 로 베껴 쓰지 말고 이 도구를 쓴다.",
+      "옴니스 1:1 글 · 옴니스가 남긴 글 · 지운 글 · 남의 주간보고는 전달하지 않는다.",
+    ].join(" "),
+    inputSchema: {
+      type: "object",
+      properties: {
+        message: { type: "string", description: "전달할 글 ID(list_chat · get_task 의 「글 …」)" },
+        room: { type: "string", description: '받는 방 — post_message 의 room 과 같다(방 ID 또는 이름 일부, 전사방은 "전사방", 나와의 대화는 "me"). 업무방은 업무 슬러그 · ID' },
+        comment: { type: "string", description: "함께 적을 한마디(선택). 사용자가 말한 것만" },
+        confirm: CONFIRM_PROP,
+      },
+      required: ["message", "room"],
+    },
+  },
   // 회의록 만들기(2026-12-10) — 실행은 lib/tools/plan-meeting.ts
   {
     name: "create_meeting_note",

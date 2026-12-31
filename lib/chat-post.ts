@@ -11,7 +11,7 @@
 import { joinTaskRoomByPosting } from "@/lib/task-room"
 import { attachAwareText } from "@/lib/attachment-text"
 import { NOT_EXTERNAL_WHERE } from "@/lib/external-speaker"
-import { TASK_THREAD_WHERE } from "@/lib/chat-rooms"
+import { NOT_FORWARDED_WHERE, TASK_THREAD_WHERE } from "@/lib/chat-rooms"
 import { prisma, prismaAll } from "@/lib/db"
 import { createNotification } from "@/lib/notifications"
 import { rebuildTask } from "@/lib/ai"
@@ -262,7 +262,7 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
       const allMessages = await prisma.chatMessage.findMany({
         // 지운 글은 넣지 않는다 — 지웠는데도 그 내용이 업무 카드에 남으면 지운 의미가 없다(2026-09-16)
         // 카드는 전원이 본다 — 참여자 전용 방의 글을 입력으로 넣으면 그 내용이 본문으로 옮겨 간다
-        where: { taskId: task.id, deletedAt: null, ...NOT_EXTERNAL_WHERE, ...TASK_THREAD_WHERE },
+        where: { taskId: task.id, deletedAt: null, ...NOT_EXTERNAL_WHERE, ...NOT_FORWARDED_WHERE, ...TASK_THREAD_WHERE },
         orderBy: { createdAt: "asc" },
         include: {
           author: { select: { name: true } },
@@ -297,6 +297,8 @@ export async function runTaskRebuild(job: RebuildJob): Promise<TaskUpdate | null
         where: {
           taskId: task.id,
           ...TASK_THREAD_WHERE,
+          // 전달한 글은 재구성을 일으키지 않는다 — 그 글에 양보하면 이 글이 카드에 반영되지 않는다
+          ...NOT_FORWARDED_WHERE,
           kind: "NORMAL",
           createdAt: { gt: job.messageCreatedAt },
           authorId: { not: systemUserId },

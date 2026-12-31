@@ -10,7 +10,7 @@
 // 통합 목록 · 판단은 lib/objects/proposals.ts(화면 /proposals · 도구 list_proposals · decide_proposal)가 이 모듈을 부른다.
 import { flag } from "@/lib/flags"
 import { prisma } from "@/lib/db"
-import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
+import { NOT_FORWARDED_WHERE, PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import type { Prisma } from "@/generated/prisma/client"
 import { cardType } from "@/lib/objects/types/card"
 import type { AutoApplyRule } from "@/lib/objects/define"
@@ -153,7 +153,7 @@ export async function proposeFromTask(
       name: true,
       messages: {
         // 지식 카드는 전원이 본다 — 참여자 전용 방의 글을 근거로 쓰지 않는다
-        where: PUBLIC_MESSAGE_WHERE,
+        where: { ...PUBLIC_MESSAGE_WHERE, ...NOT_FORWARDED_WHERE },
         select: { id: true, content: true, createdAt: true, author: { select: { name: true } }, room: { select: { id: true, kind: true } } },
         orderBy: { createdAt: "asc" },
         take: 200,

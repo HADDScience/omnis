@@ -9,7 +9,7 @@
 //
 // 배경: mydocs/plans/2026-09-30-record-proposals-and-card-categories.md · 옴니스 코어 P7(mydocs/plans/2026-11-27-ontology-phase1.md §5)
 import { prisma } from "@/lib/db"
-import { PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
+import { NOT_FORWARDED_WHERE, PUBLIC_MESSAGE_WHERE } from "@/lib/chat-rooms"
 import { callGemini } from "@/lib/ai"
 import { writeActivity } from "@/lib/api"
 import { recordData, recordDedupeKey } from "@/lib/company-edit"
@@ -551,7 +551,7 @@ export async function proposeRecordsFromTask(taskId: string, opts: { userId?: st
       name: true,
       messages: {
         // 기록 제안은 모두가 본다 — 참여자 전용 방의 글을 넘기지 않는다
-        where: { ...PUBLIC_MESSAGE_WHERE, kind: "NORMAL", deletedAt: null },
+        where: { ...PUBLIC_MESSAGE_WHERE, ...NOT_FORWARDED_WHERE, kind: "NORMAL", deletedAt: null },
         orderBy: { createdAt: "asc" },
         take: 300,
         select: { id: true, content: true, createdAt: true, author: { select: { name: true } } },
@@ -573,7 +573,7 @@ export function proposeRecordsFromTaskSafe(taskId: string, opts: { userId?: stri
 export async function proposeRecordsFromChat(since: Date, until = new Date()) {
   const rows = await prisma.chatMessage.findMany({
     // 전사방 글만 — 1:1 · 단톡 · 옴니스 방 글은 참여자만 본다. 하루치를 AI 에 넘겨 기록 제안을 만들기 때문에 여기서 막는다
-    where: { ...PUBLIC_MESSAGE_WHERE, createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null },
+    where: { ...PUBLIC_MESSAGE_WHERE, ...NOT_FORWARDED_WHERE, createdAt: { gte: since, lt: until }, kind: "NORMAL", deletedAt: null },
     orderBy: { createdAt: "asc" },
     take: 600,
     select: { id: true, content: true, createdAt: true, author: { select: { name: true } }, task: { select: { name: true } } },

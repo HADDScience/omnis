@@ -3,7 +3,7 @@ import { Readable } from "node:stream"
 import sharp from "sharp"
 import { findVisibleFile } from "@/lib/file-access-server"
 import { authWithIntern as auth } from "@/lib/auth"
-import { openFileObject } from "@/lib/file-object"
+import { openFileObject, storageFileId } from "@/lib/file-object"
 import { demoStorageBlocked } from "@/lib/demo"
 import { NOSNIFF, fileResponseHeaders, safeInlineType } from "@/lib/file-serving"
 import { ATTACH_READ_MAX_BYTES } from "@/lib/agent/attachments"
@@ -39,7 +39,7 @@ export async function GET(req: NextRequest, { params }: Props) {
   // R2 에 있는 큰 첨부 — 권한을 본 뒤 짧은 서명 주소로 보낸다. 바이트 · 범위 요청(영상 탐색 206)은 브라우저와 R2 사이에서 오간다.
   // 형식 · 내려받기 이름은 서명에 넣어 R2 가 우리 값으로 답하게 한다(#155 규칙)
   // 썸네일(?w=)은 서버가 줄여야 하므로 아래 openFileObject 로 읽는다
-  const r2 = !wantsThumb && file.size > MAX_UPLOAD_BYTES && r2Config() ? await findR2Object(file.id) : null
+  const r2 = !wantsThumb && file.size > MAX_UPLOAD_BYTES && r2Config() ? await findR2Object(await storageFileId(file)) : null
   if (r2) {
     const url = await signedGetUrl(r2.key, fileResponseHeaders({ mimeType: file.mimeType, name: file.name }), { isPrivate: file.isPrivate })
     // 주소에 만료가 있어 302 자체는 저장하지 않는다 — 다시 열면 새 주소를 받는다

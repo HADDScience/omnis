@@ -24,12 +24,14 @@ interface Props {
 const TARGET = {
   id: true, authorId: true, roomId: true, taskId: true,
   kind: true, content: true, deletedAt: true, createdAt: true, sourceId: true, threadOnly: true,
+  forward: { select: { messageId: true } },
 } as const
 
 type Target = {
   id: string; authorId: string; roomId: string; taskId: string | null
   kind: string; content: string; deletedAt: Date | null; createdAt: Date; sourceId: string | null
   threadOnly: boolean
+  forward: { messageId: string } | null
 }
 
 /** 사람끼리 방(1:1 · 단톡)의 글인가 */
@@ -109,6 +111,8 @@ export async function PATCH(req: NextRequest, { params }: Props) {
   if (await prisma.meetingNote.findUnique({ where: { messageId }, select: { id: true } })) {
     return NextResponse.json({ error: "회의록 글은 고칠 수 없어요" }, { status: 400 })
   }
+  // 전달한 글 — 원래 쓴 사람의 말이다. 고치면 남의 글을 바꾸는 것이 된다
+  if (message.forward) return NextResponse.json({ error: "전달한 글은 고칠 수 없어요" }, { status: 400 })
   // 주간보고 글 — 시트로 고친다(lib/weekly-report-submit.ts)
   if (isWeeklyMessage(message)) return NextResponse.json({ error: "주간보고 글은 주간보고 시트에서 고쳐 주세요" }, { status: 400 })
   // 같은 본문이면 고친 것이 아니다 — 「수정됨」 · 이력 · 재구성을 남기지 않는다
@@ -207,7 +211,9 @@ export async function DELETE(_req: NextRequest, { params }: Props) {
   // 그 메시지의 사진 설명도 — 사진을 지웠는데 설명으로 찾아지면 지운 것이 아니다
   for (const f of await prisma.file.findMany({ where: { messageId }, select: { id: true } })) void deleteEmbeddingsSafe("PHOTO", f.id)
   // 남은 글만으로 카드를 다시 만든다. 지운 글은 재구성 입력에서 빠진다(lib/chat-post.ts).
-  rebuildAfterChange(message, { id: session.user.id, name: session.user.name ?? "" }, "(메시지 삭제)")
+  // 전달한 글은 처음부터 재구성에 들어가지 않았다
+  const rebuilds = !!message.taskId && !message.forward
+  if (rebuilds) rebuildAfterChange(message, { id: session.user.id, name: session.user.name ?? "" }, "(메시지 삭제)")
 
-  return NextResponse.json({ id: messageId, deleted: true, _rebuild: message.taskId ? "queued" : null })
+  return NextResponse.json({ id: messageId, deleted: true, _rebuild: rebuilds ? "queued" : null })
 }
