@@ -1,6 +1,7 @@
 import { authWithIntern as auth } from "@/lib/auth"
 import { prismaAll } from "@/lib/db"
 import { canReadTaskId } from "@/lib/task-access-server"
+import { internTaskRow } from "@/lib/access/intern-task"
 import { internFileWhere, internMessageWhere, principalFor } from "@/lib/access/principal"
 import { ancestorsOf, breadcrumbFor, childrenOf } from "@/lib/task-tree"
 import { scrubReplies } from "@/lib/access/where"
@@ -120,8 +121,7 @@ export default async function TaskDetailPage({ params }: Props) {
   const projectLabel = intern ? null : task.project?.name ?? null
 
   const serialized = {
-    ...task,
-    project: intern ? null : task.project,
+    ...(intern ? internTaskRow(task, intern) : task),
     createdAt: task.createdAt.toISOString(),
     updatedAt: task.updatedAt.toISOString(),
     deadline: task.deadline?.toISOString() ?? null,

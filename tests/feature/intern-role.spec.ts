@@ -266,6 +266,39 @@ test("업무 탭 — 직원과 같은 화면을 범위 안 업무로만 받고, 
   await expect(root.getByText(`${tag} 화면에서G`).first()).toBeVisible({ timeout: 15_000 })
 })
 
+test("업무 응답 — 볼 수 없는 상위 · 프로젝트는 id 도 실리지 않는다(목록 · 상세 · 만들기 · 고치기 · 상세 화면)", async ({ page }) => {
+  test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
+  await loginAs(page, INTERN)
+  const { projectId } = await prisma.task.findUniqueOrThrow({ where: { id: ids.d }, select: { projectId: true } })
+  const hidden = { 상위A: ids.a, 상위B: ids.b, 옆X: ids.x, 프로젝트: projectId! }
+  const seen = (body: string) => Object.entries(hidden).filter(([, id]) => body.includes(id)).map(([k]) => k)
+  const made = await page.request.post("/api/tasks", { data: { name: `${tag} 응답H`, parentTaskId: ids.d, ownerIds: [ids.intern] } })
+  expect(made.status()).toBe(201)
+  const json: Record<string, string> = {
+    목록: await (await page.request.get("/api/tasks")).text(),
+    상세: await (await page.request.get(`/api/tasks/${ids.d}`)).text(),
+    만들기: await made.text(),
+    고치기: await (await page.request.patch(`/api/tasks/${ids.d}`, { data: { priority: "HIGH" } })).text(),
+    빈고치기: await (await page.request.patch(`/api/tasks/${ids.d}`, { data: {} })).text(),
+  }
+  for (const [k, body] of Object.entries(json)) {
+    expect(body, k).toContain(ids.d)
+    expect(seen(body), k).toEqual([])
+  }
+  // 범위 안 상위는 그대로 온다
+  const list = JSON.parse(json.목록) as { id: string; parentTaskId: string | null }[]
+  expect(list.find((t) => t.id === ids.e)?.parentTaskId).toBe(ids.d)
+
+  // 화면(HTML · RSC). 개발 서버는 React 가 DB 응답 원문을 디버그 데이터로 붙여 늘 걸린다 — 운영 빌드(CI)에서만 본다
+  if (process.env.E2E_ISOLATED === "true") return
+  for (const id of [ids.d, ids.e])
+    for (const headers of [{}, { RSC: "1" }] as Record<string, string>[]) {
+      const body = await (await page.request.get(`/tasks/${id}`, { headers })).text()
+      expect(body).toContain(id)
+      expect(seen(body)).toEqual([])
+    }
+})
+
 test("grant 를 주고 거두면 다음 요청부터 바로 바뀌고, 기간이 끝나면 끊긴다", async ({ page }) => {
   test.skip(!LOCAL_DB, "시험 DB 를 직접 쓰고 읽는다")
   await loginAs(page, INTERN)
