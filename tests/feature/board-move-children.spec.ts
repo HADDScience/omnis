@@ -91,6 +91,8 @@ const column = (page: Page, label: string) =>
   page.locator("div.rounded-lg.border").filter({ has: page.locator("[data-status-head]").filter({ hasText: label }) })
 const card = (scope: Page | Locator, k: string) => scope.locator(`div.cursor-grab:has(> a[href$="/tasks/${ids[k]}"])`)
 const dialog = (page: Page) => page.locator("[data-move-children]")
+/** 물음이 뜬다 — 개발 서버는 저장 라우트를 처음 부를 때 묶느라 오래 걸린다 */
+const asks = (page: Page, text: string) => expect(dialog(page)).toContainText(text, { timeout: 45_000 })
 const button = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true })
 const shot = async (page: Page, name: string) => {
   if (!shots) return
@@ -121,7 +123,7 @@ test.describe("상위 업무를 옮길 때 하위 업무 @tasks", () => {
     await open(page)
     const notices = await prisma.notification.count()
     await drag(page, "P", "리뷰")
-    await expect(dialog(page)).toContainText("하위 업무 2개도 리뷰로 옮길까요?")
+    await asks(page, "하위 업무 2개도 리뷰로 옮길까요?")
     await expect(dialog(page)).not.toContainText("권한")
     // 고르기 전에는 아무것도 바뀌지 않았다. 카드는 새 칸에서 기다린다
     expect(await states()).toBe("P:TODO A:TODO G:IN_PROGRESS D:DONE V:TODO L:TODO")
@@ -142,7 +144,7 @@ test.describe("상위 업무를 옮길 때 하위 업무 @tasks", () => {
     await plant()
     await open(page)
     await drag(page, "P", "완료")
-    await expect(dialog(page)).toContainText("하위 업무 2개도 완료로 옮길까요?")
+    await asks(page, "하위 업무 2개도 완료로 옮길까요?")
     await button(page, "함께 옮기기").click()
     await expect.poll(states).toBe("P:DONE A:DONE G:DONE D:DONE V:TODO L:TODO")
     const at = async (k: string) => (await prisma.task.findUniqueOrThrow({ where: { id: ids[k] }, select: { completedAt: true } })).completedAt?.toISOString()
@@ -156,7 +158,7 @@ test.describe("상위 업무를 옮길 때 하위 업무 @tasks", () => {
     await open(page)
     await drag(page, "P", "진행 중")
     // 손자는 이미 진행 중이라 세지 않는다
-    await expect(dialog(page)).toContainText("하위 업무 1개도 진행 중으로 옮길까요?")
+    await asks(page, "하위 업무 1개도 진행 중으로 옮길까요?")
     await button(page, "이 업무만").click()
     await expect.poll(states).toBe("P:IN_PROGRESS A:TODO G:IN_PROGRESS D:DONE V:TODO L:TODO")
     await expect(card(column(page, "진행 중"), "P")).toBeVisible()
@@ -236,7 +238,7 @@ test.describe("상위 업무를 옮길 때 하위 업무 @tasks", () => {
     const body = await (await res).text()
     expect(JSON.parse(body)).toEqual({ ask: { ids: [ids.A, ids.G].sort(), blocked: 1 } })
     expect(body).not.toContain(ids.H)
-    await expect(dialog(page)).toContainText("하위 업무 2개도 리뷰로 옮길까요?")
+    await asks(page, "하위 업무 2개도 리뷰로 옮길까요?")
     await expect(dialog(page)).toContainText("권한이 없는 하위 업무 1개는 옮기지 않습니다")
     await shot(page, "dialog-blocked-1440")
     await button(page, "함께 옮기기").click()
@@ -264,7 +266,7 @@ test.describe("상위 업무를 옮길 때 하위 업무 @tasks", () => {
     await open(page, `/tasks?assignee=${s3}`)
     await expect(card(page, "A")).toHaveCount(0)
     await drag(page, "P", "리뷰")
-    await expect(dialog(page)).toContainText("하위 업무 2개도 리뷰로 옮길까요?")
+    await asks(page, "하위 업무 2개도 리뷰로 옮길까요?")
     await button(page, "함께 옮기기").click()
     await expect.poll(states).toBe("P:REVIEW A:REVIEW G:REVIEW D:DONE V:TODO L:TODO")
   })
@@ -314,7 +316,7 @@ test.describe("폰 @tasks @mobile", () => {
     await page.mouse.down()
     for (let i = 1; i <= 12; i++) await page.mouse.move(x + ((tx - x) * i) / 12, y + ((ty - y) * i) / 12)
     await page.mouse.up()
-    await expect(dialog(page)).toContainText("하위 업무 2개도 리뷰로 옮길까요?")
+    await asks(page, "하위 업무 2개도 리뷰로 옮길까요?")
     await shot(page, "dialog-390")
     const box = (await dialog(page).boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
