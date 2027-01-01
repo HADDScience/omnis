@@ -8,15 +8,15 @@ import { createNotification, resolveDoneTaskActions } from "@/lib/notifications"
 import { SYSTEM_USER_ID } from "@/lib/system-user"
 import { syncEmbeddingsSafe } from "@/lib/embeddings"
 import { writeActivity } from "@/lib/api"
-import { proposeFromTaskSafe } from "@/lib/card-proposals"
-import { proposeRecordsFromTaskSafe } from "@/lib/record-proposals"
+import { proposeFromTask, proposeFromTaskSafe } from "@/lib/card-proposals"
+import { proposeRecordsFromTask, proposeRecordsFromTaskSafe } from "@/lib/record-proposals"
 import { recordTaskEvents } from "@/lib/task-events"
 import { assignmentTargets } from "@/lib/notify-rules"
 import type { TaskEventVia } from "@/lib/schemas/task-event"
 import type { Prisma, Priority, TaskStatus } from "@/generated/prisma/client"
 import { ACTIVE_MEMBER_WHERE, newlyChosen } from "@/lib/active-members"
 import { assigneeDiff } from "@/lib/quick-assign"
-import { completionPatch } from "@/lib/task-completion"
+import { statusPatch } from "@/lib/task-completion"
 
 export interface UpdateTaskInput {
   status?: TaskStatus
@@ -44,6 +44,22 @@ const TASK_INCLUDE = {
 
 export type UpdatedTask = Prisma.TaskGetPayload<{ include: typeof TASK_INCLUDE }>
 
+/** 완료로 바뀐 업무의 떠 있는 「완료로 표시할까요?」 · 업무 수락을 거둔다 */
+export const afterTaskDone = (taskId: string) => resolveDoneTaskActions(taskId)
+
+/**
+ * 상태만 바꾼 뒤에 딸린 일 — updateTask 가 상태를 바꿀 때 하는 것과 같다(색인 · 활동 기록, 완료면 지식 · 연혁 제안).
+ * 여러 업무를 한 번에 옮길 때(lib/task-children-move-server.ts) 끝날 때까지 기다릴 수 있게 따로 둔다
+ */
+export async function afterStatusSaved(taskId: string, userId: string, status: TaskStatus): Promise<void> {
+  await syncEmbeddingsSafe("TASK", taskId, userId)
+  const task = await prismaAll.task.findUnique({ where: { id: taskId }, select: { name: true } })
+  if (task) await writeActivity({ userId, action: "task.updated", entity: "TASK", entityId: taskId, title: `업무 수정: ${task.name}`, metadata: { status } })
+  if (status !== "DONE") return
+  await proposeFromTask(taskId, { trigger: "task_done", userId }).catch((err) => console.error("[card-proposals] 제안 실패", { taskId, err }))
+  await proposeRecordsFromTask(taskId, { userId }).catch((err) => console.error("[record-proposals] 업무 제안 실패", { taskId, err }))
+}
+
 export async function updateTask(
   taskId: string,
   userId: string,
@@ -58,7 +74,6 @@ export async function updateTask(
   }
 
   const data: Prisma.TaskUncheckedUpdateInput = {}
-  if (status !== undefined) data.status = status
   if (name !== undefined) data.name = name
   if (priority !== undefined) data.priority = priority
   if (deadline !== undefined) data.deadline = deadline ? new Date(deadline) : null
@@ -110,9 +125,8 @@ export async function updateTask(
   }
 
   // 완료 시 workEnd 설정 · 완료 시각은 완료가 아니던 것을 완료로 바꿀 때만 적고, 풀면 비운다
-  if (status === "DONE") data.workEnd = new Date()
-  Object.assign(data, completionPatch(before.status, status))
-  if (status === "IN_PROGRESS" && !body.workStart) data.workStart = new Date()
+  if (status !== undefined) Object.assign(data, statusPatch(before.status, status))
+  if (body.workStart) delete data.workStart
 
   const task = await prisma.task.update({
     where: { id: taskId },
@@ -132,7 +146,7 @@ export async function updateTask(
   // 담당자가 알림을 거치지 않고 상세에서 바로 완료했다면, 떠 있는 "완료로 표시할까요?"와 업무 수락을 거둔다.
   // 그러지 않으면 이미 끝난 업무를 알림이 계속 재촉한다.
   if (status === "DONE") {
-    await resolveDoneTaskActions(taskId)
+    await afterTaskDone(taskId)
     // 업무가 끝나면 그 대화에서 회사 지식을 뽑아 카드 갱신을 제안한다 (실패해도 완료는 그대로).
     // 화면과 MCP(update_task)가 모두 여기를 지난다.
     proposeFromTaskSafe(taskId, { trigger: "task_done", userId })

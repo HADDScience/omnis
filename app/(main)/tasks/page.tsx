@@ -14,6 +14,8 @@ import { HeaderProgress } from "./header-progress"
 import { TasksScopePicker } from "./tasks-scope-picker"
 import { ownersOf } from "@/lib/tasks-view"
 import { visibleParentIds } from "@/lib/task-groups"
+import { childrenMoveFrom } from "@/lib/task-children-move"
+import { prisma } from "@/lib/db"
 import { TasksBody, type FilterableTask } from "./tasks-body"
 
 export const dynamic = "force-dynamic"
@@ -29,7 +31,7 @@ export default async function TasksPage() {
   // 인턴은 회사 전체 현황(loadTasksOverview)을 읽지 않는다 — 같은 화면을 범위(맡은 업무와 그 하위)로만 만든다
   const principal = await principalFor(currentUserId)
   if (principal.kind === "intern") {
-    const mine = await loadInternTasksOverview(principal.scope)
+    const [mine, childrenMove] = await Promise.all([loadInternTasksOverview(principal.scope), loadChildrenMove(currentUserId)])
     const parentIds = visibleParentIds(mine.allTasks)
     const tasks = mine.allTasks.map((t) => toFilterable(t, mine.now, mine.stalledIds, parentIds.get(t.id) ?? null))
     // 「더보기」 의 구성원 — 받은 업무에 담당으로 걸린 사람만(범위 밖 사람을 따로 받지 않는다)
@@ -46,6 +48,7 @@ export default async function TasksPage() {
           tasks={tasks}
           members={people}
           currentUserId={currentUserId}
+          childrenMove={childrenMove}
           products={[]}
           projects={[]}
           toolbarEnd={
@@ -63,7 +66,7 @@ export default async function TasksPage() {
   // layout 의 redirect 와 page 는 함께 그려져, 여기서 막지 않으면 회사 전체 업무가 응답에 실렸다
   if (principal.kind !== "staff") notFound()
 
-  const overview = await loadTasksOverview(currentUserId)
+  const [overview, childrenMove] = await Promise.all([loadTasksOverview(currentUserId), loadChildrenMove(currentUserId)])
   const { now, allTasks, stalledIds } = overview
   const parentIds = visibleParentIds(allTasks)
   const tasks: FilterableTask[] = allTasks.map((t) => toFilterable({ ...t, parentPath: null }, now, stalledIds, parentIds.get(t.id) ?? null))
@@ -90,6 +93,7 @@ export default async function TasksPage() {
         tasks={tasks}
         members={members}
         currentUserId={currentUserId}
+        childrenMove={childrenMove}
         products={overview.workspaceProducts}
         projects={overview.workspaceProjects}
         toolbarEnd={
@@ -110,6 +114,12 @@ export default async function TasksPage() {
       />
     </TasksFrame>
   )
+}
+
+/** 보드에서 상위 업무를 옮길 때 하위 업무를 어떻게 할지 — 사람별 선택(lib/task-children-move.ts) */
+async function loadChildrenMove(userId: string) {
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { workspaceLayout: true } })
+  return childrenMoveFrom(user?.workspaceLayout)
 }
 
 /**

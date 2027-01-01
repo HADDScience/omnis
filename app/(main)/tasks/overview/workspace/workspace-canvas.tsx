@@ -62,7 +62,7 @@ function nodeColor(node: any) {
 
 type SavedLayout = {
   nodes: Record<string, { x: number; y: number }>
-  viewport?: { x: number; y: number; zoom: number }
+  viewport?: { x: number; y: number; zoom: number } | null
 }
 
 /** 저장된 레이아웃을 노드에 적용하고, 새 노드는 기본 위치 + 충돌 해소 */
@@ -273,9 +273,10 @@ export function WorkspaceCanvas({ initialNodes, initialEdges }: WorkspaceCanvasP
         }
         savedLayoutRef.current = layout
         fetch(apiUrl("/api/workspace-layout"), {
-          method: "PUT",
+          // 내 칸만 합친다 — 통째로 쓰면 같은 자리에 있는 다른 설정(nav 접힘 · 보드의 하위 업무 옮기기 · 아카이브 탭)이 지워진다
+          method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ layout }),
+          body: JSON.stringify({ patch: layout }),
         }).catch(() => {})
         return nds
       })
@@ -293,9 +294,9 @@ export function WorkspaceCanvas({ initialNodes, initialEdges }: WorkspaceCanvasP
     setNodes(applyLayout(initialNodes, null))
     setTimeout(() => fitView(FIT_VIEW), 50)
     fetch(apiUrl("/api/workspace-layout"), {
-      method: "PUT",
+      method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ layout: null }),
+      body: JSON.stringify({ patch: { nodes: {}, viewport: null } }),
     }).catch(() => {})
   }, [initialNodes, setNodes, fitView])
 

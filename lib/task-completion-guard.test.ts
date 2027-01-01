@@ -43,13 +43,13 @@ const writesStatus = (call: string) => {
   return /\bstatus\b/.test(call) || /data:\s*(data|updateData)\b/.test(call) || /[{,]\s*data\s*[,}]/.test(call)
 }
 
-test("업무 상태를 쓰는 파일은 completionPatch(또는 completedAt)를 함께 쓴다", () => {
+test("업무 상태를 쓰는 파일은 completionPatch(또는 그것을 품은 statusPatch · completedAt)를 함께 쓴다", () => {
   const missing: string[] = []
   for (const dir of DIRS) {
     for (const f of files(join(ROOT, dir))) {
       const src = readFileSync(f, "utf8")
       if (!calls(src).some(writesStatus)) continue
-      if (!/completionPatch|completedAt/.test(src)) missing.push(relative(ROOT, f))
+      if (!/completionPatch|statusPatch|completedAt/.test(src)) missing.push(relative(ROOT, f))
     }
   }
   assert.deepEqual(missing, [])

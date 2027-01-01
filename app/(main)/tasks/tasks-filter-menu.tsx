@@ -8,10 +8,16 @@ import { ArrowDown01Icon, FilterIcon } from "@hugeicons/core-free-icons"
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { toast } from "sonner"
+import { CHILDREN_MOVE_LABEL, CHILDREN_MOVES, type ChildrenMove } from "@/lib/task-children-move"
 
 /**
  * 사이드바 「빠른 필터」 가 있던 자리. 사이드바를 걷으면서(2026-10-28) 업무 툴바로 왔다.
@@ -23,7 +29,15 @@ const QUICK_FILTERS = [
   { key: "i-assigned", label: "내가 지시한 업무" },
 ] as const
 
-export function TasksFilterMenu({ active, scope, scoped = false }: { active: string | null; scope: TasksScope; scoped?: boolean }) {
+interface TasksFilterMenuProps {
+  active: string | null
+  scope: TasksScope
+  scoped?: boolean
+  /** 보드에서만 — 상위 업무를 옮길 때 하위 업무를 어떻게 할지 */
+  childrenMove?: { choice: ChildrenMove; choose: (next: ChildrenMove) => Promise<boolean> }
+}
+
+export function TasksFilterMenu({ active, scope, scoped = false, childrenMove }: TasksFilterMenuProps) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger
@@ -38,7 +52,7 @@ export function TasksFilterMenu({ active, scope, scoped = false }: { active: str
           </button>
         }
       />
-      <DropdownMenuContent align="start" className="w-[180px]">
+      <DropdownMenuContent align="start" className="w-[200px]">
         <DropdownMenuItem render={<FilterLink href={tasksHref(scope, null)} />} className={active ? "" : "font-semibold"}>
           전체
         </DropdownMenuItem>
@@ -51,6 +65,26 @@ export function TasksFilterMenu({ active, scope, scoped = false }: { active: str
             {f.label}
           </DropdownMenuItem>
         ))}
+        {childrenMove && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuGroup>
+              <DropdownMenuLabel>상위 업무를 옮길 때 하위 업무</DropdownMenuLabel>
+              <DropdownMenuRadioGroup
+                value={childrenMove.choice}
+                onValueChange={async (v) => {
+                  if (!(await childrenMove.choose(v as ChildrenMove))) toast.error("선택을 저장하지 못했습니다")
+                }}
+              >
+                {CHILDREN_MOVES.map((m) => (
+                  <DropdownMenuRadioItem key={m} value={m} data-children-move={m}>
+                    {CHILDREN_MOVE_LABEL[m]}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuGroup>
+          </>
+        )}
         {/* 폰 툴바에는 「프로젝트 정리」 를 둘 자리가 없어 여기로 옮긴다 */}
         {/* 인턴은 프로젝트를 보지 않는다 */}
         {!scoped && (

@@ -17,6 +17,8 @@ import { UnassignedSnackbar } from "./unassigned-snackbar"
 import { withAssignOverrides } from "@/lib/quick-assign"
 import { useListQuickAssign } from "@/components/tasks/list-quick-assign"
 import type { GroupParents } from "@/lib/task-groups"
+import { useChildrenMove } from "@/components/tasks/use-children-move"
+import type { ChildrenMove } from "@/lib/task-children-move"
 
 /** 업무 한 건 + 필터가 보는 값. 「오늘 마감」 은 서버 시계로 미리 잰다 */
 export interface FilterableTask {
@@ -35,6 +37,8 @@ interface TasksBodyProps {
   products: WorkspaceViewProps["products"]
   projects: WorkspaceViewProps["projects"]
   toolbarEnd: ReactNode
+  /** 저장된 선택 — 보드에서 상위 업무를 옮길 때 하위 업무를 어떻게 할지 */
+  childrenMove: ChildrenMove
   /** 인턴 화면 — 범위 안 업무만 받는다. 담당 바꾸기 · 프로젝트 정리 링크를 두지 않는다. members 는 받은 업무의 담당자뿐이다 */
   scoped?: boolean
 }
@@ -43,7 +47,8 @@ interface TasksBodyProps {
  * 업무 목록 · 보드 · 관계도 — 범위(내 업무 · 회사 · 구성원)와 필터를 브라우저에서 건다(lib/tasks-view.ts).
  * 서버는 업무 전체를 한 번 내려 주고, 칩을 누를 때마다 다시 묻지 않는다(filter-link.tsx).
  */
-export function TasksBody({ tasks, members, currentUserId, products, projects, toolbarEnd, scoped = false }: TasksBodyProps) {
+export function TasksBody({ tasks, members, currentUserId, products, projects, toolbarEnd, childrenMove, scoped = false }: TasksBodyProps) {
+  const moveChildren = useChildrenMove(childrenMove)
   // 칩의 켜짐 표시는 바로 바꾸고, 업무 682장을 다시 그리는 일은 뒤로 미룬다 — 필터를 풀 때 0.3초쯤 걸렸다
   const current = useTasksFilter()
   const filter = useDeferredValue(current.filter)
@@ -77,10 +82,11 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
   }, [filtered, unassignedView, quick.overrides, currentUserId])
   // 묶음의 상위 — 필터에 걸리지 않은 상위도 이름을 단다. 받은 업무 안에서만 찾으므로 볼 수 없는 상위는 없다.
   // 미배정 보기는 급한 순서가 먼저라 묶지 않는다
-  const parents = useMemo<GroupParents | undefined>(
-    () => (unassignedView ? undefined : new Map(tasks.map(({ card }) => [card.id, { id: card.id, name: card.name, parentId: card.parentId ?? null }]))),
-    [tasks, unassignedView]
+  const lineage = useMemo<GroupParents>(
+    () => new Map(tasks.map(({ card }) => [card.id, { id: card.id, name: card.name, parentId: card.parentId ?? null }])),
+    [tasks]
   )
+  const parents = unassignedView ? undefined : lineage
   // 스낵바의 미배정 — 범위 · 필터와 상관없이 받은 업무 전체에서
   const unassigned = useMemo(
     () => withAssignOverrides(tasks.map((t) => t.card).filter((c) => c.unassigned), quick.overrides).filter((c) => c.unassigned).sort(byDeadlineFirst),
@@ -117,6 +123,9 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
       <TasksViews
         boardTasks={boardTasks}
         parents={parents}
+        lineage={lineage}
+        childrenMove={moveChildren.choice}
+        onChildrenMove={moveChildren.choose}
         members={scoped ? undefined : members}
         onAssign={scoped ? undefined : quick.assign}
         listSlot={
@@ -130,7 +139,7 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
           />
         }
         workspace={{ products, projects, tasks: workspaceTasks }}
-        toolbarStart={
+        toolbarStart={(view) => (
           <>
             <span data-task-count className="text-[12px] font-semibold tabular-nums">
               {filtered.length}건
@@ -145,9 +154,14 @@ export function TasksBody({ tasks, members, currentUserId, products, projects, t
                 <HugeiconsIcon icon={Cancel01Icon} size={10} aria-hidden />
               </FilterLink>
             )}
-            <TasksFilterMenu active={filter} scope={current.scope} scoped={scoped} />
+            <TasksFilterMenu
+              active={filter}
+              scope={current.scope}
+              scoped={scoped}
+              childrenMove={view === "board" ? moveChildren : undefined}
+            />
           </>
-        }
+        )}
         toolbarEnd={toolbarEnd}
       />
       <UnassignedSnackbar

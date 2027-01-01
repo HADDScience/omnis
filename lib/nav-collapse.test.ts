@@ -9,10 +9,14 @@ test("저장값이 없거나 이상하면 펼침 — 기본은 지금처럼", ()
   assert.equal(navCollapsedFrom({ navCollapsed: false }), false)
 })
 
-test("PATCH 는 적어 둔 칸만 받는다 — 다른 칸(아카이브 탭 · 관계도)은 못 바꾼다", () => {
+test("PATCH 는 적어 둔 칸만 받는다 — 다른 칸(아카이브 탭)은 못 바꾼다", () => {
   assert.equal(WorkspaceLayoutPatchSchema.safeParse({ navCollapsed: true }).success, true)
   assert.equal(WorkspaceLayoutPatchSchema.safeParse({ navCollapsed: "yes" }).success, false)
   assert.equal(WorkspaceLayoutPatchSchema.safeParse({ archiveTabs: [] }).success, false)
+  assert.equal(WorkspaceLayoutPatchSchema.safeParse({ boardMoveChildren: "with" }).success, true)
+  assert.equal(WorkspaceLayoutPatchSchema.safeParse({ boardMoveChildren: "always" }).success, false)
+  assert.equal(WorkspaceLayoutPatchSchema.safeParse({ nodes: { a: { x: 1, y: 2 } }, viewport: { x: 0, y: 0, zoom: 1 } }).success, true)
+  assert.equal(WorkspaceLayoutPatchSchema.safeParse({ nodes: {}, viewport: null }).success, true)
   assert.equal(WorkspaceLayoutPatchSchema.safeParse({}).success, false)
   assert.equal(WorkspaceLayoutPatchSchema.safeParse(null).success, false)
 })

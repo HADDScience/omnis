@@ -252,6 +252,8 @@ test.describe("보드 @tasks", () => {
     const todo = column(page, "할 일")
     await expect(toggle(doing, "R")).toHaveAttribute("aria-expanded", "false")
     await drag(page, slug(doing, "R"), review)
+    // 하위 업무가 있는 카드라 묻는다(board-move-children.spec.ts) — 이 업무만 옮긴다
+    await page.locator("[data-move-children]").getByRole("button", { name: "이 업무만", exact: true }).click({ timeout: 45_000 })
     await expect(card(review, "R")).toBeVisible()
     await expect(head(doing, "R")).toBeVisible()
     await expect(card(doing, "C1")).toBeVisible()
