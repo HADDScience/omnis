@@ -318,10 +318,11 @@ test.describe("폰 @tasks @mobile", () => {
     await page.mouse.up()
     await asks(page, "하위 업무 2개도 리뷰로 옮길까요?")
     await shot(page, "dialog-390")
+    // 창은 95% 크기에서 커지며 뜬다 — 다 커진 뒤에 잰다
+    for (const name of ["함께 옮기기", "이 업무만"]) await expect.poll(async () => (await button(page, name).boundingBox())!.height).toBeGreaterThanOrEqual(44)
     const box = (await dialog(page).boundingBox())!
     expect(box.x).toBeGreaterThanOrEqual(0)
     expect(box.x + box.width).toBeLessThanOrEqual(390)
-    for (const name of ["함께 옮기기", "이 업무만"]) expect((await button(page, name).boundingBox())!.height).toBeGreaterThanOrEqual(44)
     await button(page, "이 업무만").tap()
     await expect.poll(states).toBe("P:REVIEW A:TODO G:IN_PROGRESS D:DONE V:TODO H:TODO L:TODO")
     await page.getByRole("button", { name: "필터", exact: true }).tap()
